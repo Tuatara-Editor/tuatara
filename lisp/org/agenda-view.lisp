@@ -1199,15 +1199,28 @@ TEXT)."
           do (setf from (1+ end))
           while (< from (length text)))))
 
-(defun org-agenda-entry-start (buffer entry)
-  "Where ENTRY's headline, or its list item for a checkbox's, starts in BUFFER,
-visiting its file: where it was when the agenda read it, or, the file changed
-since, the one there of as many entries with that headline and the very same
-text under it as there were; else, its text changed, of as many with that
-headline. NIL when that cannot be told (it was changed or taken away, or one of
-the same name was put in or taken out). Complexity: O(the length of the file)."
+(defun org-agenda-entry-unchanged-p (buffer entry)
+  "True when BUFFER, visiting the file of the agenda's ENTRY, has the text the agenda
+read ENTRY from, by what the agenda keeps of the file (ORG-AGENDA-FILE-READ): BUFFER's
+version, or the time and size of the file BUFFER was read from and has no changes to.
+Complexity: O(1)."
+  (let* ((path (agenda-entry-file entry)) (kept (gethash path *org-agenda-file-cache*)))
+    (and kept (second kept)
+         (eq (agenda-entry-text entry) (agenda-entry-text (first (second kept))))
+         (or (equal (first kept) (list :buffer buffer (tuatara.buffer:buffer-version buffer)))
+             (let ((stamp (tuatara.io:buffer-file-stamp buffer)))
+               (and stamp (not (tuatara.buffer:buffer-modified-p buffer))
+                    (equal (first kept) (org-agenda-stamp-key stamp))))))))
+
+(defun org-agenda-entry-line (entry now)
+  "The line, counted from 0, where ENTRY's headline, or its list item for a
+checkbox's, is in NOW, its file's text now, the lines ending in a newline alone: where
+it was when the agenda read it, or, the file changed since, the one there of as
+many entries with that headline and the very same text under it as there were;
+else, its text changed, of as many with that headline. NIL when that cannot be told
+\(it was changed or taken away, or one of the same name was put in or taken
+out). Complexity: O(the length of the file)."
   (let* ((was (agenda-entry-text entry))
-         (now (lf-newlines (tuatara.buffer:buffer-string buffer)))
          (begin (agenda-entry-position entry))
          (own (subseq was begin (agenda-entry-end entry)))
          (checkbox (eq (agenda-entry-kind entry) :checkbox)))
@@ -1226,20 +1239,64 @@ the same name was put in or taken out). Complexity: O(the length of the file)."
                          (or (counterpart (remove-if-not (lambda (at) (whole-p was at)) before)
                                           (remove-if-not (lambda (at) (whole-p now at)) after))
                              (counterpart before after))))))
-        ;; by its line: the buffer's lines may end in a return as well
-        (and place (tuatara.buffer:buffer-goto-line buffer (count #\Newline now :end place)))))))
+        (and place (count #\Newline now :end place))))))
+
+(defun org-agenda-entry-start (buffer entry)
+  "Where ENTRY's headline, or its list item for a checkbox's, starts in BUFFER,
+visiting its file, now (ORG-AGENDA-ENTRY-LINE); NIL when that cannot be told. BUFFER's
+text is copied only when it changed since the agenda read it
+\(ORG-AGENDA-ENTRY-UNCHANGED-P)."
+  (let ((line (if (org-agenda-entry-unchanged-p buffer entry)
+                  (count #\Newline (the simple-string (agenda-entry-text entry)) :end (agenda-entry-position entry))
+                  (org-agenda-entry-line entry (lf-newlines (tuatara.buffer:buffer-string buffer))))))
+    ;; by its line: the buffer's lines may end in a return as well
+    (and line (tuatara.buffer:buffer-goto-line buffer line))))
+
+(defun org-agenda-call-at-entry (buffer entry function)
+  "Call FUNCTION with where ENTRY starts in BUFFER, visiting its file
+\(ORG-AGENDA-ENTRY-START), or NIL when that cannot be told: at once when the file is as
+the agenda read it, or small (*ORG-AGENDA-AT-ONCE*); else once it has been looked for in
+the background, as a command given the prefix argument this one was. Nothing is called,
+and that is said, when the text or the buffer you are in changed meanwhile. A variable
+bound around this is no longer bound by then: FUNCTION binds what it needs itself."
+  (if (or (org-agenda-entry-unchanged-p buffer entry)
+          (<= (tuatara.buffer:buffer-size buffer) *org-agenda-at-once*))
+      (funcall function (org-agenda-entry-start buffer entry))
+      (let ((source (or (org-open-text buffer) :disk)) (version (tuatara.buffer:buffer-version buffer))
+            (here (current-buffer)) (prefix (prefix-given)))
+        (message "Looking for the entry in ~a, changed since the agenda read it"
+                 (tuatara.buffer:buffer-name buffer))
+        (work-later buffer "looking for the entry"
+                    (lambda ()
+                      (let ((text (org-agenda-source-text (agenda-entry-file entry) source)))
+                        (list (and text (org-agenda-entry-line entry text)))))
+                    (lambda (found)
+                      (defer-action
+                       (lambda ()
+                         (if (and (live-buffer-p buffer) (eq version (tuatara.buffer:buffer-version buffer))
+                                  (eq here (current-buffer)))
+                             (progn (set-prefix *editor* (car prefix) (cdr prefix))
+                                    (unwind-protect
+                                         (funcall function
+                                                  (and (first found)
+                                                       (tuatara.buffer:buffer-goto-line buffer (first found))))
+                                      (set-prefix *editor* nil)))
+                             (message "The entry was not looked up: you or its text moved on meanwhile")))))
+                    :between-commands t))))
 
 (defun org-agenda-visit-entry (item &key other)
-  "Visit the file of ITEM's entry and put point on its headline, shown in the
-selected window, or in another with OTHER."
+  "Visit the file of ITEM's entry and put point on its headline
+\(ORG-AGENDA-CALL-AT-ENTRY), shown in the selected window, or in another with OTHER."
   (let* ((entry (org-item-entry item))
          (buffer (visit-path (agenda-entry-file entry)
-                             :show (lambda (b) (if other (pop-to-buffer b :other t) (show-buffer b)))))
-         (start (or (org-agenda-entry-start buffer entry)
-                    (progn (message "That entry is no longer in its file as it was: ~
-                                    \\<org-agenda-mode>\\[revert-buffer] draws the agenda again")
-                           (return-from org-agenda-visit-entry buffer)))))
-    (goto-shown buffer start)
+                             :show (lambda (b) (if other (pop-to-buffer b :other t) (show-buffer b))))))
+    (org-agenda-call-at-entry
+     buffer entry
+     (lambda (start)
+       (if start
+           (goto-shown buffer start)
+           (message "That entry is no longer in its file as it was: ~
+                    \\<org-agenda-mode>\\[revert-buffer] draws the agenda again"))))
     buffer))
 
 (defun org-agenda-item-at-point ()
@@ -1314,46 +1371,62 @@ POINT as ORG-AGENDA-APPLY has it."
   "The commands the agenda runs on a headline's task only, each with the words
 said when its line is a list item's checkbox, ~a its title.")
 
-(defun org-agenda-run-at (agenda buffer start command)
-  "Run COMMAND in BUFFER, point at START, as the agenda AGENDA runs it on an
-entry: in the whole buffer, the entry being perhaps outside the part shown,
-the change remembered for undo from the agenda (\\<org-agenda-mode>\\[org-agenda-undo])."
-  (let ((before (first (tuatara.buffer:buffer-undo-stack buffer))))
-    (org-call-where buffer start command)
-    (org-agenda-note-change agenda buffer before)))
+(defparameter *org-agenda-line-time-commands* '(org-cancel-task org-schedule)
+  "The commands that act on the time of the agenda's line they are run on, not on its entry's time open now
+\(*ORG-AGENDA-OCCURRENCE*).")
 
-(defun org-agenda-note-change (agenda buffer before)
+(defun org-agenda-run-at (agenda item buffer start command)
+  "Run COMMAND in BUFFER, point at START, as the agenda AGENDA runs it on the entry of its
+line ITEM: in the whole buffer, the entry being perhaps outside the part shown, the change
+remembered for undo from the agenda (\\<org-agenda-mode>\\[org-agenda-undo]) and the
+agenda drawn again, once a date the repeat menu writes later is written too; the file saved
+when it is one of *ORG-AGENDA-AUTOSAVE-FILES*. All COMMAND is to know of the line is bound
+here, from ITEM, as it may run after the command that asked for it has ended
+\(ORG-AGENDA-CALL-AT-ENTRY)."
+  (let* ((before (first (tuatara.buffer:buffer-undo-stack buffer)))
+         (clock *org-clock*)
+         (*org-agenda-occurrence* (and (member command *org-agenda-line-time-commands*)
+                                       (org-agenda-item-occurrence item)))
+         (*org-after-date-written* (lambda ()
+                                     (when (live-buffer-p buffer)
+                                       (org-agenda-note-change agenda buffer before)
+                                       (org-agenda-autosave buffer))
+                                     (when (live-buffer-p agenda) (org-agenda-redraw agenda)))))
+    (org-call-where buffer start command)
+    (org-agenda-note-change agenda buffer before
+                            ;; a clock of another file, ended as this one began
+                            :ended (and clock (not (eq clock *org-clock*)) (not (eq (org-clock-buffer clock) buffer))
+                                        (org-clock-buffer clock)))
+    (org-agenda-autosave buffer)
+    (org-agenda-redraw agenda)))
+
+(defun org-agenda-note-change (agenda buffer before &key ended)
   "Remember for undo from the agenda AGENDA (\\<org-agenda-mode>\\[org-agenda-undo]) the change
-made in BUFFER since its undo stack began with BEFORE, when one was."
+made in BUFFER since its undo stack began with BEFORE, when one was; and ENDED, the buffer
+whose clock the same command ended, which that undo leaves ended, or NIL."
   (let ((group (first (tuatara.buffer:buffer-undo-stack buffer))))
     (when (and group (not (eq group before)))
-      (push (cons buffer group) (tuatara.buffer:buffer-local agenda 'org-agenda-changes)))))
+      (push (list buffer group (and ended (tuatara.buffer:buffer-name ended)))
+            (tuatara.buffer:buffer-local agenda 'org-agenda-changes)))))
 
 (defun org-agenda-act-on (agenda item command)
   "Run COMMAND on the entry of the agenda line ITEM of AGENDA, in its file's
-buffer (visited unseen when it is not open), point on its headline, and draw
-the agenda again; said instead when the entry is not there as it was, or is
-a checkbox the command is not for (*ORG-AGENDA-HEADLINE-ONLY*)."
+buffer (visited unseen when it is not open), point on its headline
+\(ORG-AGENDA-CALL-AT-ENTRY), and draw the agenda again; said instead when the entry is
+not there as it was, or is a checkbox the command is not for
+\(*ORG-AGENDA-HEADLINE-ONLY*)."
   (let* ((entry (org-item-entry item))
          (refused (and (eq (agenda-entry-kind entry) :checkbox)
                        (cdr (assoc command *org-agenda-headline-only*))))
-         (buffer (and (not refused) (tuatara.io:visit-file (agenda-entry-file entry))))
-         (start (and buffer (org-agenda-entry-start buffer entry))))
-    (cond (refused (message refused (agenda-entry-title entry)))
-          ((null start)
-           (message "That entry is no longer in its file as it was: ~
-                    \\<org-agenda-mode>\\[revert-buffer] draws the agenda again, nothing changed"))
-          (t (let ((*org-after-date-written*
-                     ;; a date the repeat menu writes later is noted, saved and drawn then
-                     (let ((before (first (tuatara.buffer:buffer-undo-stack buffer))))
-                       (lambda ()
-                         (when (live-buffer-p buffer)
-                           (org-agenda-note-change agenda buffer before)
-                           (org-agenda-autosave buffer))
-                         (when (live-buffer-p agenda) (org-agenda-redraw agenda))))))
-               (org-agenda-run-at agenda buffer start command))
-             (org-agenda-autosave buffer)
-             (org-agenda-redraw agenda)))))
+         (buffer (and (not refused) (tuatara.io:visit-file (agenda-entry-file entry)))))
+    (flet ((gone ()
+             (message "That entry is no longer in its file as it was: ~
+                      \\<org-agenda-mode>\\[revert-buffer] draws the agenda again, nothing changed")))
+      (cond (refused (message refused (agenda-entry-title entry)))
+            (buffer (org-agenda-call-at-entry
+                     buffer entry
+                     (lambda (start) (if start (org-agenda-run-at agenda item buffer start command) (gone)))))
+            (t (gone))))))
 
 (defun org-agenda-act (command &key elsewhere)
   "Run the Org command COMMAND on the entry of the agenda's line at point
@@ -1371,22 +1444,25 @@ there as usual; in any other buffer it is said where it works."
 (define-command org-agenda-undo (:cursors :once)
   "Undo the last change made from this agenda, in the file it was made in,
 and draw the agenda again; when the file was changed there since, nothing is
-undone and you are told to undo in the file first."
+undone and you are told to undo in the file first. A clock the change ended in
+another file stays ended, which is said."
   (let ((agenda (org-agenda-here)))
     (if (null agenda)
         (message "Only in an agenda")
         (let ((change (pop (tuatara.buffer:buffer-local agenda 'org-agenda-changes))))
-          (destructuring-bind (&optional buffer . group) change
+          (destructuring-bind (&optional buffer group ended) change
             (cond ((null change) (message "No change made from this agenda to undo"))
                   ((not (live-buffer-p buffer))
                    (message "The file of that change is no longer open: nothing undone"))
                   ((not (eq group (first (tuatara.buffer:buffer-undo-stack buffer))))
                    (push change (tuatara.buffer:buffer-local agenda 'org-agenda-changes))
-                   (message "~a was changed since, in the file: undo there first" (tuatara.buffer:buffer-name buffer)))
+                   (message "~a was changed since, by you or as a clock ended: undo there first"
+                            (tuatara.buffer:buffer-name buffer)))
                   (t (tuatara.buffer:buffer-undo buffer)
                      (org-agenda-autosave buffer)
                      (org-agenda-redraw agenda)
-                     (message "Undone in ~a" (tuatara.buffer:buffer-name buffer)))))))))
+                     (message "Undone in ~a~@[; the clock ended in ~a stays ended~]"
+                              (tuatara.buffer:buffer-name buffer) ended))))))))
 
 (define-command org-agenda-todo (:cursors :once)
   "Change the TODO keyword of the entry on the agenda's line to its next, as
@@ -1411,8 +1487,7 @@ is, the rest going on; \\`s' ends the series."
   (let ((item (org-agenda-item-at-point)))
     (if (and item (org-item-type-in item "cancelled" "repeat-done"))
         (message "That line is of a time ~:[done~;cancelled~] already" (org-item-type-in item "cancelled"))
-        (let ((*org-agenda-occurrence* (and item (org-agenda-item-occurrence item))))
-          (org-agenda-act 'org-cancel-task)))))
+        (org-agenda-act 'org-cancel-task))))
 
 (define-command org-agenda-schedule (:cursors :once)
   "Schedule the entry on the agenda's line, the date asked for as
@@ -1425,8 +1500,7 @@ day asked for, \\`s' schedules the series."
                  (cond ((org-item-type-in item "cancelled") "cancelled")
                        ((org-item-type-in item "moved") "moved away")
                        (t "done")))
-        (let ((*org-agenda-occurrence* (and item (org-agenda-item-occurrence item))))
-          (org-agenda-act 'org-schedule)))))
+        (org-agenda-act 'org-schedule))))
 
 (define-command org-agenda-deadline (:cursors :once)
   "Give the entry on the agenda's line a deadline, the date asked for as
@@ -1444,31 +1518,20 @@ headline point is under."
 In an Org file, to the entry point is under."
   (org-agenda-act 'org-add-note :elsewhere t))
 
-(defun org-agenda-clock-act (command)
-  "Run the clock command COMMAND, then save the file the clock was in when it
-is one of *ORG-AGENDA-AUTOSAVE-FILES* and the agenda is the buffer it was run in."
-  (let ((buffer (and *org-clock* (org-clock-live-buffer *org-clock*)))
-        (agenda (org-agenda-here)))
-    (funcall command)
-    (when agenda (org-agenda-autosave buffer))))
-
 (define-command org-agenda-clock-out (:cursors :once)
   "Clock out, as \\<org-mode>\\[org-clock-out] does, from the agenda: the clock's file saved
 at once when it is one of *ORG-AGENDA-AUTOSAVE-FILES*."
-  (org-agenda-clock-act 'org-clock-out))
+  (org-clock-out))
 
 (define-command org-agenda-clock-cancel (:cursors :once)
   "Cancel the clock, as \\<org-mode>\\[org-clock-cancel] does, from the agenda: the clock's
 file saved at once when it is one of *ORG-AGENDA-AUTOSAVE-FILES*."
-  (org-agenda-clock-act 'org-clock-cancel))
+  (org-clock-cancel))
 
 (define-command org-agenda-clock-in (:cursors :once)
   "Clock in on the entry on the agenda's line, as \\<org-mode>\\[org-clock-in]
 does: a clock running is clocked out first."
-  ;; the clock running elsewhere is clocked out first: that file saved too, as the entry's is
-  (let ((clocked (and *org-clock* (org-clock-live-buffer *org-clock*))))
-    (org-agenda-act 'org-clock-in)
-    (when (and clocked (org-agenda-here)) (org-agenda-autosave clocked))))
+  (org-agenda-act 'org-clock-in))
 
 (define-command org-agenda-save-all-buffers (:cursors :once)
   "Save the buffers of the agenda files (*ORG-AGENDA-FILES*, and those added to

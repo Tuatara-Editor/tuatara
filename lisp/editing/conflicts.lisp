@@ -16,7 +16,7 @@
 
 (in-package #:tuatara.defaults)
 
-(defvar *conflict-markers-max-bytes* (* 256 1024 1024)
+(defparameter *conflict-markers-max-bytes* (* 256 1024 1024)
   "The most octets of a file that are looked through for conflicts by
 themselves when it is shown; past it the file is looked through only when
 asked, with \\[conflict-markers-mode].")
@@ -619,11 +619,10 @@ background, the editor free meanwhile."
           (declare (ignore conflict after))
           (let ((shown (fresh-made-buffer (format nil "*Conflict: ~a*" (tuatara.buffer:buffer-name buffer)) 'diff-mode
                                           (format nil "Comparing the two sides...~%")))
-                (rope (if (tuatara.buffer:buffer-mapping buffer)
-                          (tuatara.buffer:buffer-slice buffer 0 (tuatara.buffer:buffer-size buffer))
-                          (tuatara.buffer:buffer-text buffer))))
+                (rope (buffer-text-for-job buffer)))
             ;; files asked for from it are looked for beside the conflicted file
             (setf (buffer-given-directory shown) (buffer-directory buffer))
+            (tuatara.io:keep-text-as shown buffer)
             (tuatara.runtime:start-job-thread
              (make-conflict-sides-job shown rope (cons (next-line-start buffer start) (or base separator))
                                       (cons (next-line-start buffer separator) end)
@@ -655,9 +654,9 @@ in a rebase it is the other way round: the first side is the branch being
 rebased onto, the second your own commit put on it. Each part is painted in
 a face of its own (:conflict-first, :conflict-base, :conflict-second, the
 marker lines in :conflict-marker). It is on by itself in a file that holds
-whole conflicts, looked through in the background when it is shown (up to
-*CONFLICT-MARKERS-MAX-BYTES*); edits are followed, so that undo brings a
-conflict back; a lone ======= line is none.
+whole conflicts, looked through in the background when it is shown (a file of
+up to 256 MB); edits are followed, so that undo brings a conflict back; a lone
+======= line is none.
 \\<*conflict-keymap*>\\[conflict-next] and \\[conflict-previous] go to the next conflict and the one
 before; \\[conflict-keep-first-side] keeps the first side,
 \\[conflict-keep-second-side] the second, \\[conflict-keep-both-sides] both,
@@ -671,7 +670,7 @@ positive, off when it is zero or less."
     (conflict-follow-keymap buffer)
     (if on
         (progn (conflict-look-through buffer :tell t)
-               (message "Looking for conflicts in ~a..." (tuatara.buffer:buffer-name buffer)))
+               (message "Conflict markers on; looking through ~a..." (tuatara.buffer:buffer-name buffer)))
         (message "Conflict markers off"))))
 
 (defun install-conflicts (editor)

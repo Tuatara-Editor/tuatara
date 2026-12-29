@@ -1,0 +1,98 @@
+#+title: Boxes and what counts them
+
+* Plain [1/3] [33%]
+- [ ] kea
+- [X] moa
+- [ ] tui
+* Under each other [0/3]
+- [-] kea [1/2]
+  - [X] moa
+  - [ ] tui
+- [-] weka [0/1]
+  - [-] kiwi [0/2]
+    - [-] kaka [1/2]
+      - [X] one
+      - [ ] two
+    - [ ] ruru
+- [ ] none [0/2]
+  - [ ] one
+  - [ ] two
+* Half done alone [0/1]
+- [-] kea [0/2] [0%]
+  - [-] moa [1/3]
+    1. [X] one
+    2. [ ] two
+    3. [ ] three
+  - [ ] tui
+* Half beside done [1/2]
+- [-] kea [1/2]
+  - [X] moa
+  - [-] tui
+- [X] weka
+* Without a box between [0/2]
+- [ ] kea [0/0]
+  - moa [1/2]
+    - [X] one
+    - [ ] two
+  - tui
+- weka [1/2]
+  - [X] kiwi
+  - [ ] kaka
+- [ ] ruru
+* Two lists [1/4]
+- [X] kea
+- [ ] moa
+
+Words between.
+
+1. [ ] tui
+2. [ ] weka
+* No boxes [0/0]
+- kea
+* TODO Task [1/2]
+- [X] kea
+- [ ] moa
+** Below, with no keyword [0/1]
+- [ ] not counted above
+* All of them [2/7]
+:PROPERTIES:
+:COOKIE_DATA: recursive
+:END:
+- [-] kea [1/4]
+  - [X] moa
+  - [ ] tui [0/2]
+    - [ ] one
+    - [ ] two
+- weka [1/2]
+  - [X] kiwi
+  - [ ] kaka
+* Boxes asked for [1/2]
+:PROPERTIES:
+:COOKIE_DATA: checkbox
+:END:
+- [X] kea
+- [ ] moa
+** TODO tui
+** DONE weka
+* Boxes, all of them [1/3]
+:PROPERTIES:
+:COOKIE_DATA: checkbox recursive
+:END:
+- [-] kea
+  - [X] moa
+  - [ ] tui
+* Tasks asked for [1/2]
+:PROPERTIES:
+:COOKIE_DATA: todo
+:END:
+- [ ] kea [7/9]
+  - [ ] moa
+- [ ] tui
+** TODO weka
+** DONE kiwi
+* Tasks asked for, none there [3/4]
+:PROPERTIES:
+:COOKIE_DATA: todo
+:END:
+- [X] kea
+- [ ] moa

@@ -206,7 +206,7 @@ unset, each in it set to its value there."
            (list (cons "visit" (lambda () (tuatara.io:visit-file path)))
                  (cons "save" (lambda ()
                                 (let ((buffer (tuatara.buffer:make-buffer "guard-probe" :text "text")))
-                                  (unwind-protect (tuatara.io:save-buffer-file buffer :path path :force t)
+                                  (unwind-protect (save-buffer-file buffer :path path :force t)
                                     (tuatara.buffer:kill-buffer buffer)))))
                  (cons "open" (lambda () (with-open-file (in path) (read-line in))))
                  (cons "sb-posix open" (lambda () (sb-posix:open path sb-posix:o-rdonly)))
@@ -221,7 +221,7 @@ unset, each in it set to its value there."
                  (cons "watch" (lambda ()
                                  (let ((fd (tuatara.io::inotify-open)))
                                    (unwind-protect (tuatara.io::inotify-watch fd directory)
-                                     (sb-posix:close fd)))))
+                                     (tuatara.runtime:close-fd-quietly fd)))))
                  (cons "hard link" (lambda () (tuatara.io::make-hard-link path elsewhere)))
                  (cons "make directory" (lambda () (tuatara.io::make-directory directory)))
                  (cons "remove" (lambda () (tuatara.io::remove-file path)))
@@ -456,12 +456,13 @@ unset, each in it set to its value there."
   (false (fboundp 'tuatara.defaults::org-latex-document)))
 
 (define-test (tools generated-languages-carry-their-mends)
-  ;; what was mended in the languages taken from Helix is mended in their generator, so that the next
+  ;; what was mended in the languages taken from Helix is mended in what their generator reads, so that the next
   ;; run of it keeps it: DBML's comments begin //
-  (let ((source (tools-text "languages/generate.py")))
-    (true (search "\"dbml\": {\"comment\": \"//\"}" source))
-    (true (search "\"make\": {\"add\": [{\"glob\": \"debian/rules\"}]}" source))
-    (true (search "\"latex\": {\"definitions\":" source)))
+  (let ((source (tools-text "languages/languages.toml")))
+    (dolist (mend '("[changes.dbml]~%comment = \"//\"" "[changes.make]~%add = [{glob = \"debian/rules\"}]"
+                    "[changes.latex]~%definitions = "))
+      (true (search (format nil mend) source) "~a" mend))
+    (true (search "languages.toml" (tools-text "languages/generate.py"))))
   (is equal '("//" "//") (multiple-value-list (tuatara.modes:mode-comment-syntax
                                                 (make-instance 'tuatara.defaults::dbml-mode)))))
 

@@ -91,14 +91,14 @@ the line is read than may be shown."
                                                               (subseq rest 0 (min most (length rest))))))
               (> (length rest) most)))))
 
-(defun matcher-collector (matcher rope)
-  "What gives the matches of MATCHER in ROPE a few at a time
-\(TUATARA.SYNTAX:MATCHES-COLLECTOR)."
+(defun matcher-collector (matcher rope bound)
+  "What gives the matches of MATCHER in ROPE a few at a time, the text past BOUND
+not seen (TUATARA.SYNTAX:MATCHES-COLLECTOR)."
   (tuatara.syntax:matches-collector
    (lambda (take start end)
      (declare (type function take))
      (map-matcher-matches (lambda (s e m g) (declare (ignore m g)) (funcall take s e))
-                          rope matcher start end :bound (tuatara.text:rope-octet-length rope)))))
+                          rope matcher start end :bound bound))))
 
 (defun look-for-look-alikes (buffer version start end text regex matcher)
   "Look in the text of BUFFER at VERSION from START below END for what looks like
@@ -108,12 +108,12 @@ listed, each a LOOK-ALIKE; how many there are in all; and words for what was not
 looked for, a list."
   (let* ((rope (tuatara.text:version-rope version))
          (tuatara.syntax:*scan-cut-short* (list nil :quiet))
-         (pattern (tuatara.syntax:compile-look-alikes (pattern-regex text regex) (matcher-fold matcher)))
+         (pattern (tuatara.syntax:compile-look-alikes (pattern-regex text regex) (matcher-fold matcher) (length text)))
          (cancel (tuatara.runtime:current-job-cancel)))
     (multiple-value-bind (places total unsure joined cuts)
         (tuatara.syntax:look-alike-places
          rope pattern
-         (matcher-collector matcher rope)
+         (matcher-collector matcher rope end)
          :start start :end end :most *look-alikes-most* :threads (sort-workers nil)
          :stop (lambda () (car cancel)))
       (values (loop for (s e part) in places
@@ -132,7 +132,8 @@ looked for, a list."
                       (and unsure (plusp unsure)
                            (list (format nil "~:d place~:p of nothing but letters drawn like digits" unsure)))
                       (and joined (plusp joined)
-                           (list (format nil "~:d character~:p for two letters (ﬁ, ß) across a set, a group or a repeat"
+                           (list (format nil "~:d character~:p for two letters (ﬁ, ß) across a set, a group, a repeat, ~
+                                              a lookahead or a long row"
                                          joined)))
                       (and cuts
                            (list (format nil "~:d stretch~:*~[es~;~:;es~] where the pattern takes too long, ~
@@ -156,6 +157,7 @@ what was not looked for."
                                  or finds only in part~@[, the first ~:d listed~]~%"
                             (escape-controls (tuatara.buffer:buffer-name buffer)) total words
                             (and (< (length places) total) (length places))))))
+    (tuatara.io:keep-text-as list buffer)
     (when as-written (setf head (append head (list (format nil "~a~%" (as-written-words as-written))))))
     (render-pieces list
                    (append head (list (string #\Newline))
@@ -193,18 +195,29 @@ that differ, and whether the search finds a part of it;
 \\<look-alikes-mode>\\[list-visit] goes to the place. The table of letters drawn
 alike is a small one, so a place not listed may still hold others.
 
+A place counts as found when one match of the search holds all of it that can be
+seen: where ID \\d+ stops at ID 12 as a zero-width space stands before the 34, the
+place is listed. A match that begins behind an invisible character, as the dot
+finds the letter after one, holds it too.
+
 In a regular expression this holds for its letters, its sets ([a-z]), \\s and
 \\d. The dot, a set turned round ([^a], \\S) and .{4} count the characters seen,
-those invisible not among them. A letter drawn like a digit counts for one of a
-set or \\d where a digit stands in the same place, so that the words of a Russian
-text are not listed as numbers. Said above the list when it left something out: a
-back-reference, a lookbehind, a negative lookahead, a condition, a named pattern
-\([[:ipv4:]]) and a character property (\\p{L}), all taken as written; how many
-characters for two letters the text has that would stand across a set, a group
-or a repeat; how many places are nothing but letters drawn like digits; and how
-many stretches were passed over, as the pattern took more than two seconds on a
-line or a part of a long one. A place that begins or ends inside a character for
-two letters is listed with the whole of it.
+those invisible not among them; each place begins where the last ended, or where
+the match of the search that holds it ends. Look for the word itself, without a
+dot or a count beside it, when a disguised one must not be missed. \\b stands
+where a word begins or ends as it is seen, whatever invisible character is
+there. A letter drawn like a digit counts for one of a set or \\d where a digit
+stands in the same place, so that the words of a Russian text are not listed as
+numbers. Said above the list when it left something out: a back-reference, a
+lookbehind, a negative lookahead, a condition, a named pattern ([[:ipv4:]]) and
+a character property (\\p{L}), all taken as written; how many characters for two
+letters the text has that would stand across a set, a group, a repeat, a
+lookahead's edge or a long row of such letters; how many places are nothing but
+letters drawn like digits; and how many stretches were passed over, as the
+pattern took more than two seconds on a line or a part of a long one. A pattern
+longer than 4,000 characters is not looked for, which is said, nor one too large
+once all that looks like it is written out. A place that begins or ends inside a
+character for two letters is listed with the whole of it.
 
 The whole buffer is searched, the lines search filters hide too, or the part it
 is narrowed to. It goes on in the background (\\[stop-job] stops it); the first
@@ -214,7 +227,7 @@ is narrowed to. It goes on in the background (\\[stop-job] stops it); the first
     (multiple-value-bind (text regex) (read-pattern "look-alikes of")
       (when (zerop (length text)) (refuse "Nothing to look for"))
       (let ((matcher (make-pattern-matcher text :regex regex))
-            (words (tuatara.display:shorten-string (escape-controls text) 40 :one-line t))
+            (words (tuatara.display:shorten-told (escape-controls text) 40))
             (version (tuatara.buffer:buffer-version buffer))
             (within t))
         (multiple-value-bind (start end) (tuatara.buffer:buffer-bounds buffer)

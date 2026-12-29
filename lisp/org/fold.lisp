@@ -203,12 +203,12 @@ of it, then folded again."
 buffer; NIL for none."
   (and range (cons (org-parse-octet parse (car range)) (org-parse-octet parse (cdr range)))))
 
-(defun org-cycle-headline (parse headline)
-  "Cycle HEADLINE's subtree, of PARSE: folded, then its children, then all of it, then folded again."
-  (let ((text (org-parse-text parse)))
-    (org-cycle-ranges (org-parse-buffer parse) (org-octet-range parse (org-fold-range headline text))
-                      (mapcar (lambda (child) (org-octet-range parse (org-fold-range child text)))
-                              (org-child-headlines headline)))))
+(defun org-cycle-node (parse node children)
+  "Cycle NODE, a headline or a list item of PARSE, CHILDREN those right under
+it: folded, then its children, then all of it, then folded again; one with
+nothing under its first line is said to be empty."
+  (flet ((range (node) (org-octet-range parse (org-fold-range node (org-parse-text parse)))))
+    (org-cycle-ranges (org-parse-buffer parse) (range node) (mapcar #'range children))))
 
 (defun org-stars (rope line)
   "The level of the headline whose line starts at the octet LINE of ROPE (how
@@ -244,15 +244,15 @@ those two lines are looked at."
 
 (defun org-text-end-between (buffer from to)
   "Where BUFFER's text from the octet FROM below TO ends, the blank lines after
-it left out: the end of its last line that is not blank (before its line
-end), or FROM."
+it left out, one of a form feed alone among them: the end of its last line that is
+not blank (before its line end), or FROM."
   (let ((rope (tuatara.buffer:buffer-text buffer)))
     (loop with p = to
           while (> p from)
           do (let* ((line (max from (tuatara.buffer:buffer-line-start buffer (1- p))))
                     (end (min p (tuatara.buffer:buffer-line-end buffer line))))
                (when (loop for i from line below end
-                           thereis (not (member (tuatara.text:rope-octet rope i) tuatara.text:*blank-octets*)))
+                           thereis (not (member (tuatara.text:rope-octet rope i) tuatara.text:*separating-octets*)))
                  (return end))
                (setf p line))
           finally (return from))))
@@ -273,7 +273,7 @@ begins with a star, or NIL; found by looking for the stars alone."
 
 (defun org-cycle-headline-at (buffer line)
   "Cycle the subtree of the headline whose line starts at the octet LINE of
-BUFFER, as ORG-CYCLE-HEADLINE does, found by reading its lines rather than by
+BUFFER, as ORG-CYCLE-NODE does, found by reading its lines rather than by
 parsing the file: it ends at the next headline of its level or above, its
 direct children are the headlines in it with no shallower one before them.
 True when it did; NIL, nothing done, when the subtree is longer than
@@ -314,19 +314,6 @@ True when it did; NIL, nothing done, when the subtree is longer than
 (defun org-item-on-line (tree position)
   "The list item of TREE beginning at the character POSITION (a line's start), or NIL."
   (org-node-at tree position (lambda (node) (and (eq (org-node-type node) 'item) (= (org-node-begin node) position)))))
-
-(defun org-cycle-item (parse item)
-  "Cycle the list ITEM, of PARSE, as ORG-CYCLE-HEADLINE cycles a headline:
-folded, then its sub-items, then all of it; one with nothing under its first
-line is said to be empty."
-  (let* ((text (org-parse-text parse))
-         (range (org-fold-range item text)))
-    (if (null range)
-        (message "Empty entry")
-        (org-cycle-ranges (org-parse-buffer parse) (org-octet-range parse range)
-                          (mapcar (lambda (child) (org-octet-range parse (org-fold-range child text)))
-                                  (org-child-items item))))
-    t))
 
 (defparameter *org-drawer-look-back* 256
   "The most lines \\`TAB' looks back over for the start of a drawer it may be
@@ -411,27 +398,42 @@ snippet is put in and no text is indented."
            (text (and parse (org-parse-text parse)))
            (headline (and tree (org-headline-on-line tree text (org-parse-point parse)))))
       (cond ((expand-snippet-at-point))
-            (headline (org-cycle-headline parse headline))
+            (headline (org-cycle-node parse headline (org-child-headlines headline)))
             ((and tree (org-cycle-item-indentation parse)))
             ((and *org-cycle-include-plain-lists* tree
                   (let ((item (org-item-on-line tree (string-line-start text (org-parse-point parse)))))
-                    (and item (org-cycle-item parse item)))))
+                    (when item (org-cycle-node parse item (org-child-items item)) t))))
             (t (indent-for-tab-command))))))
 
-(defun org-overview (parse)
-  "Show only the headlines of the first level of PARSE's buffer, all else folded."
-  (tuatara.display:unfold-all (org-parse-buffer parse))
-  (dolist (headline (org-node-children (org-parse-tree parse)))
-    (when (eq (org-node-type headline) 'headline)
-      (let ((range (org-fold-range headline (org-parse-text parse))))
-        (when range (org-fold-chars parse (car range) (cdr range)))))))
+(defun org-headline-places (buffer)
+  "Where each headline of BUFFER begins and its level, (START . LEVEL), in order, by the lines that begin
+with stars alone (MAP-ORG-HEADLINES): nothing is parsed."
+  (let ((places '()))
+    (map-org-headlines buffer 0 (tuatara.buffer:buffer-size buffer)
+                       (lambda (start level) (push (cons start level) places)))
+    (nreverse places)))
 
-(defun org-contents (parse)
-  "Show all the headlines of PARSE's buffer, their own text folded."
-  (tuatara.display:unfold-all (org-parse-buffer parse))
-  (dolist (headline (org-headlines (org-parse-tree parse)))
-    (let ((section (org-section-range headline (org-parse-text parse))))
-      (when section (org-fold-chars parse (car section) (cdr section))))))
+(defun org-fold-to-headlines (buffer places)
+  "Fold BUFFER, all of it shown again first, to the lines that begin at PLACES, headlines of it in order
+as ORG-HEADLINE-PLACES gives them, and what stands above the first."
+  (tuatara.display:unfold-all buffer)
+  (loop for ((start) next) on places
+        do (let ((line-end (tuatara.buffer:buffer-line-end buffer start)))
+             (tuatara.display:fold-region buffer line-end
+                                          (org-text-end-between buffer line-end
+                                                                (or (car next) (tuatara.buffer:buffer-size buffer)))))))
+
+(defun org-overview (buffer)
+  "Show only the headlines of BUFFER that are under no other, those of the first level, all else folded."
+  (org-fold-to-headlines buffer
+                         (loop with shallowest = most-positive-fixnum
+                               for place in (org-headline-places buffer)
+                               when (<= (cdr place) shallowest)
+                                 collect place and do (setf shallowest (cdr place)))))
+
+(defun org-contents (buffer)
+  "Show all the headlines of BUFFER, their own text folded."
+  (org-fold-to-headlines buffer (org-headline-places buffer)))
 
 (define-command org-global-cycle (:cursors :once)
   "Cycle the whole buffer: its overview (the headlines of the first level),
@@ -441,30 +443,27 @@ In a table, go back a field, aligned."
     (let ((parse (org-parse-now buffer)))
       (when (and parse (not (org-table-previous-field)))
         (case (tuatara.buffer:buffer-local buffer 'org-global-view)
-          (:overview (org-contents parse)
+          (:overview (org-contents buffer)
                      (setf (tuatara.buffer:buffer-local buffer 'org-global-view) :contents)
                      (message "Contents"))
           (:contents (tuatara.display:unfold-all buffer)
                      (setf (tuatara.buffer:buffer-local buffer 'org-global-view) :all)
                      (message "Show all"))
-          (t (org-overview parse)
+          (t (org-overview buffer)
              (setf (tuatara.buffer:buffer-local buffer 'org-global-view) :overview)
              (message "Overview")))
         (tuatara.display:point-out-of-folds buffer nil)))))
 
 (defun org-startup-visibility (buffer options)
   "Fold BUFFER as its #+STARTUP: words OPTIONS ask (ORG-STARTUP-OPTIONS), the
-last of them saying: overview (or fold), content, or showall (nofold); the
-file parsed only when one of the first two does."
-  (let ((choice (org-startup-choice options :visibility)))
-    (when (member choice '("overview" "fold" "content") :test #'string=)
-      (let ((parse (org-parse-now buffer)))
-        (when parse
-          (if (string= choice "content")
-              (progn (org-contents parse)
-                     (setf (tuatara.buffer:buffer-local buffer 'org-global-view) :contents))
-              (progn (org-overview parse)
-                     (setf (tuatara.buffer:buffer-local buffer 'org-global-view) :overview))))))))
+last of them saying: overview (or fold), content, or showall (nofold). The file
+is not parsed for it, so that a large one opens folded at once."
+  (let* ((choice (org-startup-choice options :visibility))
+         (view (cdr (assoc choice '(("overview" . :overview) ("fold" . :overview) ("content" . :contents))
+                           :test #'equal))))
+    (when view
+      (if (eq view :contents) (org-contents buffer) (org-overview buffer))
+      (setf (tuatara.buffer:buffer-local buffer 'org-global-view) view))))
 
 (defparameter *org-fold-metadata-most* (* 4 1024 1024)
   "The largest Org file, in octets, whose drawers and notes are folded as it
@@ -481,40 +480,6 @@ saying; with neither, as *ORG-FOLD-METADATA* says. A file larger than
     (when (and (if choice (string= choice "hidedrawers") *org-fold-metadata*)
                (<= size *org-fold-metadata-most*))
       (org-fold-drawers-in buffer 0 size))))
-
-(defmethod mode-enter ((mode org-mode) buffer)
-  "Show BUFFER as its #+STARTUP: lines say: folded or open, indented or not,
-the drawers and notes of its tasks folded (*ORG-FOLD-METADATA*)."
-  (call-next-method)
-  (let ((options (ignoring-errors-reported ("reading the startup options of ~a" (tuatara.buffer:buffer-name buffer))
-                   (org-startup-options buffer))))
-    (ignoring-errors-reported ("folding the drawers of ~a" (tuatara.buffer:buffer-name buffer))
-      (org-startup-metadata buffer options))
-    (ignoring-errors-reported ("folding ~a as it opens" (tuatara.buffer:buffer-name buffer))
-      (org-startup-visibility buffer options))
-    (ignoring-errors-reported ("indenting ~a as it opens" (tuatara.buffer:buffer-name buffer))
-      (org-startup-indentation buffer options))
-    (ignoring-errors-reported ("showing the pictures of ~a" (tuatara.buffer:buffer-name buffer))
-      (org-startup-pictures buffer options))))
-
-(defparameter *org-mode-locals*
-  '(:line-scale-function :line-prefix-function :folds :inline-pictures-function :row-pictures-function
-    :tall-lines-function :line-float-function :float-before-function :inline-pictures inline-picture-blocks
-    org-indent org-links-literal org-state org-parts org-fresh-returns org-hidden org-hidden-anchors
-    org-src-colours org-colours org-laid-out-ranges org-formula-preamble org-global-view
-    org-save-again)
-  "The buffer-locals Org mode gives a buffer, each let go of as it leaves the
-mode: its view (indentation, signs, folds, large headlines, pictures), its
-parse and its parts, and what is kept from them.")
-
-(defmethod mode-exit ((mode org-mode) buffer)
-  "Let go of the view Org mode gave BUFFER and of its parse
-\(*ORG-MODE-LOCALS*), so that the mode that follows shows the text as it is
-and the parse is not kept."
-  (dolist (local *org-mode-locals*)
-    (setf (tuatara.buffer:buffer-local buffer local) nil))
-  (tuatara.display:remove-replacements buffer :mode)
-  (call-next-method))
 
 (defun install-org-folding (editor)
   "Bind TAB and S-TAB in Org buffers to cycle their subtrees, and keep point out of what is folded."

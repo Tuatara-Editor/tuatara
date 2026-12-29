@@ -905,6 +905,17 @@ gutter (a row going on from the one above marked in it) and 21 blank columns."
           (true (works "/nowhere/xelatex"))
           (is = 3 runs))))))
 
+(define-test (inline-pictures preambles-tried-kept-to-a-number)
+  ;; a file whose preamble changes all the time does not make what is kept of them grow
+  (let ((tuatara.export::*formula-preambles-tried* (make-hash-table :test 'equal))
+        (tuatara.export::*formula-preambles-kept* 3))
+    (with-functions-replaced ((tuatara.export::formula-pages (lambda (&rest arguments)
+                                                               (declare (ignore arguments))
+                                                               (list :image))))
+      (loop for n from 1 to 10
+            do (true (tuatara.export::formula-preamble-works-p nil '("latex" . "/nowhere/xelatex") (format nil "~d" n) 20))
+               (true (<= 1 (hash-table-count tuatara.export::*formula-preambles-tried*) 3) "~d" n)))))
+
 (define-test (inline-pictures formulas-not-begun-where-none-can-be-drawn)
   ;; nothing here to draw formulas: once found, no job is begun for each formula that comes into sight
   (let ((tuatara.export::*formulas-undrawable* (cons tuatara-user:*latex-engines* (get-universal-time)))
@@ -1459,7 +1470,10 @@ begins."
 
 (define-test (inline-pictures formula-failed-not-begun-again)
   ;; a formula whose drawing fails is not begun again at the next frame, while the note is unchanged
-  (let ((calls 0))
+  (let ((calls 0)
+        ;; none drawn already by another test
+        (tuatara.export::*formula-images* (make-hash-table :test 'equal))
+        (tuatara.export::*formulas-undrawable* nil))
     ;; failing at most a few times, so that a session that begins it again at every frame still ends
     (sb-int:encapsulate 'tuatara.export::draw-formula-keys 'failing
                         (lambda (old job)

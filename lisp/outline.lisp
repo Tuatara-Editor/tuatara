@@ -145,7 +145,7 @@ semicolons or more, and its top-level forms."
                  (lambda (text)
                    (if (char= (char text 0) #\()
                        +form-level+
-                       (- (or (position #\; text :test-not #'char=) (length text)) 2)))))
+                       (- (or (position-if-not (lambda (c) (char= c #\;)) text) (length text)) 2)))))
 
 (defmethod mode-outline ((mode lisp-family-mode) buffer)
   "The headings of Lisp and its kin: comments of three semicolons or more, and

@@ -461,12 +461,51 @@ then type THEN; return the frontend and the editor."
   (fresh-start (format nil "o ~a C-x C-e ~a" (key-string code) then) :pending pending :width 160))
 
 (defun messages-text ()
-  "The text of *Messages*."
-  (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*")))
+  "The text of *Messages*, empty before anything was said."
+  (let ((buffer (tuatara.buffer:find-buffer "*Messages*")))
+    (if buffer (tuatara.buffer:buffer-string buffer) "")))
+
+(defun messages-mark ()
+  "A mark at the end of *Messages* as it is now, for MESSAGES-SINCE: it moves
+with the text as the oldest lines go. NIL while there is no *Messages*."
+  (let ((buffer (tuatara.buffer:find-buffer "*Messages*")))
+    (and buffer
+         (cons buffer (tuatara.text:make-anchor (tuatara.buffer:buffer-version buffer)
+                                                (tuatara.buffer:buffer-size buffer)
+                                                :bias :before)))))
+
+(defun messages-since (mark)
+  "What *Messages* got since MARK (MESSAGES-MARK) was made and still keeps: no
+more than what one test said, however many ran before it."
+  (let ((buffer (tuatara.buffer:find-buffer "*Messages*")))
+    (if buffer
+        (tuatara.buffer:buffer-string buffer
+                                      :start (if (eq buffer (car mark))
+                                                 (tuatara.text:anchor-position
+                                                  (cdr mark) (tuatara.buffer:buffer-version buffer))
+                                                 0))
+        "")))
 
 (defun showing (frontend &rest texts)
   "True when a frame FRONTEND painted had a row with all of TEXTS."
   (apply #'tuatara.frontend.fake:fake-frame-showing frontend texts))
+
+(define-test (scratch messages-mark-moves-with-the-text)
+  ;; *Messages* lets its oldest lines go: what was said after a mark is found all the same
+  (let ((tuatara.command:*messages-kept* 1000) (full nil) (long nil))
+    (run-keys (list (lambda ()
+                      (dotimes (n 1000) (tuatara.command:message "filler ~d" n))
+                      (let ((mark (messages-mark)))
+                        (tuatara.command:message "kea after the mark")
+                        (setf full (messages-since mark)))
+                      (let ((mark (messages-mark)))
+                        (dotimes (n 1001) (tuatara.command:message "takahe ~d" n))
+                        (setf long (messages-since mark))))))
+    (true (search "kea after the mark" full) "~s" full)
+    (false (search "filler" full) "~s" full)
+    (true (search "takahe 1000" long))
+    (true (search "takahe 2" long))
+    (false (search "kea" long))))
 
 (define-test (scratch evaluation-output-and-errors)
   ;; what the code prints goes to *Messages*, never to the terminal, and is said
@@ -670,15 +709,16 @@ does not take: longer than the editor waits for an evaluation it stopped to end.
 (define-test (scratch abandoned-evaluation-settings-put-back)
   ;; an evaluation given up on that gives a setting a value it does not take as its thread ends:
   ;; the setting goes back to what it held when the evaluation was given up on, and that is said
-  (let ((width tuatara-user:*fill-column*))
+  (let ((width tuatara-user:*fill-column*) (said (messages-mark)))
     (unwind-protect
          (progn
            (auto-save-session
             (list (format nil "M-: ~a RET" (key-string "(tuatara.tests::abandoned-evaluation-sample)"))
                   (list :until (lambda () (eql tuatara-user:*fill-column* 66)) 30)
                   "C-g"
-                  (list :until (lambda () (search "*fill-column* is \"wide\"" (messages-text))) 30))
+                  (list :until (lambda () (search "*fill-column* is \"wide\"" (messages-since said))) 30))
             :width 200 :pending t)
+           (true (search "*fill-column* is \"wide\"" (messages-since said)) "said by this evaluation")
            (is eql 66 tuatara-user:*fill-column* "~a" (messages-text)))
       (setf tuatara-user:*fill-column* width))))
 

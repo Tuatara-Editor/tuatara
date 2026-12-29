@@ -72,18 +72,11 @@ with it; NIL before the first headline."
   "The headlines beside HEADLINE, under the same parent (TREE's top for the first level), in order."
   (org-child-headlines (or (org-node-parent headline) tree)))
 
-(defun org-line-ends-kept (buffer start end text)
-  "TEXT, Org's text for BUFFER's octets START below END as an edit leaves it,
-each newline ending a line, with the line ends BUFFER had there: a line of TEXT
-that was a line there ends as it ended (a newline, a carriage return and a
-newline, or a carriage return alone), however the lines moved. A line changed
-ends as the line in its place ended, when there are as many lines as before. A
-new one as BUFFER makes lines (BUFFER-NEWLINE), a carriage return it came with
-before its newline left out. So no line end the edit did not make changes, in a
-file of one kind of line end or of several."
-  (let* ((old (tuatara.buffer:buffer-string buffer :start start :end end))
-         (crlf (buffer-crlf-p buffer))
-         ;; the lines there as Org reads them, each (TEXT . END): in a CRLF buffer a
+(defun org-line-ends-matched (old text newline crlf)
+  "TEXT with the line ends of the lines of OLD, the text it stands in place of, as
+ORG-LINE-ENDS-KEPT gives them; NEWLINE ends a new line, and CRLF is true where a carriage
+return before a newline belongs to the line's end."
+  (let* (;; the lines there as Org reads them, each (TEXT . END): in a CRLF buffer a
          ;; carriage return before a newline belongs to the end, elsewhere to the text
          (old-lines (let ((lines '()) (from 0) (n (length old)))
                       (loop for i from 0 below n
@@ -103,8 +96,7 @@ file of one kind of line end or of several."
          (new-lines (or (uiop:split-string text :separator '(#\Newline)) (list "")))
          (ended (butlast new-lines))
          (same-count (= (length ended) (length old-lines)))
-         (by-text (make-hash-table :test 'equal))
-         (newline (tuatara.buffer:buffer-newline buffer)))
+         (by-text (make-hash-table :test 'equal)))
     (loop for (line . ending) in (reverse old-lines) do (push ending (gethash line by-text)))
     ;; lines found again first, each taking an end of its own text in order
     (let ((endings (loop for line in ended
@@ -121,6 +113,22 @@ file of one kind of line end or of several."
                      ;; a new line ends as the buffer's do, a carriage return it came with left out
                      (progn (write-string (string-right-trim '(#\Return) line) out) (write-string newline out))))
         (write-string (car (last new-lines)) out)))))
+
+(defun org-line-ends-kept (buffer start end text)
+  "TEXT, Org's text for BUFFER's octets START below END as an edit leaves it,
+each newline ending a line, with the line ends BUFFER had there: a line of TEXT
+that was a line there ends as it ended (a newline, a carriage return and a
+newline, or a carriage return alone), however the lines moved. A line changed
+ends as the line in its place ended, when there are as many lines as before. A
+new one as BUFFER makes lines (BUFFER-NEWLINE), a carriage return it came with
+before its newline left out. So no line end the edit did not make changes, in a
+file of one kind of line end or of several."
+  (let ((old (tuatara.buffer:buffer-string buffer :start start :end end))
+        (newline (tuatara.buffer:buffer-newline buffer)))
+    ;; newlines alone, before and after: nothing to look up, however many lines there are
+    (if (and (string= newline (string #\Newline)) (not (find #\Return old)) (not (find #\Return text)))
+        text
+        (org-line-ends-matched old text newline (buffer-crlf-p buffer)))))
 
 (defun org-replace-chars (parse from to text &key point)
   "Put TEXT in place of the characters FROM below TO of PARSE (an ORG-PARSE)
@@ -227,7 +235,7 @@ step to undo, point staying on its character."
         (when (<= (+ begin level) position) (incf shift by))
         (setf at (+ begin level))))
     (push (subseq text at to) pieces)
-    (org-replace-chars parse from to (apply #'concatenate 'string (nreverse pieces))
+    (org-replace-chars parse from to (format nil "~{~a~}" (nreverse pieces))
                        :point (max from (+ position shift)))))
 
 (defun org-change-headline-level (subtree by)
@@ -512,9 +520,9 @@ it; both the start for OLD NIL."
 
 (defun org-repeat-counts (headline text)
   "What HEADLINE's counts count in TEXT as its task repeats, as a list (DONE
-ALL SUB-TASKS-P): its TODO sub-headlines, or with none the checkboxes of its
-entry (ORG-BOXES-TICKED)."
-  (multiple-value-bind (all finished) (org-headline-todo-counts headline)
+ALL SUB-TASKS-P): its TODO sub-headlines (ORG-COUNTED-TODOS), or with none the
+checkboxes of its entry (ORG-BOXES-TICKED)."
+  (multiple-value-bind (all finished) (org-counted-todos headline)
     (if (plusp all)
         (list finished all t)
         (let ((line-end (string-line-end text (org-node-begin headline))))
@@ -550,6 +558,34 @@ was given again, whether BOXES-CLEARED and how many sub-tasks were REOPENED."
                    (t "Entry repeats"))
              (and next (format-day "%F %a" next)) first-todo boxes-cleared reopened)))
 
+(defun org-repeated-title (headline-line begin text headline old first-todo)
+  "HEADLINE-LINE, the first line of the entry of HEADLINE, which begins at BEGIN of TEXT, with the
+keyword FIRST-TODO in place of OLD."
+  (multiple-value-bind (keyword-at old-end) (org-keyword-span text headline old)
+    (concatenate 'string (subseq headline-line 0 (- keyword-at begin)) first-todo " "
+                 (subseq headline-line (- old-end begin)))))
+
+(defun org-repeated-entry-text (title moved now done-for subtree keywords counts)
+  "The text of an entry that repeats, for its next time, and of its sub-tasks SUBTREE when any of
+them is opened again: TITLE its first line, MOVED the lines under it, their dates moved, or NIL for
+none, LAST_REPEAT set for DONE-FOR, the day a rule's task is done for, or NOW, its checkboxes cleared, and
+the counts of its title cleared when what they count is (COUNTS, ORG-REPEAT-COUNTS). KEYWORDS are the
+note's, as ORG-PARSE-TODO-KEYWORDS gives them. Returns also how many boxes were cleared, how many sub-tasks opened
+again, and the title."
+  (multiple-value-bind (lines boxes-cleared) (org-boxes-cleared (text-lines (or moved "")))
+    (multiple-value-bind (reopened-lines reopened)
+        (org-subtasks-reopened (text-lines subtree) (cdr keywords) (first (car keywords)))
+      (let* ((title (if (if (third counts) (plusp reopened) boxes-cleared) (org-cookies-nought title) title))
+             (last-repeat (or done-for (and *org-log-repeat* (org-timestamp-text now))))
+             (lines (if last-repeat (org-entry-lines-with lines "LAST_REPEAT" last-repeat) lines))
+             (entry (org-entry-from-lines title lines
+                                          (and moved (or (ends-with-newline-p moved) (null lines))))))
+        (values (if (plusp reopened)
+                    (format nil "~a~{~a~^~%~}~:[~;~%~]" (ensure-final-newline entry)
+                            reopened-lines (ends-with-newline-p subtree))
+                    entry)
+                boxes-cleared reopened title)))))
+
 (defun org-repeat-entry (parse headline position old done now &key cancelling-time)
   "Repeat the task of HEADLINE (of PARSE, an ORG-PARSE), with timestamps
 that repeat, as it goes from OLD to the done keyword DONE at the universal
@@ -578,38 +614,19 @@ not done: noted as such \(ORG-OCCURRENCE-NOTE), whatever *ORG-LOG-REPEAT* says."
          (entry (org-entry-with-log headline text
                                     (org-repeat-log-lines headline text old done now counts cancelling-time)
                                     *org-log-into-drawer*))
-         (entry-line-end (or (position #\Newline entry) (length entry)))
+         (line (subseq entry 0 (position #\Newline entry)))
          (passed-over (if cancelling-time (cons cancelling-time cancelled) cancelled))
          ;; a date in the title repeats as one under it does
-         (headline-text (org-repeat-timestamps
-                         (multiple-value-bind (keyword-at old-end) (org-keyword-span text headline old)
-                           (concatenate 'string (subseq entry 0 (- keyword-at begin)) first-todo " "
-                                        (subseq entry (- old-end begin) entry-line-end)))
-                         now passed-over))
-         (body (if (< entry-line-end (length entry)) (subseq entry (1+ entry-line-end)) ""))
-         (moved (org-repeat-timestamps body now passed-over))
+         (title (org-repeat-timestamps (org-repeated-title line begin text headline old first-todo) now passed-over))
+         (moved (and (< (length line) (length entry))
+                     (org-repeat-timestamps (subseq entry (1+ (length line))) now passed-over)))
          (rule (org-rule-timestamp-in entry 0 (length entry)))
-         (done-for (and rule (org-rule-done-text rule (org-headline-property headline "LAST_REPEAT") now cancelled)))
-         (subtree (subseq text end subtree-end)))
-    (multiple-value-bind (lines boxes-cleared) (org-boxes-cleared (text-lines moved))
-      (multiple-value-bind (reopened-lines reopened)
-          (org-subtasks-reopened (text-lines subtree) (cdr keywords) first-todo)
-        (let* ((headline-text (if (if (third counts) (plusp reopened) boxes-cleared)
-                                  (org-cookies-nought headline-text)
-                                  headline-text))
-               (lines (cond (done-for (org-entry-lines-with lines "LAST_REPEAT" done-for))
-                            (*org-log-repeat* (org-entry-lines-with lines "LAST_REPEAT" (org-timestamp-text now)))
-                            (t lines)))
-               (new (org-entry-from-lines headline-text lines
-                                          (or (ends-with-newline-p moved)
-                                              (and (null lines) (< entry-line-end (length entry)))))))
-          (when (plusp reopened)
-            (setf new (concatenate 'string (ensure-final-newline new)
-                                   (format nil "~{~a~^~%~}~:[~;~%~]"
-                                           reopened-lines (ends-with-newline-p subtree)))))
-          (org-replace-chars parse begin (if (plusp reopened) subtree-end end) new
-                             :point (if (<= position line-end) (min position (+ begin (length headline-text))) begin))
-          (org-repeat-message rule done-for cancelled cancelling-time first-todo boxes-cleared reopened))))))
+         (done-for (and rule (org-rule-done-text rule (org-headline-property headline "LAST_REPEAT") now cancelled))))
+    (multiple-value-bind (new boxes-cleared reopened title)
+        (org-repeated-entry-text title moved now done-for (subseq text end subtree-end) keywords counts)
+      (org-replace-chars parse begin (if (plusp reopened) subtree-end end) new
+                         :point (if (<= position line-end) (min position (+ begin (length title))) begin))
+      (org-repeat-message rule done-for cancelled cancelling-time first-todo boxes-cleared reopened))))
 
 (defun org-change-todo (new-keyword)
   "Set the TODO keyword of the headline point is in to what NEW-KEYWORD, a
@@ -1349,14 +1366,16 @@ ORG-REFILINGS, or NIL: none once undoing has put them all back."
 
 (defun org-refilings-missing (refilings)
   "Those entries of REFILINGS, an ORG-REFILINGS, found not to be in the files they went to."
-  (remove :missing (org-refilings-entries refilings) :key #'org-refiled-state :test-not #'eq))
+  (remove-if-not (lambda (state) (eq state :missing)) (org-refilings-entries refilings) :key #'org-refiled-state))
 
 (defun org-refiled-names (entries)
-  "The names of the files ENTRIES, a list of ORG-REFILED, went to, in words."
+  "The names of the files ENTRIES, a list of ORG-REFILED, went to, in words, each
+as ESCAPE-CONTROLS writes it."
   (format nil "~{~a~^, ~}"
           (remove-duplicates (mapcar (lambda (entry)
-                                       (tuatara.io:native-file-name (tuatara.buffer:buffer-file
-                                                                     (org-refiled-target entry))))
+                                       (values (escape-controls (tuatara.io:native-file-name
+                                                                 (tuatara.buffer:buffer-file
+                                                                  (org-refiled-target entry))))))
                                      entries)
                              :test #'string=)))
 
@@ -1513,7 +1532,7 @@ are not on disk where they went asks first: to save the files they went to befor
 all of them together when entries went round between them (ORG-REFILED-RING), or, when
 those were saved or closed without them, to save it all the same. Asks nothing with QUIET,
 which counts as no, and says when it is not saved."
-  (let ((refilings (org-refilings-of buffer)) (name (tuatara.buffer:buffer-name buffer)))
+  (let ((refilings (org-refilings-of buffer)) (name (escape-controls (tuatara.buffer:buffer-name buffer))))
     (if (null refilings)
         t
         (let* ((missing (org-refilings-missing refilings))
@@ -1559,7 +1578,8 @@ saved when they are not to be."
           (when *saving-in-turn* (push (cons key yes) (rest *saving-in-turn*)))
           (if yes
               (agree-to-joint-save ring)
-              (message "~a are not saved: what was refiled between them is not on disk where it went yet" names))
+              (message "~a are not saved: what was refiled between them is not on disk where it went yet"
+                       (buffers-told-to-all ring)))
           yes))))
 
 (defun org-refiled-before-save (buffer)
@@ -1579,8 +1599,8 @@ is not saved, by a no, an error or \\`C-g', neither is BUFFER, which is said: :R
                   (t :refused)))
         (error (e)
           (setf (org-refilings-save refilings) nil)
-          (let ((words (format nil "~a is not saved: ~a" name e)))
-            (when (typep e 'quit) (error 'quit :words words))
+          (let ((words (format nil "~a is not saved: ~a" name (tuatara.runtime:failure-words e :said t))))
+            (when (typep e 'quit) (tuatara.runtime:quit-saying e words))
             (message "~a" words)
             :refused))))))
 

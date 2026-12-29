@@ -275,6 +275,18 @@ once set, is there (many ARM processors have none)."
   (is equalp (octets-given 97 98 99) (tuatara.io:inflate (octets-given 1 3 0 #xFC #xFF 97 98 99) :size 0 :limit 100))
   (fail (tuatara.io:inflate (octets-given 1 3 0 #xFC #xFF 97 98 99) :size 0 :limit 2) tuatara.io:zip-error))
 
+(define-test (core-edges deflated-data-of-a-false-size)
+  ;; no more room is made for data than it could fill, whatever size its file claims; a true one is taken as it is
+  (let ((before (sb-ext:get-bytes-consed)))
+    (is equalp (octets-given 97 98 99)
+        (tuatara.io:inflate (octets-given 1 3 0 #xFC #xFF 97 98 99) :size (expt 2 28) :limit (expt 2 28)))
+    (true (< (- (sb-ext:get-bytes-consed) before) (expt 2 24))))
+  (let ((zeros (make-array 1000000 :element-type '(unsigned-byte 8) :initial-element 0)))
+    (is equalp zeros (tuatara.io:inflate (tuatara.io::deflate zeros) :size 1000000))))
+
+(define-test (core-edges too-much-to-deflate-said)
+  (fail (tuatara.io::deflate (octets-given 1 2 3) :end (expt 2 31)) tuatara.io:zip-error))
+
 (define-test (core-edges inflate-refuses-a-block-with-no-end)
   ;; a block whose codes give the end of the block no code is damaged, and says so rather than reading on
   (let ((writer (tuatara.io::make-bit-writer 64)))
@@ -461,10 +473,10 @@ once set, is there (many ARM processors have none)."
   (false (tuatara.text:json-get "abc" 1))
   (is = 2 (tuatara.text:json-get (vector 1 2) 1))
   ;; an empty needle stands nowhere, and the count ends
-  (multiple-value-bind (count ended) (within-seconds 2 (lambda () (tuatara.text:search-count "" "abc")))
+  (multiple-value-bind (count ended) (within-seconds 2 (lambda () (tuatara.text:count-substring "" "abc")))
     (true ended)
     (is eql 0 count))
-  (is = 2 (tuatara.text:search-count "ab" "abcab")))
+  (is = 2 (tuatara.text:count-substring "ab" "abcab")))
 
 (define-test (core-edges html-fetches-counted)
   ;; what a page would fetch, from the internet and from beside it; what is written in it is neither
@@ -683,7 +695,7 @@ tps://e/a\">")
   ;; a thread kept for all work does not keep the secret of whoever made it
   (let ((tuatara.runtime:*secret-at-hand* t))
     (is eq nil (sb-thread:join-thread
-                (tuatara.runtime:make-guarded-thread (lambda () tuatara.runtime:*secret-at-hand*) :secret nil)))
+                (tuatara.runtime:make-guarded-thread (lambda () tuatara.runtime:*secret-at-hand*) :kept t)))
     (is eq t (sb-thread:join-thread
               (tuatara.runtime:make-guarded-thread (lambda () tuatara.runtime:*secret-at-hand*))))))
 
@@ -736,12 +748,75 @@ tps://e/a\">")
       (fail (tuatara.io::check-shown-place link) tuatara.io:file-system-error))
     (is equal '() (tuatara.io::mount-arguments (list "/") '() '()))))
 
+(define-test (core-edges sandbox-never-shows-private-keys)
+  ;; the directories of your private keys, one in them and one that holds them are shown to no program shut in, by
+  ;; whatever name; a file there may be shown alone, and a directory beside them is shown as it was
+  (uiop:with-temporary-file (:pathname file)
+    (let* ((home (format nil "~a-home/" (uiop:native-namestring file)))
+           (dotfiles (concatenate 'string home "dotfiles/"))
+           (gpg (format nil "~a-gpg/" (uiop:native-namestring file))))
+      (flet ((in-home (name) (concatenate 'string home name)))
+        (unwind-protect
+             (progn
+               (dolist (directory (list dotfiles (in-home "dotfiles/ssh/") (in-home "dotfiles/gpg/private/")
+                                        (in-home ".gnupg/private-keys-v1.d/")
+                                        (in-home "code/") gpg))
+                 (ensure-directories-exist directory))
+               (sb-posix:symlink "dotfiles/ssh" (in-home ".ssh"))
+               (alexandria:write-string-into-file "Host pinetree" (in-home "dotfiles/ssh/config"))
+               (with-environment-variable ("HOME" home)
+                 (with-environment-variable ("GNUPGHOME" gpg)
+                   (dolist (place (list (in-home ".ssh") (in-home ".ssh/") (in-home "dotfiles/ssh") dotfiles
+                                        (in-home ".gnupg") (in-home ".gnupg/private-keys-v1.d/") gpg))
+                     (false (tuatara.io:shown-place-p place) "~a shown" place)
+                     (fail (tuatara.io::mount-arguments (list place) '() '()) tuatara.io:file-system-error))
+                   (dolist (place (list (in-home "code/") (in-home ".ssh/config") (in-home ".ssh/none")))
+                     (true (tuatara.io:shown-place-p place) "~a not shown" place)))
+                 ;; a GNUPGHOME not named from the root is taken from where Tuatara was started, or the home directory
+                 (let ((here (uiop:getcwd)))
+                   (unwind-protect
+                        (progn
+                          (uiop:chdir home)
+                          (dolist (own '("dotfiles/gpg" "./dotfiles/gpg/" "~/dotfiles/gpg"))
+                            (with-environment-variable ("GNUPGHOME" own)
+                              (false (tuatara.io:shown-place-p (in-home "dotfiles/gpg/private/")) "~a" own)
+                              (true (tuatara.io:shown-place-p (in-home "code/")) "~a" own))))
+                     (uiop:chdir here)))
+                 ;; a GNUPGHOME that holds the home directory shuts nothing else in it out
+                 (with-environment-variable ("GNUPGHOME" "/")
+                   (true (tuatara.io:shown-place-p (in-home "code/"))))))
+          (uiop:delete-directory-tree (pathname home) :validate t :if-does-not-exist :ignore)
+          (uiop:delete-directory-tree (pathname gpg) :validate t :if-does-not-exist :ignore))))))
+
+(define-test (core-edges sandbox-shows-nothing-holding-private-keys)
+  ;; a directory that holds one of your private keys, by a link or by $GNUPGHOME, is shown to no program shut in, but
+  ;; to one given your keys on purpose; a directory beside it is, and so is one that holds none
+  (with-test-home (home)
+    (let ((home (namestring home)))
+      (flet ((in-home (name) (concatenate 'string home name)))
+        (dolist (name '("dotfiles/ssh/" "dotfiles/vim/" "code/app/" "work/gpg/"))
+          (ensure-directories-exist (in-home name)))
+        (sb-posix:symlink "dotfiles/ssh" (in-home ".ssh"))
+        (with-environment-variable ("GNUPGHOME" (in-home "work/gpg"))
+          (dolist (name '("dotfiles" "dotfiles/ssh" "work" "work/gpg" ".ssh"))
+            (is equal "your private keys are kept there" (tuatara.io:place-unshown-why (in-home name)) "~a" name))
+          (dolist (name '("dotfiles/vim" "code" "code/app"))
+            (true (tuatara.io:shown-place-p (in-home name)) "~a" name))
+          (true (search "home directory" (tuatara.io:place-unshown-why home)))
+          (let ((tuatara.io:*private-keys-shown* t))
+            (true (tuatara.io:shown-place-p (in-home "dotfiles")))
+            (false (tuatara.io:shown-place-p home))))
+        (with-environment-variable ("GNUPGHOME" nil)
+          (true (tuatara.io:shown-place-p (in-home "work"))))))))
+
 (define-test (core-edges query-regexes-read-as-searches)
   ;; a rule's #match? that repeats a repeated part is refused, as a search from a file is
   (false (cl-ppcre:scan (tuatara.syntax::compile-regex-for-query "(a+)+b") "aab"))
   (false (cl-ppcre:scan (tuatara.syntax::compile-regex-for-query "(a|a)*b") "aab"))
   (false (cl-ppcre:scan (tuatara.syntax::compile-regex-for-query "(a") "(a"))
   (true (cl-ppcre:scan (tuatara.syntax::compile-regex-for-query "^[A-Z]") "Foo"))
+  ;; .* after a word's edge, tried wherever the edge is
+  (true (cl-ppcre:scan (tuatara.syntax::compile-regex-for-query "\\b.*b") " ab"))
   (false (cl-ppcre:scan (tuatara.syntax::compile-regex-for-query "^[A-Z]") "foo")))
 
 (define-test (core-edges mapped-file-kept-from-programs)
@@ -993,7 +1068,7 @@ three runs of CALLS calls."
                         minimize (let ((start (progn (measures :time) (get-internal-run-time))))
                                    (loop repeat 2000000 do (funcall function b))
                                    (- (get-internal-run-time) start)))))
-           (setf (tuatara.buffer:buffer-local b :line-ending) :crlf)
+           (setf (tuatara.buffer:buffer-line-ending b) :crlf)
            (true (tuatara.buffer:buffer-crlf-p b))
            (let ((ending (seconds #'tuatara.buffer:buffer-line-ending))
                  (name (seconds #'tuatara.buffer:buffer-name)))
@@ -1178,6 +1253,31 @@ the stack, whatever this machine does."
       (sb-int:unencapsulate 'tuatara.io::processes-in 'counted))
     (is = 0 looks)))
 
+(define-test (core-edges programs-ended-together-in-time)
+  ;; those that do not end are ended together with what they started, SIGTERM passed over or not, in the time given to
+  ;; all; one that is not among them goes on; those that end by themselves are not waited for longer
+  (let ((mark (format nil "34.~d" (+ 100000 (random 900000)))) (other (format nil "35.~d" (+ 100000 (random 900000)))))
+    (flet ((start (script &rest arguments)
+             (tuatara.io:start-program (list (tuatara.io:find-program "sh") "-c"
+                                             (apply #'format nil script arguments))))
+           (seconds (processes)
+             (let ((start (get-internal-real-time)))
+               (tuatara.io:end-programs-in-time processes 1/2)
+               (float (tuatara.runtime:seconds-since start)))))
+      (let ((bystander (start "sleep ~a" other))
+            (deaf (loop repeat 3 collect (start "trap '' TERM; sleep ~a & while :; do sleep ~:*~a; done" mark)))
+            (plain (start "sleep ~a & wait" mark)))
+        (unwind-protect
+             (progn (sleep 0.3)
+                    (let ((taken (seconds (cons plain deaf))))
+                      (true (< taken 1.5) "~a s" taken))
+                    (true (gone-within mark 1))
+                    (true (sb-ext:process-alive-p bystander))
+                    (let ((taken (seconds (list (start "sleep 0.05")))))
+                      (true (< taken 0.3) "~a s" taken))
+                    (true (< (seconds '()) 0.1)))
+          (mapc #'tuatara.io:done-with-program (list* bystander plain deaf)))))))
+
 (define-test (core-edges one-sandbox-trial-at-a-time)
   ;; asked again and again before it is known, the sandbox is tried once, and the PATH not walked each time
   (let ((kept tuatara.io::**sandbox-state**) (finds 0) (here sb-thread:*current-thread*))
@@ -1329,6 +1429,26 @@ the stack, whatever this machine does."
         ;; an error leaves the file as it was, and nothing beside it
         (fail (tuatara.io:replace-file path (lambda (fd) (declare (ignore fd)) (error "no more"))))
         (is equal '("kept") (tuatara.io:directory-names (namestring dir)))))))
+
+(define-test (core-edges replaced-file-given-over-before-its-name)
+  ;; what NAMING does is done to the new file, whole, while the old one still has the name, by either way of writing it
+  (with-test-directory (dir)
+    (let ((path (tuatara.io:path-join (namestring dir) "kept")))
+      (flet ((written (old text)
+               (let ((calls '()))
+                 (tuatara.io:replace-file path text :naming (lambda (now to)
+                                                              (push (list (file-text now) to (and old (file-text to)))
+                                                                    calls)))
+                 (is equal (list (list text path old)) calls)
+                 (is string= text (file-text path)))))
+        (written nil "first")
+        (written "first" "second")
+        (sb-int:encapsulate 'tuatara.io::open-unnamed-at 'refusing (constantly nil))
+        (unwind-protect (written "second" "third")
+          (sb-int:unencapsulate 'tuatara.io::open-unnamed-at 'refusing)))
+      (fail (tuatara.io:replace-file path "fourth" :naming (lambda (now to) (declare (ignore now to)) (error "no"))))
+      (is string= "third" (file-text path))
+      (is equal '("kept") (tuatara.io:directory-names (namestring dir))))))
 
 (define-test (core-edges writes-cut-short-found)
   ;; a new file a write cut short left is told of, once it is not being written any more
@@ -1728,11 +1848,16 @@ true when the helper answered in time."
   ;; a collection that freed little is followed by one more in the command loop, where what held the memory is
   ;; left, and no more than that; none where the heap is short no longer, or never was
   (loop for (short at-once later) in '(((t t t t) 1 1) ((t t nil) 1 0) ((t nil) 1 0) ((nil) 0 0))
-        do (let ((collections 0) (tuatara.runtime::*room-still-short* nil))
+        do (let ((collections 0) (tuatara.runtime::*room-still-short* nil) (tested sb-thread:*current-thread*))
+             ;; what the threads of other tests ask meanwhile, as the watch on the memory does, is answered as ever
              (sb-int:encapsulate 'tuatara.runtime:heap-short-p 'test
-                                 (lambda (f &rest used) (declare (ignore f used)) (pop short)))
+                                 (lambda (f &rest used)
+                                   (if (eq tested sb-thread:*current-thread*) (pop short) (apply f used))))
              (sb-int:encapsulate 'sb-ext:gc 'test
-                                 (lambda (f &rest options) (declare (ignore f options)) (incf collections)))
+                                 (lambda (f &rest options)
+                                   (if (eq tested sb-thread:*current-thread*)
+                                       (incf collections)
+                                       (apply f options))))
              (unwind-protect
                   (progn (true (tuatara.runtime:make-room-after (make-condition 'sb-kernel::heap-exhausted-error)))
                          (is = at-once collections)

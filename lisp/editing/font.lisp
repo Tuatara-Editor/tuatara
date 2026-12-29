@@ -43,7 +43,7 @@ held (\\`C-<wheel-up>'), a step smaller as it turns down."
   (let ((key (editor-this-key *editor*)))
     (scale-font (+ (font-steps) (if (and key (eq (tuatara.frontend:key-base key) :wheel-up)) 1 -1)))))
 
-(defun fixed-width-family-p (name families)
+(defun begins-with-family-p (name families)
   "True when NAME, a font family with any style and size after it, begins with
 one of FAMILIES, whole words matched in any case."
   (some (lambda (family)
@@ -72,13 +72,13 @@ init file sets it for good. In a terminal the font is the terminal's."
     (cond ((null families) (message "In a terminal the font is the terminal's to change"))
           (t (let* ((frontend (editor-frontend *editor*))
                     (name (string-trim " " (completing-read "Font: " families)))
-                    (family (and (plusp (length name)) (fixed-width-family-p name families)))
+                    (family (and (plusp (length name)) (begins-with-family-p name families)))
                     (full (and family (tuatara.frontend:frontend-set-font frontend name))))
                (cond ((zerop (length name)))
                      (full (message "Font ~a" full))
                      ;; installed, but not in the style or size typed
                      (family (message "Font ~a is not to be had" name))
-                     ((fixed-width-family-p
+                     ((begins-with-family-p
                        name (mapcar #'first (fonts-listed #'tuatara.frontend:frontend-font-faces)))
                       (message "~a is no fixed-width font, and the window's text stands in columns: ~
                                 the font is as it was"

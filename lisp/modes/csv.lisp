@@ -7,9 +7,8 @@
 ;;;; breaks; a quote opens one only where a field begins, so that 12" in a field
 ;;;; is a plain character, and a quote inside one is written twice. The header
 ;;;; lock shows the first line in the window's header line, laid out and coloured
-;;;; the same way, a row of work a frame. Coloured sparsely, as Emacs's csv-mode
-;;;; colours, only the separators, the quoted fields and the lines that start
-;;;; with # are coloured.
+;;;; the same way, a row of work a frame. Coloured sparsely, only the
+;;;; separators, the quoted fields and the lines that start with # are coloured.
 
 (in-package #:tuatara.defaults)
 
@@ -338,27 +337,6 @@ DELIMITER are as DO-CSV-OCTETS takes them."
       (when return-before (line-ended line-start)))
     (values start found)))
 
-(defun unchanged-before (version now)
-  "How far into the text the changes from VERSION, a version of a text, to
-NOW, a later one, leave it as it was: the start of the first change (the
-text's end when there is none, MOST-POSITIVE-FIXNUM); NIL when that is not
-known, VERSION not before NOW or the text swapped whole. Two more values:
-where in NOW's text the changes end, the text after that being VERSION's
-from that place less the third value, how many octets longer the changes made
-the text; NIL and 0 when there are none. Complexity: O(versions between, and
-log edits for each)."
-  (let ((batches (tuatara.text:version-batches version now))
-        (low most-positive-fixnum) (high nil) (growth 0))
-    (unless (eq batches :whole)
-      (dolist (batch batches (values low high growth))
-        (when (tuatara.text:batch-swap batch) (return nil))
-        (let ((count (tuatara.text:batch-edit-count batch)))
-          (when (plusp count)
-            (setf low (min low (tuatara.text:batch-edit-start batch 0))
-                  high (max (if high (tuatara.text:map-position high batch :after) 0)
-                            (tuatara.text:map-position (tuatara.text:batch-edit-end batch (1- count)) batch :after)))
-            (incf growth (tuatara.text:batch-growth batch))))))))
-
 (defun csv-record-start (buffer line-start)
   "Where the record holding the line of BUFFER starting at LINE-START begins: a
 quoted field may hold line breaks, so the last line start at or before it
@@ -376,7 +354,7 @@ up. Complexity: O(the octets read)."
                  (and kept (eql (second kept) delimiter)
                       (if (eq (first kept) version)
                           (cddr kept)
-                          (let ((unchanged (unchanged-before (first kept) version)))
+                          (let ((unchanged (tuatara.text:unchanged-before (first kept) version)))
                             ;; the starts before the first change since stand
                             (and unchanged (remove-if (lambda (k) (>= k unchanged)) (cddr kept))))))))
          (known (let ((best nil))
@@ -704,23 +682,33 @@ value."
                  (csv-fields text 0 (length text) delimiter))
             end)))
 
+(defun kept-from-head (buffer name key compute)
+  "What COMPUTE, a function of no arguments, makes of the start of BUFFER,
+kept in its local NAME and made again only once KEY is another (EQL) or the
+text it was made from changed (UNCHANGED-BEFORE). COMPUTE returns it and, as a
+second value, the octet from which on a change leaves it as it is."
+  (let ((version (tuatara.buffer:buffer-version buffer))
+        (kept (tuatara.buffer:buffer-local buffer name)))
+    (when (and kept (not (eq (first kept) version)) (eql (third kept) key)
+               (let ((low (tuatara.text:unchanged-before (first kept) version)))
+                 (and low (>= low (second kept)))))
+      (setf (first kept) version))
+    (unless (and kept (eq (first kept) version) (eql (third kept) key))
+      (multiple-value-bind (made from) (funcall compute)
+        (setf kept (list version from key made)
+              (tuatara.buffer:buffer-local buffer name) kept)))
+    (fourth kept)))
+
 (defun csv-header-name (buffer index)
   "The name of column INDEX (from 0) of BUFFER, as CSV-HEADER-NAMES gives
 them, or NIL. The names are kept while the header and the separator are
 unchanged (UNCHANGED-BEFORE): an edit below the header reads it no more."
-  (let ((version (tuatara.buffer:buffer-version buffer))
-        (delimiter (csv-delimiter buffer))
-        (kept (tuatara.buffer:buffer-local buffer 'csv-header-names)))
-    (when (and kept (not (eq (first kept) version)) (eql (third kept) delimiter)
-               (let ((low (unchanged-before (first kept) version)))
-                 (and low (> low (second kept)))))
-      (setf (first kept) version))
-    (unless (and kept (eq (first kept) version) (eql (third kept) delimiter))
-      (multiple-value-bind (names end) (csv-header-names buffer)
-        (setf kept (list version end delimiter (coerce names 'simple-vector))
-              (tuatara.buffer:buffer-local buffer 'csv-header-names) kept)))
-    (let ((names (fourth kept)))
-      (and (< index (length names)) (svref names index)))))
+  (let ((names (kept-from-head buffer 'csv-header-names (csv-delimiter buffer)
+                               (lambda ()
+                                 (multiple-value-bind (names end) (csv-header-names buffer)
+                                   ;; a change at the end of the header's line changes it
+                                   (values (coerce names 'simple-vector) (1+ end)))))))
+    (and (< index (length names)) (svref names index))))
 
 (defmethod filters-hide-lines-p ((mode csv-mode) buffer)
   "A CSV's records, a line each under its header line."
@@ -767,9 +755,20 @@ start of its record (CSV-RECORD-START); NIL when POINT is more than
 +CSV-SCAN-LIMIT+ octets into its record. Complexity: O(the octets from the
 record's start to POINT)."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
-         (record (csv-record-start buffer (tuatara.text:rope-line-start rope point))))
+         (record (csv-record-start buffer (tuatara.text:rope-line-start rope point)))
+         (delimiter (csv-delimiter buffer))
+         (version (tuatara.buffer:buffer-version buffer)))
     (when (<= (- point record) +csv-scan-limit+)
-      (nth-value 1 (csv-scan rope record point (csv-delimiter buffer) 0 nil :ranges nil)))))
+      ;; counted on from the last place counted to, when that is further back in the same record
+      (destructuring-bind (&optional seen-version seen-delimiter seen-record (at record) (field 0) quoted closed)
+          (tuatara.buffer:buffer-local buffer 'csv-field-counted)
+        (unless (and (eq seen-version version) (eql seen-delimiter delimiter) (eql seen-record record) (<= at point))
+          (setf at record field 0 quoted nil closed nil))
+        (multiple-value-setq (field quoted closed)
+          (csv-count-fields rope at point delimiter field quoted closed))
+        (setf (tuatara.buffer:buffer-local buffer 'csv-field-counted)
+              (list version delimiter record point field quoted closed))
+        field))))
 
 (defun csv-column-words (buffer point)
   "What the mode line of BUFFER says of the column POINT is in: col 3 price,

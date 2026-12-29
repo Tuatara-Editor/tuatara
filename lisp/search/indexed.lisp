@@ -152,6 +152,14 @@ has it listed (INDEX-DIRECTORY), or NIL when none keeps it."
 
 (pushnew 'indexed-directory-listing *directory-listing-functions*)
 
+(defun index-subdirectories (directory path rules)
+  "The names of the directories in DIRECTORY, an INDEX-DIRECTORY, whose name is
+PATH, that an index looks into: those RULES (GITIGNORE-RULES) do not leave out."
+  (loop for (name kind) in (index-directory-entries directory)
+        when (and (eq kind :directory)
+                  (not (and rules (gitignored-p rules name (concatenate 'string path name) t))))
+          collect name))
+
 (defun index-tree-walk (tree path &optional rules listed)
   "List the directory PATH (as LISTED, when it was just listed) and every
 directory under it into TREE, but those RULES (GITIGNORE-RULES, those of
@@ -162,10 +170,8 @@ lists and watches none of them."
          (directory (or listed (list-index-directory path)))
          (rules (append rules (index-directory-rules directory))))
     (setf (gethash path tree) directory)
-    (loop for (name kind) in (index-directory-entries directory)
-          when (and (eq kind :directory)
-                    (not (and rules (gitignored-p rules name (concatenate 'string path name) t))))
-            do (index-tree-walk tree (concatenate 'string path name "/") rules))))
+    (dolist (name (index-subdirectories directory path rules))
+      (index-tree-walk tree (concatenate 'string path name "/") rules))))
 
 (defun index-tree-rules (tree root path rules)
   "The rules that apply under the directory PATH of TREE, which keeps ROOT:
@@ -206,15 +212,8 @@ out may lie at any depth under it."
                (new (list-index-directory path)))
           (if (equal (index-directory-rules old) (index-directory-rules new))
               (let* ((rules (append above (index-directory-rules new)))
-                     (subdirectories (lambda (directory)
-                                       (loop for (name kind) in (index-directory-entries directory)
-                                             when (and (eq kind :directory)
-                                                       (not (and rules
-                                                                 (gitignored-p rules name
-                                                                               (concatenate 'string path name) t))))
-                                               collect name)))
-                     (before (funcall subdirectories old))
-                     (after (funcall subdirectories new)))
+                     (before (index-subdirectories old path rules))
+                     (after (index-subdirectories new path rules)))
                 (setf (gethash path tree) new)
                 (index-tree-forget tree (mapcar (lambda (name) (concatenate 'string path name "/"))
                                                 (set-difference before after :test #'string=)))

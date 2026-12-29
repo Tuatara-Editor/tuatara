@@ -921,6 +921,30 @@
       (is = 0 bases)
       (is = 0 states))))
 
+(define-test (display wrapped-window-state-made-once)
+  ;; keeping point in sight in a window that wraps its lines makes what decides the layout once, not for the start
+  ;; and again for the rows
+  (with-test-buffer (b "*state-once*" :text (format nil "~{line ~a~%~}" (loop for i below 40 collect i)))
+    (let ((w (tuatara.display:make-window b :width 30 :height 8)) (states 0))
+      (setf (tuatara.display:window-wrap w) t)
+      (tuatara.display:window-ensure-point-visible w)
+      (sb-int:encapsulate 'tuatara.display::layout-state 'counted (lambda (f window) (incf states) (funcall f window)))
+      (unwind-protect (tuatara.display:window-ensure-point-visible w)
+        (sb-int:unencapsulate 'tuatara.display::layout-state 'counted))
+      (is = 1 states))))
+
+(define-test (display fold-from-both-ways)
+  ;; the first fold from a place and the last before it, the lines search filters hide among them, at each place
+  (with-test-buffer (b "*both-ways*" :text (format nil "~{line ~a~%~}" (loop for i below 9 collect i)))
+    (flet ((line (n) (tuatara.buffer:buffer-goto-line b n)))
+      (tuatara.display:fold-region b (1- (line 3)) (1- (line 4)))
+      (tuatara.display:fold-region b (1- (line 8)) (1- (line 9)))
+      (tuatara.display:hide-ranges b (coerce (list (1- (line 5)) (1- (line 6))) '(simple-array fixnum (*))))
+      (let ((starts (list (1- (line 3)) (1- (line 5)) (1- (line 8)))))
+        (dotimes (at (tuatara.buffer:buffer-size b))
+          (is equal (find-if (lambda (s) (>= s at)) starts) (car (tuatara.display:fold-from b at)))
+          (is equal (find-if (lambda (s) (< s at)) starts :from-end t) (car (tuatara.display:fold-before b at))))))))
+
 (define-test (display layout-back-by-a-screen-once)
   ;; a window moved back by more than its height lays its rows out once, as a fresh layout has them
   (with-test-buffer (b "*back*" :text (format nil "~{line ~a~%~}" (loop for i below 100 collect i)))

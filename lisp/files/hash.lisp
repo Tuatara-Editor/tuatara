@@ -1,8 +1,10 @@
 ;;;; lisp/files/hash.lisp --- Sums (SHA-256, SHA-1, MD5) of a file on disk or of the selected text, in the background.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; M-x sha256-sum sums the file the buffer visits as it is on disk, or with a
-;;;; selection the octets selected, or in a buffer with no file its whole text.
+;;;; M-x sha256-sum sums the file the buffer visits or shows as it is on disk, or
+;;;; with a selection the octets selected, or in a buffer with no file its whole
+;;;; text; in a list of files it sums the files chosen there
+;;;; (lisp/files/file-sums.lisp).
 ;;;; The sum is shown, kept in *Messages* and put on the kill ring to paste into
 ;;;; notes. A thread of its own reads the octets in pieces, a file through a
 ;;;; descriptor opened without changing its access time where the system allows,
@@ -54,9 +56,9 @@ summed so far; SUM, once done."
   :left-words "nothing summed")
 
 (defun hash-library-p ()
-  "True when *HASH-LIBRARY* is loaded, loading it for the first sum
-\(FOREIGN-LIBRARY-P)."
-  (some #'foreign-library-p (alexandria:ensure-list *hash-library*)))
+  "The name of the library of *HASH-LIBRARY* that is loaded, loading it for the
+first sum (FOREIGN-LIBRARY-P), or NIL when there is none."
+  (find-if #'foreign-library-p (alexandria:ensure-list *hash-library*)))
 
 (defun hash-progress (job)
   "How much of JOB is summed, from 0 to 99 while it runs."
@@ -250,13 +252,23 @@ here. Returns the job."
               (setf (hash-job-sum job) sum (hash-job-status job) (if sum :done :stopped)))))
      :name "tuatara sum" :details (format nil "~:d octets" total))))
 
+(defun buffer-summed-file (buffer)
+  "The native name of the file \\[sha256-sum] sums for BUFFER, or NIL for none. It is
+the one shown as its pages or its picture, the one BUFFER's text was read from
+without visiting it (its :TEXT-OF-FILE local, which a preview and a file's
+metadata have), or the one it visits."
+  (let ((file (or (tuatara.buffer:buffer-local buffer :viewed-file)
+                  (tuatara.buffer:buffer-local buffer :text-of-file)
+                  (tuatara.buffer:buffer-file buffer))))
+    (and file (tuatara.io:native file))))
+
 (defun buffer-file-sum-name (buffer)
-  "What the sum of BUFFER's file is said to be of: its name and \"on disk\", or
-for a file on another machine the copy here of it."
-  (let ((remote (buffer-remote-name buffer)))
-    (if remote
-        (format nil "the copy here of ~a" remote)
-        (format nil "~a on disk" (abbreviated-path (tuatara.buffer:buffer-file buffer))))))
+  "What the sum of BUFFER's file (BUFFER-SUMMED-FILE) is said to be of: its name and
+\"on disk\", or for a file on another machine the copy here of it."
+  (let ((remote (buffer-remote-name buffer)) (path (buffer-summed-file buffer)))
+    (cond (remote (format nil "the copy here of ~a" remote))
+          ((remote-copy-p path) "the copy here of a file on another machine")
+          (t (format nil "~a on disk" (abbreviated-path path))))))
 
 (defun open-to-sum (path)
   "The file at PATH opened to be summed, a list: its file descriptor (FD), its
@@ -340,10 +352,28 @@ third its stamp before."
                           :digest digest :cancel cancel :done done)))
     (values sum (and sum (tuatara.io:same-state-p before (tuatara.io:fd-stamp fd name))) before)))
 
+(define-record (made-sum (:constructor make-made-sum (digest sum maker made octets stamp)) (:copier nil))
+  "A sum of a file with the file's size and times as it was summed: made by
+FILE-SUM alone, so that none of these is of another moment than the sum."
+  (digest :sha256 :read-only t :documentation "The digest of MADE-SUM, as FILE-SUM takes it.")
+  (sum "" :read-only t :documentation "The sum MADE-SUM is, in hex.")
+  (maker "" :read-only t :documentation "What made MADE-SUM, in words (SUM-MAKER).")
+  (made 0 :read-only t :documentation "When MADE-SUM was made, a universal time.")
+  (octets 0 :read-only t :documentation "How many octets MADE-SUM is of.")
+  (stamp nil :read-only t :documentation "The stamp of the file, the same before and after MADE-SUM was made."))
+
+(defun sum-maker (digest)
+  "What makes a sum by DIGEST here, in words: the library loaded, or the program."
+  (let ((library (hash-library-p)))
+    (if library
+        (concatenate 'string "OpenSSL's library " library)
+        (concatenate 'string "the program " (nth-value 2 (digest-facts digest))))))
+
 (defun file-sum (path digest &key (cancel (list nil)) (done (list 0)) buffer same-as)
   "The sum, in hex, of the file at PATH as it is on disk by DIGEST, :SHA256, :SHA1
-or :MD5, and as a second value how many octets were summed; summed on the
-thread that asks, as \\[sha256-sum] sums, its access time left alone where the
+or :MD5, as a second value how many octets were summed, and as a third the sum
+with the file's size and times as it was summed (a MADE-SUM), for a report
+\(TELL-SUMS-REPORT); summed on the thread that asks, as \\[sha256-sum] sums, its access time left alone where the
 system allows. Where FILE-SHA256 gives NIL, this says why there is no sum: a
 FILE-SYSTEM-ERROR for a file that cannot be read, a link at PATH, which is not
 followed, and what is no regular file; a REFUSAL for one that changed while it
@@ -358,9 +388,11 @@ not damaged by chance, not that nobody changed it on purpose."
    (lambda (fd name size)
      (declare (ignore size))
      (let ((begun (car done)))
-       (multiple-value-bind (sum same) (fd-sum fd name digest :cancel cancel :done done :buffer buffer)
+       (multiple-value-bind (sum same stamp) (fd-sum fd name digest :cancel cancel :done done :buffer buffer)
          (cond ((null sum) (tuatara.runtime:job-check-stop) nil)
-               (same (values sum (- (car done) begun)))
+               (same (let ((octets (- (car done) begun)))
+                       (values sum octets (make-made-sum digest sum (sum-maker digest) (get-universal-time)
+                                                         octets stamp))))
                (t (refuse "~a changed while being summed" name))))))
    :operation "sum" :follow nil :same-as same-as))
 
@@ -556,35 +588,55 @@ before."
     nil))
 
 (define-command sha256-sum (:cursors :once)
-  "Show the SHA-256 sum of the file the buffer visits as it is on disk (of a
+  "Show the SHA-256 sum of the file the buffer visits or shows as it is on disk (of a
 file on another machine, its copy here), or with a selection of the octets
-selected, or in a buffer with no file of its whole text; keep it in
-*Messages* and put it on the kill ring. The file is read without changing its
-access time where the system allows. A large one is summed in the background
-with its progress in the mode line; \\[stop-job] stops it.
-While another job runs in the buffer it waits its turn (\\[jobs-manager])."
-  (let ((b (current-buffer)))
-    (multiple-value-bind (start end) (and (tuatara.buffer:buffer-mark-active-p b) (tuatara.buffer:buffer-region b))
+selected, or in a buffer with no file of its whole text, saying which; keep it in
+*Messages* and put it on the kill ring.
+
+In a list of files (\\[rimu], \\[trash-manager]) the files marked are summed, or
+with none marked the one on the line, and of a directory every file below it. The
+result is a report in a new buffer: who made the sums and when, what could not be
+summed and why, then each file with its size, times and sum. It stays until you
+kill it (\\[kill-buffer]), and \\[sums-report-save] there writes it to a file. The
+sum of a single file is put on the kill ring too. Links are not followed. A
+selection in the list is not looked at: mark the files.
+
+A preview, a file's pages or picture, its metadata and an archive's contents are
+summed as the file they show, never as the text shown.
+
+Files are read without changing their access time where the system allows. What
+takes long is summed in the background with its progress in the mode line;
+\\[stop-job] stops it. While another job runs in the buffer it waits its turn
+\(\\[jobs-manager])."
+  (let* ((b (current-buffer))
+         (paths (mode-chosen-files (buffer-major-mode b) b)))
+    (multiple-value-bind (start end)
+        (and (null paths) (tuatara.buffer:buffer-mark-active-p b) (tuatara.buffer:buffer-region b))
       (let ((selection (and start (< start end))))
-        (unless (queue-if-busy b (cond (selection (format nil "Summing the selection (~:d octet~:p)" (- end start)))
-                                       ((tuatara.buffer:buffer-file b)
-                                        (format nil "Summing ~a" (buffer-file-sum-name b)))
-                                       (t (format nil "Summing ~a's text" (tuatara.buffer:buffer-name b))))
-                               (and selection (list (cons start :before) (cons end :after)))
-                               (lambda (&optional start end) (start-sum b start end)))
-          (start-sum b (and selection start) (and selection end)))))))
+        (run-or-queue b (cond (paths (summing-words paths))
+                              (selection (format nil "Summing the selection (~:d octet~:p)" (- end start)))
+                              ((buffer-summed-file b)
+                               (format nil "Summing ~a" (buffer-file-sum-name b)))
+                              (t (format nil "Summing ~a's text" (tuatara.buffer:buffer-name b))))
+                      (and selection (list (cons start :before) (cons end :after)))
+                      (lambda (&optional start end)
+                        (if paths (sum-files b paths) (start-sum b start end))))))))
 
 (defun start-sum (b start end)
   "Start the sum \\[sha256-sum] makes for B: of its text from START to END when
-given, else of its file on disk, or of its whole text without one; say how it
-goes."
-  (let ((job (cond (start
-                    (start-hash b (format nil "the selection (~:d octet~:p)" (- end start)) (- end start)
-                                (range-source (tuatara.buffer:buffer-text b) (list (cons start end)))))
-                   ((tuatara.buffer:buffer-file b)
-                    (hash-file b (tuatara.buffer:buffer-file b) (buffer-file-sum-name b)))
-                   (t (let ((size (tuatara.buffer:buffer-size b)))
-                        (start-hash b (format nil "~a's text (~:d octet~:p)" (tuatara.buffer:buffer-name b) size) size
-                                    (range-source (tuatara.buffer:buffer-text b) (list (cons 0 size)))))))))
+given, else of its file on disk (BUFFER-SUMMED-FILE), or of its whole text
+without one; say how it goes."
+  (let* ((path (and (null start) (buffer-summed-file b)))
+         (job (cond (start
+                     (start-hash b (format nil "the selection (~:d octet~:p)" (- end start)) (- end start)
+                                 (range-source (tuatara.buffer:buffer-text b) (list (cons start end)))))
+                    ((and path (remote-name-p path))
+                     (message "~a is on another machine: open it, and its copy here is summed" path)
+                     nil)
+                    (path (hash-file b path (buffer-file-sum-name b)))
+                    (t (let ((size (tuatara.buffer:buffer-size b)))
+                         (start-hash b (format nil "~a's text (~:d octet~:p), not of a file"
+                                               (tuatara.buffer:buffer-name b) size)
+                                     size (range-source (tuatara.buffer:buffer-text b) (list (cons 0 size)))))))))
     (when job
       (take-in-soon job *hash-wait* (format nil "Summing ~a" (hash-job-what job))))))

@@ -751,7 +751,7 @@
         (refused "a buffer's save"
                  (lambda (path)
                    (let ((buffer (tuatara.buffer:make-buffer "mine" :text "my text")))
-                     (unwind-protect (tuatara.io:save-buffer-file buffer :path path :force t)
+                     (unwind-protect (save-buffer-file buffer :path path :force t)
                        (tuatara.buffer:kill-buffer buffer)))))
         (refused "a code file" (lambda (path)
                                  (let ((file (tuatara.defaults::check-code-file
@@ -1332,7 +1332,7 @@ one, or :REFUSED."
                (unwind-protect
                     (let ((buffer (tuatara.defaults::visit-path (place "conf/init.lisp") :show #'identity)))
                       (tuatara.buffer:buffer-insert buffer 0 "mended ")
-                      (finish (tuatara.io:save-buffer-file buffer))
+                      (finish (save-buffer-file buffer))
                       (tuatara.buffer:kill-buffer buffer))
                  (sb-int:unencapsulate 'tuatara.io::backup-path 'seen))
                (is string= "mended as found" (file-text (place "conf/init.lisp")))
@@ -1392,6 +1392,16 @@ one, or :REFUSED."
                          "~a ~a" what directory))
                  (finish (funcall function (place (concatenate 'string "work/d/" name))) "~a" what))
         (is equal before (state))))))
+
+(define-test (kept-places permissions-not-changed-are-told)
+  ;; a link, whose own are never changed nor what it leads to, and nothing at all there
+  (with-invented-places (place '() "work/f" ("work/l" "work/f"))
+    (let ((mode (tuatara.io:stamp-mode (tuatara.io:path-stamp (place "work/f")))))
+      (fail (tuatara.io:set-path-mode (place "work/l") #o600) 'tuatara.io:file-system-error)
+      (fail (tuatara.io:set-path-mode (place "work/none") #o600) 'tuatara.io:file-system-error)
+      (is = mode (tuatara.io:stamp-mode (tuatara.io:path-stamp (place "work/f"))))
+      (true (tuatara.io:set-path-mode (place "work/f") #o600))
+      (is = #o600 (logand #o777 (tuatara.io:stamp-mode (tuatara.io:path-stamp (place "work/f"))))))))
 
 (define-test (kept-places way-to-the-configuration-by-a-link-in-evidence-not-read)
   ;; via leads to ev/d, a link in evidence on to the configuration: ev/d is not read to tell what is on the way there

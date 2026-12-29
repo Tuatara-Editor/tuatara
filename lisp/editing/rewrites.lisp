@@ -1445,32 +1445,33 @@ told, which the job leaves with all after it (EDITED-RECORDS)."
 (defun start-line-job (buffer from to make-per-line &key doing what verb leaves report announce prepare goal
                                                 ends goes-on ask)
   "Rewrite the lines of BUFFER from the one holding FROM to the one holding
-TO, in the background on all but two cores, a line at a time, as the function
-MAKE-PER-LINE gives says. MAKE-PER-LINE is called as the job begins with the
-text it changes (a rope) and FROM and TO on that text, where they stand when
-its turn comes. What it gives, PER-LINE, is a function of (FUNCTION SLICE)
-called for each line, SLICE a LINE-SLICE giving the line's start, its end
-\(before the line's end, that is its newline, or with carriage return and line
-feed (CRLF) the carriage return), the next line's start, and the octets read
-around the line (SLICE-OCTET, SLICE-OCTETS read them). It calls FUNCTION with
-\(START END OCTETS) for each change it makes, in order, within the line and
-its line end. DOING names the work in a word and WHAT names it in full, for
-the list of jobs. VERB names it as a verb, for when it fails, and LEAVES says
-what stopping it leaves (REWRITE). REPORT says how it ended. ANNOUNCE, the
-work in words, is said to go on in the background as it starts
-\(SAY-IN-BACKGROUND). PREPARE, when given, runs first on the job's thread
-\(LINE-REWRITE), once the records are told. GOAL, when given, a function of FROM
-as the job starts, gives the job's GOAL (REWRITE). ENDS, true for lines of
-records that may hold line breaks (RECORD-ENDS), has the records of those lines
-taken whole, told on the job's thread (TELL-RECORDS), and a record edited
-meanwhile stay whole. With GOES-ON (RECORD-GOES-ON) as well, PER-LINE is called
-for each record and not each line, SLICE then giving the record's start and
-where its last line ends. From one whose end is not told on, nothing is changed,
-and its line is said. ASK is asked before the change is made, as
+TO, in the background on all but two cores, a line at a time. MAKE-PER-LINE is
+called as the job begins with the text it changes (a rope) and FROM and TO on
+that text, where they stand when its turn comes. It gives PER-LINE, which says
+what changes: a function of (FUNCTION SLICE) called for each line, SLICE a
+LINE-SLICE giving the line's start, its end (before the line's end, that is its
+newline, or with carriage return and line feed (CRLF) the carriage return), the
+next line's start, and the octets read around the line (SLICE-OCTET,
+SLICE-OCTETS read them). It calls FUNCTION with (START END OCTETS) for each
+change it makes, in order, within the line and its line end. DOING names the
+work in a word and WHAT names it in full, for the list of jobs. VERB names it as
+a verb, for when it fails, and LEAVES says what stopping it leaves (REWRITE).
+REPORT says how it ended. ANNOUNCE, the work in words, is said to go on in the
+background as it starts (SAY-IN-BACKGROUND). PREPARE, when given, runs first on
+the job's thread, once the records are told: a function of the text, where its
+lines start and end, a function of none answering true once the work is stopped,
+and how records end (RECORD-ENDS) with ENDS, else NIL. GOAL, when given, a
+function of FROM as the job starts, gives the job's GOAL (REWRITE). ENDS, true
+for lines of records that may hold line breaks (RECORD-ENDS), has the records of
+those lines taken whole, told on the job's thread (TELL-RECORDS), and a record
+edited meanwhile stay whole. With GOES-ON (RECORD-GOES-ON) as well, PER-LINE is
+called for each record and not each line, SLICE then giving the record's start
+and where its last line ends. From one whose end is not told on, nothing is
+changed, and its line is said. ASK is asked before the change is made, as
 CHANGE-LINES-FITTING says. One change for undo, edits made meanwhile kept,
-\\[stop-job] stops it. Returns the job, or :QUEUED when another job runs or waits
-in BUFFER, or its lines are still being counted: it then waits its turn, FROM
-and TO followed meanwhile."
+\\[stop-job] stops it. Returns the job, or :QUEUED when another job runs or
+waits in BUFFER, or its lines are still being counted: it then waits its turn,
+FROM and TO followed meanwhile."
   (when (queue-if-busy buffer what (list (cons from :before) (cons to :after))
                        (lambda (from to)
                          (start-line-job buffer from to make-per-line :doing doing :what what :verb verb :leaves leaves
@@ -1493,12 +1494,14 @@ and TO followed meanwhile."
                    :verb verb :leaves leaves :report report
                    :goal (and goal (funcall goal from)) :point (tuatara.buffer:buffer-point buffer)
                    :per-line per-line :crlf crlf :ends ends :goes-on goes-on :ask ask
-                   :prepare (if tells
-                                (lambda (job)
-                                  (tell-records job from high tells known)
-                                  (setf high (rewrite-high job))
-                                  (when (and prepare (not (car (rewrite-cancel job)))) (funcall prepare job)))
-                                prepare)
+                   :prepare (lambda (job)
+                              (when tells
+                                (tell-records job from high tells known)
+                                (setf high (rewrite-high job)))
+                              (let ((cancel (rewrite-cancel job)))
+                                (when (and prepare (not (car cancel)))
+                                  (funcall prepare (rewrite-rope job) (rewrite-low job) (rewrite-high job)
+                                           (lambda () (car cancel)) (rewrite-ends job)))))
                    ;; each change told as a match whose groups are its octets (GIVEN-OCTETS)
                    :mapper (lambda (function start end halt)
                              (let ((edit (lambda (a z octets) (funcall function a z nil octets))))

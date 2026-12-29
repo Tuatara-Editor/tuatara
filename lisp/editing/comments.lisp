@@ -17,24 +17,22 @@ only a comment begun with one semicolon.
 - a whole number, 0 or more: the column. 40 as standard."
   :values (integer 0 *))
 
-(defun line-bounds (buffer start end)
-  "The starts of the lines from the one holding START to the one ending the
-range START below END (a range ending at a line's start leaves that line
-out), and the offset after the last one's text, as two values."
-  (let* ((first (tuatara.buffer:buffer-line-start buffer start))
-         (last (tuatara.buffer:buffer-line-start buffer (range-last-place buffer start end))))
-    (values (loop for line = first then (next-line-start buffer line)
-                  while (<= line last)
-                  collect line
-                  until (>= (tuatara.buffer:buffer-line-end buffer line) (tuatara.buffer:buffer-size buffer)))
-            (tuatara.buffer:buffer-line-end buffer last))))
+(defun range-line-starts (buffer start end)
+  "The starts of the lines of BUFFER from the one holding START to the one ending
+the range START below END (a range ending at a line's start leaves that line
+out)."
+  (loop with last = (tuatara.buffer:buffer-line-start buffer (range-last-place buffer start end))
+        for line = (tuatara.buffer:buffer-line-start buffer start) then (next-line-start buffer line)
+        while (<= line last)
+        collect line
+        until (>= (tuatara.buffer:buffer-line-end buffer line) (tuatara.buffer:buffer-size buffer))))
 
 (defun lines-with-text (buffer start end)
   "The lines of BUFFER from the one holding START to the one ending the range
 below END that are not blank, each (LINE . INDENT): the octet the line starts
 at and the octets of blanks it begins with."
   (let ((texts '()))
-    (dolist (line (line-bounds buffer start end) (nreverse texts))
+    (dolist (line (range-line-starts buffer start end) (nreverse texts))
       (multiple-value-bind (indent blank) (line-indentation buffer line)
         (unless blank (push (cons line indent) texts))))))
 

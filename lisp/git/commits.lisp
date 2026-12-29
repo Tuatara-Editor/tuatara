@@ -206,7 +206,7 @@ it and end the editor git started, so that git goes on."
                       (list* "commit" "--cleanup=whitespace" "-F" "-"
                              (tuatara.buffer:buffer-local buffer 'git-commit-arguments))
                       (lambda (text)
-                        (let ((first (subseq text 0 (or (position #\Newline text) (length text)))))
+                        (let ((first (subseq text 0 (tuatara.text:string-line-end text 0))))
                           (if (plusp (length first)) first "Committed")))
                       :input message
                       :before (and amended

@@ -246,10 +246,12 @@ order, worked out then wanted."
              ;; what each text works out for itself the first time it is laid out, whatever its direction, first
              (dolist (rope typed) (tuatara.display:layout rope 0 60 10))
              (tuatara.display:layout (first typed) 0 60 10 :direction :auto :bidi cache)
+             ;; the threads of the session before, such as the syntax helpers starting, make garbage of their own
+             (tuatara.bench::wait-for-others-quiet)
              (nth-value 2 (measuring (dolist (rope (rest typed))
                                        (tuatara.display:layout rope 0 60 10 :direction :auto :bidi cache)))))))
     (garbage 2000) (garbage 4000)
-    (let ((each (/ (- (garbage 4000) (garbage 2000)) 2000 4)))
+    (let ((each (/ (- (loop repeat 3 minimize (garbage 4000)) (loop repeat 3 minimize (garbage 2000))) 2000 4)))
       (true (< each 1) "~,2f octets for each character more of a line laid out" each))))
 
 (defun laid-out-and-let-go (cache)

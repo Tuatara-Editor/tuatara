@@ -4,9 +4,9 @@
 ;;;; A client (editor.lisp) is someone working with the editor: in an editor
 ;;;; of its own, the one who started it; in an editor running in the
 ;;;; background, each program that attached to show it in a terminal. Each
-;;;; frame is a client's. A buffer shown in a client's frame is that
-;;;; client's, and the questions that offer buffers (switching, the next
-;;;; one, saving them all) offer each client its own and those of no one's
+;;;; frame is a client's. A buffer made in a client's work or shown in its
+;;;; frame is that client's, and the questions that offer buffers (switching,
+;;;; the next one, saving them all) offer each client its own and those of no one's
 ;;;; (*Messages*); a buffer may be several clients'. A client that ends
 ;;;; leaves its buffers, which another may take up.
 
@@ -76,9 +76,68 @@ the background does this to the buffers it has before its first client comes."
 one who started an editor of its own has every buffer already, as do the
 buffers every client is offered (BUFFER-FOR-EVERY-CLIENT-P): they stay every
 client's. Nothing is made for a buffer that is CLIENT's already."
-  (when (and client (client-remote client) (not (client-ended client)) (not (member client (buffer-clients buffer)))
-             (not (buffer-for-every-client-p buffer)))
-    (setf (tuatara.buffer:buffer-local buffer :clients) (cons client (buffer-clients buffer)))))
+  (when (and client (client-remote client) (not (client-ended client)))
+    (cond ((not (member client (buffer-clients buffer)))
+           (unless (buffer-for-every-client-p buffer)
+             (setf (tuatara.buffer:buffer-local buffer :clients) (cons client (buffer-clients buffer)))))
+          ((eq client (tuatara.buffer:buffer-local buffer :not-shown-to))
+           (setf (tuatara.buffer:buffer-local buffer :not-shown-to) nil)))))
+
+(defun join-buffers-shown (editor)
+  "Make each buffer a window of the frame EDITOR paints shows the buffer of the
+client whose frame it is too (JOIN-CLIENT), however it came to be shown there:
+every frame painted passes here (REDISPLAY), so that nothing showing a buffer
+has to see to it. A buffer shown only for a moment, as a list's cursor or a
+choice passes over it (TUATARA.DISPLAY:WINDOW-PREVIEWING), stays whose it was:
+going down a list gathers nothing. Working in the window makes it the
+client's (NOTE-SELECTED-BUFFER)."
+  (let ((client (current-client editor)))
+    (when (and client (client-remote client))
+      (dolist (window (editor-windows editor))
+        (unless (tuatara.display:window-previewing window)
+          (join-client (tuatara.display:window-buffer window) client))))))
+
+(defun client-shown-buffer-p (client buffer)
+  "True when BUFFER is CLIENT's and has been shown to it, not only made in its
+work (CLAIM-BUFFER-MADE): only such a buffer keeps a client running."
+  (and (member client (buffer-clients buffer))
+       (not (eq client (tuatara.buffer:buffer-local buffer :not-shown-to)))))
+
+(defun client-now (client)
+  "CLIENT, or the one that took up its group once it ended, or the group of
+that one in turn (CLIENT-HEIR)."
+  (loop while (client-heir client) do (setf client (client-heir client)))
+  client)
+
+(defun hand-buffer-over (buffer from to)
+  "Make BUFFER, FROM's, TO's in its place, both clients."
+  (setf (tuatara.buffer:buffer-local buffer :clients) (adjoin to (remove from (buffer-clients buffer))))
+  (when (eq from (tuatara.buffer:buffer-local buffer :not-shown-to))
+    (setf (tuatara.buffer:buffer-local buffer :not-shown-to) to)))
+
+(defun client-worked-for ()
+  "The client what is done now is for, the one whose frame it is done in
+\(TUATARA.RUNTIME:HOST-WORK-HERE), on a thread the frame it was begun in; the one
+that took up its group once it ended (CLIENT-NOW). NIL for what no client began
+\(*WORK-OF-NO-ONE*), on a thread kept for all work and without an editor."
+  (destructuring-bind (&optional frame . of-no-one) (tuatara.runtime:host-work-here tuatara.runtime:*host*)
+    (let ((client (and frame (not of-no-one) (frame-client frame))))
+      (and client (client-now client)))))
+
+(defun claim-buffer-made (buffer)
+  "Function of a new buffer (TUATARA.BUFFER:*MAKE-BUFFER-FUNCTIONS*): make
+BUFFER the client's in whose work it is made (CLIENT-WORKED-FOR), shown or not,
+one that has ended among them, whose group then holds it. One made in the work
+of no client is every client's until one shows it, as are always those every
+client is offered (BUFFER-FOR-EVERY-CLIENT-P). One whose name begins with a
+space, which no list shows, is no one's."
+  (let ((client (client-worked-for)))
+    (when (and client (client-remote client) (not (uiop:string-prefix-p " " (tuatara.buffer:buffer-name buffer)))
+               (not (buffer-for-every-client-p buffer)))
+      (setf (tuatara.buffer:buffer-local buffer :clients) (list client)
+            (tuatara.buffer:buffer-local buffer :not-shown-to) client))))
+
+(pushnew 'claim-buffer-made tuatara.buffer:*make-buffer-functions*)
 
 (defun client-sees-all-p (client)
   "True when CLIENT is the one who started an editor of its own, who has every
@@ -134,6 +193,11 @@ free. Returns the client."
   "Functions of a client called as it ends, after its own (CLIENT-ENDINGS):
 what goes with it, as its encrypted buffers do.")
 
+(defvar *ended-client-work-functions* '()
+  "Functions of a client that ended, called after each piece of its work done
+since (CALL-FOR-FRAME): for what goes with a client and came only then, as a
+file decrypted late.")
+
 (defun keep-idle-frame (editor)
   "Give EDITOR, an editor running in the background (EDITOR-IDLE-FRONTEND), a
 frame on its frontend with no screen, as it has while no client shows it, its
@@ -180,6 +244,130 @@ files let go."
         (setf (client-frontend client) nil (client-environment client) '()
               (client-startup-buffers client) '() (client-endings client) '())))))
 
+(defun frame-in-place-of (editor frame)
+  "The open frame of EDITOR where work begun in FRAME goes on: FRAME while it is
+open; else another of its client's, or of the client that took up its group
+\(CLIENT-NOW), the one worked in first. In an editor of its own, or with no
+FRAME, the frame worked in. NIL when the client has ended and none took up its
+group."
+  (let ((here (editor-frame editor)))
+    (cond ((null frame) here)
+          ((not (frame-deleted frame)) frame)
+          ((client-sees-all-p (frame-client frame)) here)
+          (t (let ((frames (client-frames editor (client-now (frame-client frame)))))
+               (if (member here frames) here (first frames)))))))
+
+(defun call-for-frame (editor frame function &key of-no-one)
+  "Call FUNCTION, work begun in FRAME, with the frame of EDITOR where it goes on
+the one worked in (FRAME-IN-PLACE-OF), and return what it returns. With
+OF-NO-ONE, the work is no client's (*WORK-OF-NO-ONE*) and goes on in the frame
+worked in once FRAME has gone. The work of a client that ended, its group taken
+up by none, is done in a frame with no screen that is closed after: what it
+makes stays in the client's group and shows in no other client's windows, what
+it says is said in the frame worked in, and what is to go with the client goes
+\(*ENDED-CLIENT-WORK-FUNCTIONS*). A question asked with no screen is given up, and
+told (CALL-UNSEEN).
+A question of this work is not answered by keys typed before it is shown
+\(*TYPED-AHEAD-ANSWERS*)."
+  (let ((open (or (frame-in-place-of editor frame) (and of-no-one (editor-frame editor))))
+        (idle (editor-idle-frontend editor))
+        (*work-of-no-one* of-no-one)
+        ;; taken in by a command that waited for it, or by itself
+        (*typed-ahead-answers* (and *typed-ahead-answers* :waited)))
+    (cond ((and open (idle-frame-p editor open)) (call-unseen editor open nil function))
+          ((or open (null idle)) (call-in-frame editor (or open (editor-frame editor)) function))
+          (t (let* ((client (client-now (frame-client frame)))
+                    (own (buffer-used-last (lambda (b) (member client (buffer-clients b))) :shown-too t))
+                    (away (add-frame editor idle (or own (selected-window-buffer editor)))))
+               (setf (frame-client away) client)
+               (unwind-protect (call-unseen editor away client function)
+                 (tuatara.runtime:run-hook *ended-client-work-functions* client)))))))
+
+(defun call-unseen (editor frame client function)
+  "Call FUNCTION in FRAME, one of EDITOR's with no screen, and return what it
+returns. A question it asks there is given up at once, as \\`C-g' gives one up
+\(GIVE-UP-UNANSWERABLE), and that is told (TELL-GIVEN-UP). What the work said is
+told too, the text of a variable marked secret left out
+\(TUATARA.RUNTIME:SECRETS-HIDDEN), unless it may hold a secret otherwise
+\(MAY-HOLD-SECRET-P, QUIT-SECRET-P). CLIENT is the one that ended whose work it is,
+FRAME then closed after and what was said there said in the frame worked in; NIL
+for work of no client's."
+  (let ((quit nil) (before (frame-message frame)))
+    (unwind-protect (handler-case (call-in-frame editor frame function)
+                      (quit (condition) (setf quit condition) nil))
+      (when client (remove-frame editor frame))
+      (let ((said (or (and quit (quit-words quit))
+                      (and (not (eq before (frame-message frame))) (frame-message frame))))
+            (questions (shiftf (frame-given-up frame) '())))
+        (when said
+          (setf said (unless (or (may-hold-secret-p said) (and quit (tuatara.runtime:quit-secret-p quit)))
+                       (tuatara.runtime:secrets-hidden said))))
+        (cond ((or quit questions) (tell-given-up editor client (remove nil questions) said))
+              ((and client said) (say-unseen editor said)))))))
+
+(defun say-unseen (editor text)
+  "Show TEXT, said by work done with no screen (CALL-UNSEEN), in the frame EDITOR
+works in, unless a question of one key is shown there."
+  (unless (frame-key-question-p (editor-frame editor))
+    (setf (editor-message editor) text)))
+
+(defun client-log (client)
+  "The log in CLIENT's group of what its work left undone once it had ended, made
+when there is none (LOG-BUFFER)."
+  (let ((name (format nil "*Not done for client ~d*" (client-number client))))
+    (or (tuatara.buffer:find-buffer name)
+        (let ((new (log-buffer name)))
+          (setf (tuatara.buffer:buffer-local new :clients) (list client)
+                (tuatara.buffer:buffer-local new :not-shown-to) client)
+          new))))
+
+(defun tell-given-up (editor client questions said)
+  "Tell that work of CLIENT, which has ended, was given up at QUESTIONS, their
+words as they may be told, the first last, or at one with none: in the frame
+EDITOR works in, in *Messages*, and in a log of CLIENT's group, for whoever takes
+that up; with CLIENT NIL, for work of no client's, in the first two. SAID, what
+the work said of it, or NIL, is told with it."
+  (let* ((text (format nil "Given up, as ~:[no client is here~;client ~:*~d has closed~]~@[: ~{~a~^, ~}~]"
+                       (and client (client-number client)) (reverse questions)))
+         ;; nothing that may hold a secret comes here
+         (tuatara.runtime:*secret-at-hand* nil))
+    (when client
+      (add-to-log (client-log client) *messages-kept*
+                  (lambda (buffer)
+                    (tuatara.buffer:buffer-insert
+                     buffer (tuatara.buffer:buffer-size buffer)
+                     (format nil "~a~%" (tuatara.runtime:stamped
+                                         (format nil "~a~@[. ~a~]" text said)
+                                         (tuatara.runtime:clock-milliseconds)))))))
+    (log-message text)
+    (say-unseen editor (format nil "~@[~a. ~]~a" said text))))
+
+(defun work-unseen-p ()
+  "True while work of a client that ended is done with no screen (CALL-UNSEEN):
+nobody sees what it shows, and no question of its is answered."
+  (let ((client (current-client)))
+    (and client (client-remote client) (client-ended client) t)))
+
+(defun carrying-work (function)
+  "FUNCTION as one to be called later, with any arguments, on the editor's
+thread, as part of the work it is handed on in: in the frame that is begun in,
+or where that goes on (CALL-FOR-FRAME), what it makes the same client's. While a
+question waits in that frame for what is done in another, the work waits for it
+too. All that puts work off, to a tick function or to a later command, hands it
+on so."
+  (let* ((work (tuatara.runtime:host-work-here tuatara.runtime:*host*))
+         ;; what a thread kept for all work hands on is no client's
+         (of-no-one (or (null work) (cdr work)))
+         (frame (and (not of-no-one) (car work))))
+    (lambda (&rest arguments)
+      (labels ((work () (apply function arguments))
+               (go-on ()
+                 (let ((there (frame-in-place-of *editor* frame)))
+                   (if (and there (frame-held there))
+                       (defer-event *editor* #'go-on there)
+                       (call-for-frame *editor* frame #'work :of-no-one of-no-one)))))
+        (if *editor* (go-on) (work))))))
+
 (defun client-group-words (client)
   "What the lists of buffers call CLIENT's: its number, when it began and
 where it was started (\"client 3 since 14:02, ~/notes\"); one that ended,
@@ -194,7 +382,7 @@ when it ended first (\"Ended 15:47 — client 2 since 14:02, ~/cases/x\")."
   "The editor's variables, those it keeps for a client (*CLIENT-VARIABLES*)
 taken from the client the work is for (CLIENT-ENVIRONMENT) where it is one
 on a screen of its own, and GPG_TTY naming its terminal. The client is the
-one of the frame a job was begun in, on its thread, else of the frame worked
+one of the frame the work of this thread was begun in, else of the frame worked
 in. For a client on another machine, the editor's own variables naming what
 is on a machine (*MACHINE-VARIABLES*) stay, except those the client gives
 \(its ssh agent brought here): no name is given twice."

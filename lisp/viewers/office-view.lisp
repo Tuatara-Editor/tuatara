@@ -156,7 +156,7 @@ none. CANCEL, a cons, stops it when its car turns true."
   "Why an Office document cannot be shown as its pages for want of the
 sandbox, a program for PDFs or LibreOffice, in words; NIL when it is not for
 want of them (pages not wanted, or pictures not shown)."
-  (when (and *office-view-pages* (tuatara.frontend:frontend-images-p (editor-frontend *editor*)))
+  (when (and *office-view-pages* (pictures-shown-p))
     (let ((status (tuatara.io:sandbox-status-now)))
       (cond ((not (member status '(:ready :unknown))) (no-sandbox-words status))
             ((null (find-pdf-decoder)) (no-decoder-words "PDFs" *pdf-decoders*))
@@ -168,7 +168,7 @@ want of them (pages not wanted, or pictures not shown)."
 shown, the sandbox ready (or not tried yet), and LibreOffice and a program
 drawing PDFs in it."
   (and *office-view-pages*
-       (tuatara.frontend:frontend-images-p (editor-frontend *editor*))
+       (pictures-shown-p)
        (null (office-no-pages-words))))
 
 (defun office-show-reading (pages office)
@@ -285,6 +285,10 @@ as a file of its own, holds that copy from now on, no longer the document;
 
 ;;; Opening
 
+(defun office-as-octets-words ()
+  "Why a document's pages are not shown and its octets are, in words."
+  (or (office-no-pages-words) "its pages are not shown here (*office-view-pages*)"))
+
 (defun office-view-visit (path show)
   "Show the Office document at PATH (OFFICE-FILE-FORMAT), with SHOW, a function
 of the buffer. It is shown as its pages when they can be drawn
@@ -319,7 +323,7 @@ show."
             (withheld
              (file-view-refuses "~a opens as octets: ~a, and its text is read outside the sandbox"
                                 (tuatara.io:native-file-name native)
-                                (or (office-no-pages-words) "its pages are not shown here (*office-view-pages*)"))
+                                (office-as-octets-words))
              nil)
             ((getf office :read)
              ;; read as text for want of what draws pages, not by choice: said
@@ -327,7 +331,7 @@ show."
                (when why (message "~a read as text: ~a" (tuatara.io:native-file-name native) why)))
              (file-view-show native '() #'identity (lambda () (office-reading-buffer native office)) show))
             (t (file-view-refuses "~a opens as octets: ~a" (tuatara.io:native-file-name native)
-                                  (or (office-no-pages-words) "its pages are not shown here (*office-view-pages*)"))
+                                  (office-as-octets-words))
                nil)))))
 
 (defun install-office-view ()

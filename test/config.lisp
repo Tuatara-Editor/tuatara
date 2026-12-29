@@ -1597,6 +1597,145 @@ FILES are opened, \\`C-g' typed QUITS times."
                     (false (sign-p "(setf *evidence-directories* '()) (car 1)")))
           (setf tuatara-user:*evidence-directories* old))))))
 
+(defun init-file-session (home steps)
+  "Run STEPS (AUTO-SAVE-SESSION) with the init file of HOME, a configuration
+directory; the frontend and the editor."
+  (with-environment-variable ("XDG_CONFIG_HOME" (namestring home))
+    (let ((tuatara.defaults:*config-file* nil))
+      (auto-save-session steps :width 240))))
+
+(defun init-file-state ()
+  "How the reading of the init file went, as one keyword, and whether the evidence directories are known."
+  (list (car (alexandria:ensure-list tuatara.defaults::*init-file-outcome*))
+        (tuatara.defaults::directories-known-p)))
+
+(define-test (config init-file-mark-goes-with-the-key-in)
+  ;; the init file's one package refused for want of the key, the key imported, the package loaded: nothing is
+  ;; wrong with the init file any more, on the mode line and for the evidence directories the block sets
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-tuatara-editor-repository (dir '("pkgv") address)
+        (with-carried-key (dir print keys)
+          (with-init-home (home init)
+            (let ((tuatara-user:*package-ask-before-loading* nil) (evidence tuatara-user:*evidence-directories*)
+                  (refused nil))
+              (let ((*trust-gnupg-home* keys)) (trust-version dir "one" :gpg print))
+              (put-file init (format nil "(load-package \"pkgv\" :source ~s :version \"latest\"~% :config ~
+                                          (setf *evidence-directories* '(\"/no-such-cases/\")))~%" (address "pkgv")))
+              (unwind-protect
+                   (let ((f (init-file-session
+                             home (list (list :until #'import-question-shown)
+                                        (list :until (lambda () (setf refused (init-file-state)) t))
+                                        "y"
+                                        (list :until (lambda () (and (trust-version-loaded) (packages-settled-p))))))))
+                     (is equal '(:error nil) refused)
+                     (is equal '(:read t) (init-file-state))
+                     (false tuatara.defaults::*init-file-stop*)
+                     (is equal '() tuatara.defaults::*init-file-failures*)
+                     (is equal '("/no-such-cases/") tuatara-user:*evidence-directories*)
+                     (true (tuatara.frontend.fake:fake-frame-showing f "Init file: a line failed"))
+                     (false (search "a line failed" (tuatara.frontend.fake:fake-screen-across-rows
+                                                     (first (tuatara.frontend.fake::fake-history f))))))
+                (setf tuatara-user:*evidence-directories* evidence))))))))
+
+(define-test (config init-file-failures-left-once-a-package-loads)
+  ;; a package whose directory was not there loads once it is: only that failure goes, the first one left told in
+  ;; its place, in the buffer telling of it too; one of its :config, and where the reading stopped, stays, as when
+  ;; more failed than are kept
+  (let ((most tuatara.defaults::*init-file-failures-most*) (evidence tuatara-user:*evidence-directories*))
+    (loop for (forms config before after line words kept)
+            in '(("" "(list 1)" (:error t) (:read t) nil "is mended")
+                 ("(error \"kea\")" "(list 1)" (:error t) (:error t) 2 "kea")
+                 ("" "(error \"kea\")" (:error t) (:error t) 1 "kea")
+                 ("" "(setf *evidence-directories* '(\"/no-such-cases/\"))" (:error nil) (:read t) nil "is mended")
+                 ("" "(setf *evidence-directories* (no-such-kiwi))" (:error nil) (:error nil) 1 "NO-SUCH-KIWI")
+                 ("(setf *evidence-directories* (no-such-kiwi))" "(list 1)" (:error nil) (:error nil) 2 "NO-SUCH-KIWI")
+                 ("(list 1" "(list 1)" (:stopped nil) (:stopped nil) 2 "is not closed")
+                 ("(car 1)" "(list 1)" (:error t) (:error t) 1 "is not there" 1))
+          do (with-trust-repository (dir where)
+               (with-init-home (home init)
+                 (let ((tuatara-user:*package-ask-before-loading* nil) (start nil)
+                       (source (namestring (merge-pathnames "later/" dir))))
+                   (put-file init (format nil "(load-package \"pkgv\" :source ~s :config ~a)~%~a" source config forms))
+                   (unwind-protect
+                        (progn
+                          (setf tuatara.defaults::*init-file-failures-most* (or kept most))
+                          (init-file-session
+                           home (list (list :until (lambda ()
+                                                     (setf start (init-file-state))
+                                                     (trust-version dir "one")
+                                                     (sb-posix:mkdir source #o700)
+                                                     (sb-posix:rename (namestring (merge-pathnames "pkgv" dir))
+                                                                      (concatenate 'string source "pkgv"))
+                                                     (tuatara.packages::load-packages-again '("pkgv"))
+                                                     t))
+                                      (list :until (lambda () (and (trust-version-loaded) (packages-settled-p))))))
+                          (is equal before start "~a ~a" forms config)
+                          (is equal after (init-file-state) "~a ~a" forms config)
+                          (is eql line (car tuatara.defaults::*init-file-stop*) "~a ~a" forms config)
+                          (true (or (null line) (search words (cdr tuatara.defaults::*init-file-stop*)))
+                                "~a ~a: ~a" forms config tuatara.defaults::*init-file-stop*)
+                          (let ((told (substitute #\Space #\Newline
+                                                  (tuatara.buffer:buffer-string
+                                                   (tuatara.buffer:find-buffer "*Init file*")))))
+                            (true (search words told) "~a ~a: ~a" forms config told))
+                          (is = (if line 1 0) (length tuatara.defaults::*init-file-failures*) "~a ~a" forms config))
+                     (setf tuatara.defaults::*init-file-failures-most* most
+                           tuatara-user:*evidence-directories* evidence))))))))
+
+(defun forget-loaded-pkgv ()
+  "Have the package pkgv count as not loaded, as at a new start."
+  (makunbound 'tuatara-user::*package-trust-version*)
+  (setf tuatara.packages::*loaded-packages* (remove "pkgv" tuatara.packages::*loaded-packages* :test #'string=)
+        tuatara.packages::*package-failures* '()))
+
+(define-test (config init-file-directories-that-hang-on-a-package)
+  ;; a setting that may run only when a load-package beside it gave its file is not known when it gave NIL, whatever
+  ;; wraps the two, at the start and once the package has loaded; one in a form of its own, or in the block, is
+  (let ((evidence tuatara-user:*evidence-directories*)
+        (setting "(setf *evidence-directories* '(\"/no-such-cases/\"))"))
+    (loop for (form known later)
+            in '(("(when ~a ~a)" nil nil)
+                 ("(if ~a ~a)" nil nil)
+                 ("(and ~a ~a)" nil nil)
+                 ("(let ((loaded ~a)) (when loaded ~a))" nil nil)
+                 ("(progn (when ~a ~a))" nil nil)
+                 ("(load-package \"kea-settings\" :config (when ~a ~a))" nil nil)
+                 ("(defun kea-cases () ~*~a) (when ~2:*~a (kea-cases))" nil nil)
+                 ("~a ~a" t t)
+                 ("(progn ~a ~a)" t t)
+                 ("(let ((kea-place 1)) (list kea-place) ~a) ~a" t t)
+                 ("(when t ~a) ~a" t t))
+          do (with-trust-repository (dir where)
+               (with-init-home (home init)
+                 (let* ((tuatara-user:*package-ask-before-loading* nil) (start nil)
+                        (source (namestring (merge-pathnames "later/" dir)))
+                        (block (format nil "(load-package \"pkgv\" :source ~s)" source)))
+                   (put-file init (format nil form block setting))
+                   (unwind-protect
+                        (progn
+                          (init-file-session
+                           home (list (list :until (lambda ()
+                                                     (setf start (tuatara.defaults::directories-known-p))
+                                                     (trust-version dir "one")
+                                                     (sb-posix:mkdir source #o700)
+                                                     (sb-posix:rename (namestring (merge-pathnames "pkgv" dir))
+                                                                      (concatenate 'string source "pkgv"))
+                                                     (let ((*package* (find-package :tuatara-user)))
+                                                       (eval (read-from-string block)))
+                                                     t))
+                                      (list :until (lambda () (and (trust-version-loaded) (packages-settled-p))))))
+                          (is eq known start "~a" form)
+                          (is eq later (tuatara.defaults::directories-known-p) "~a" form)
+                          (is eq known (equal '("/no-such-cases/") tuatara-user:*evidence-directories*) "~a" form)
+                          ;; there from the start, it loads as the file is read, and what hangs on it runs
+                          (forget-loaded-pkgv)
+                          (init-file-session home (list (list :until (lambda () (packages-settled-p)))))
+                          (true (tuatara.defaults::directories-known-p) "~a, loaded at once" form)
+                          (is equal '("/no-such-cases/") tuatara-user:*evidence-directories* "~a" form))
+                     (when (fboundp 'tuatara-user::kea-cases) (fmakunbound 'tuatara-user::kea-cases))
+                     (setf tuatara-user:*evidence-directories* evidence))))))))
+
 (define-test (config init-file-misspelt-settings)
   ;; a name given a value as if it were a setting is told with its line, and the setting it may be; a variable of
   ;; one's own, a package's setting named before the package loads, and what a form binds itself are not

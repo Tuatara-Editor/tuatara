@@ -167,12 +167,46 @@ left behind; else waited for and closed."
                (wait-for-program process))
              (tuatara.runtime:ignoring-errors-reported ("closing ~a" process) (sb-ext:process-close process)))))
 
+(defun end-programs-in-time (processes seconds)
+  "Wait until PROCESSES, programs started and asked to end, have, all of them
+together, for when Tuatara ends too and no thread is left to see to them. SECONDS,
+a number, or a function of a process giving one, asked again all the while, is what
+each has from now. One still running near the end of that, a quarter of a second
+before it or halfway, whichever is later, is ended by signal with what it started
+\(END-UNWANTED-PROGRAM), and killed when its time is out."
+  (let ((start (get-internal-real-time)) (endings '()) (killed '()))
+    (flet ((over-p (process passed)
+             (let ((ending (rest (assoc process endings)))
+                   (given (if (functionp seconds) (funcall seconds process) seconds)))
+               (cond ((and ending (not (sb-thread:thread-alive-p ending))) t)
+                     ((and (null ending) (not (sb-ext:process-alive-p process))) t)
+                     ((null ending)
+                      (when (>= passed (max (/ given 2) (- given 1/4)))
+                        (push (cons process (end-unwanted-program process)) endings))
+                      nil)
+                     ((< passed given) nil)
+                     ((member process killed) (>= passed (+ given 1/4)))
+                     ;; it kills what is left as it is ended
+                     (t (push process killed)
+                        (handler-case (sb-thread:terminate-thread ending)
+                          (sb-thread:interrupt-thread-error () nil))
+                        nil)))))
+      (tuatara.runtime:wait-until (lambda ()
+                                    (let ((passed (tuatara.runtime:seconds-since start)) (over t))
+                                      (dolist (process processes over)
+                                        (unless (over-p process passed) (setf over nil)))))
+                                  nil :interval 1/100))))
+
 (defgeneric host-program-environment (host)
   (:documentation "The variables a program started now is given when it is given none of its
 own, as NAME=VALUE strings: the editor's, with those of whom the work is for laid over
 them. The core's own host gives the editor's.")
   (:method ((host tuatara.runtime:host))
     (sb-ext:posix-environ)))
+
+(defun variable-setting-name (setting)
+  "The name of the environment variable SETTING, NAME=VALUE, sets."
+  (subseq setting 0 (position #\= setting)))
 
 (defvar *own-variables* '()
   "The names of the environment variables Tuatara set for itself alone, as
@@ -185,9 +219,7 @@ when it is given none of its own (HOST-PROGRAM-ENVIRONMENT), but those
 Tuatara set for itself (*OWN-VARIABLES*)."
   (let ((environment (host-program-environment tuatara.runtime:*host*)))
     (if *own-variables*
-        (remove-if (lambda (setting)
-                     (let ((equals (position #\= setting)))
-                       (and equals (member (subseq setting 0 equals) *own-variables* :test #'string=))))
+        (remove-if (lambda (setting) (member (variable-setting-name setting) *own-variables* :test #'string=))
                    environment)
         environment)))
 
@@ -239,10 +271,7 @@ one standing for any ending (LC_* for LC_ALL, LC_TIME and the rest)."
 
 (defun listed-environment (environment names)
   "Those of ENVIRONMENT, NAME=VALUE strings, whose names are among NAMES (VARIABLE-LISTED-P)."
-  (remove-if-not (lambda (setting)
-                   (let ((equals (position #\= setting)))
-                     (and equals (variable-listed-p (subseq setting 0 equals) names))))
-                 environment))
+  (remove-if-not (lambda (setting) (variable-listed-p (variable-setting-name setting) names)) environment))
 
 (defparameter *restricted-variables* '("HOME" "USER" "LOGNAME" "LANG" "LANGUAGE" "LC_*" "TZ" "TMPDIR")
   "The environment variables every program run with only some of the
@@ -255,11 +284,11 @@ started now has (PROGRAM-ENVIRONMENT), as NAME=VALUE strings: those named
 in *RESTRICTED-VARIABLES* or NAMES, a * at the end of a name standing for
 any ending; each of SETTINGS, NAME=VALUE strings, in place of the variable
 of its name, a later one in place of an earlier one."
-  (flet ((name (setting) (subseq setting 0 (position #\= setting))))
-    (setf settings (remove-duplicates settings :key #'name :test #'string=))
-    (append settings
-            (remove-if (lambda (setting) (member (name setting) settings :key #'name :test #'string=))
-                       (listed-environment (program-environment) (append *restricted-variables* names))))))
+  (setf settings (remove-duplicates settings :key #'variable-setting-name :test #'string=))
+  (append settings
+          (remove-if (lambda (setting)
+                       (member (variable-setting-name setting) settings :key #'variable-setting-name :test #'string=))
+                     (listed-environment (program-environment) (append *restricted-variables* names)))))
 
 (defun start-program (command &key input output error if-error-exists directory (environment nil environment-p)
                                      preserve-fds pty session with-editor close-fds
@@ -465,7 +494,7 @@ its place, its UNTAKEN called."
       ;; guarded, and standing below the editor as background work does whichever thread makes
       ;; it, so that the programs started from it stand alike in every session
       (setf **starter** (tuatara.runtime:make-guarded-thread #'starter-loop :name "tuatara program starting"
-                                                                            :secret nil))
+                                                                            :kept t))
       (push **starter** **starters**))
     (let ((token (list :work))
           (starter **starter**)

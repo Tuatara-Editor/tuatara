@@ -148,6 +148,20 @@ machine can do."
   (unwind-protect (funcall function)
     (sb-int:unencapsulate 'tuatara.export::latex-landlock-p 'landlock-as)))
 
+(defmacro without-tex-live (&body body)
+  "Run BODY as on a machine with no TeX of its own: no kpsewhich on the PATH, and none in TeX Live's directories."
+  `(let ((directories tuatara.export::*tex-live-directories*))
+     (unwind-protect
+          (progn
+            ;; the threads of the exports see the value too
+            (setf tuatara.export::*tex-live-directories* '())
+            (sb-int:encapsulate 'tuatara.io:find-program 'without-tex-live
+                                (lambda (function name &rest more)
+                                  (and (not (equal name "kpsewhich")) (apply function name more))))
+            ,@body)
+       (sb-int:unencapsulate 'tuatara.io:find-program 'without-tex-live)
+       (setf tuatara.export::*tex-live-directories* directories))))
+
 (defun stand-in-latex (directory name &key fail also)
   "A program NAME in DIRECTORY that does as a LaTeX program does for an export:
 writes the file's PDF and log into its -output-directory, or with FAIL a log
@@ -179,7 +193,7 @@ the frontend and the editor."
                    (some #'tuatara.export::note-export-p tuatara.runtime:*jobs*)
                    (some (lambda (b) (let ((view (tuatara.defaults::pdf-view-of b)))
                                        (and view
-                                            (or (tuatara.defaults::pdf-view-job view)
+                                            (or (tuatara.defaults::pdf-view-jobs view)
                                                 (tuatara.defaults::pdf-view-text-job view)))))
                          tuatara.defaults::*pdf-views*)
                    (some #'tuatara.defaults::pdf-view-task-p tuatara.runtime:*jobs*)))
@@ -1107,7 +1121,11 @@ seconds, and take them in, as the editor does."
   (let ((notes (nth-value 2 (org-latex-of
                              (format nil "Text~%~%:EXPORT:~%colour: red~%widths: 1cm~%:END:~%- item~%") :enhanced t))))
     (true (find-if (lambda (n) (search "Line 3, an :EXPORT: drawer: colour is no setting" n)) notes))
-    (true (find-if (lambda (n) (search "widths does not apply to list" n)) notes))))
+    (true (find-if (lambda (n) (search "widths does not apply to list" n)) notes)))
+  ;; its line in the file, however many lines the macros called before it take there
+  (let ((notes (nth-value 2 (org-latex-of (format nil "#+MACRO: kea moa~%{{{kea(a~%b)}}}~%~%:EXPORT:~%colour: red~%:END:~%Text~%")
+                                          :enhanced t))))
+    (true (find-if (lambda (n) (search "Line 5, an :EXPORT: drawer: colour is no setting" n)) notes) "~s" notes)))
 
 (define-modal-test (latex-export export-drawer-written)
   ;; M-x org-insert-export-drawer: the settings for what point is on, and Org's own exports told to leave it out
@@ -2075,6 +2093,32 @@ body's w:sectPr, the page Word then takes its own."
       (true held)
       (true (every #'identity held)))))
 
+(define-test (latex-export directory-not-shown-is-said)
+  ;; a note beside your private keys: LaTeX is shown the note alone, and that is said once, with why, whether the PDF
+  ;; is made or not
+  (with-test-home (home)
+    (let ((there (namestring home)))
+      (ensure-directories-exist (format nil "~adotfiles/ssh/" there))
+      (sb-posix:symlink "dotfiles/ssh" (format nil "~a.ssh" there))
+      (let* ((tex (namestring (put-file (merge-pathnames "dotfiles/note.tex" home) "x")))
+             (job (tuatara.export::make-pdf-export nil tex :latex :file nil nil nil))
+             (words "dotfiles/ is not shown to TeX, shut in: your private keys are kept there"))
+        (setf (tuatara.export::pdf-export-engines job) '(("lualatex" . "/bin/false")))
+        (dotimes (time 2)
+          (let ((directories (getf (tuatara.export::latex-sandbox-places job tex "/bin/false" "/build/") :directories)))
+            (true (member tex directories :test #'equal))
+            (false (find (format nil "~adotfiles" there) directories
+                         :test (lambda (a b) (string= a (string-right-trim "/" (if (consp b) (car b) b))))))))
+        (is = 1 (length (tuatara.export::pdf-export-notes job)))
+        (true (search words (or (tuatara.export::missing-characters-words job) "")))
+        (is equal (tuatara.export::pdf-export-notes job) (tuatara.export::latex-places-unshown job tex))
+        ;; in the echo area, no program making the PDF
+        (let* ((programs (ensure-directories-exist (merge-pathnames "bin/" home)))
+               (tuatara-user:*latex-engines* (list (stand-in-latex programs "xelatex-broken" :fail t)))
+               (f (export-session tex (export-command "latex-export-pdf") :width 400)))
+          (true (tuatara.frontend.fake:fake-frame-showing f "xelatex-broken failed"))
+          (true (tuatara.frontend.fake:fake-frame-showing f words)))))))
+
 (define-test (latex-export unconfined-question-is-short)
   ;; the question asked before LaTeX runs with your rights is short; why, and what each answer does, is in its details
   (let ((asked nil))
@@ -2089,9 +2133,9 @@ body's w:sectPr, the page Word then takes its own."
       (sb-int:unencapsulate 'tuatara.command:yes-or-no-p* 'record))
     (true (< (length (first asked)) 60) "~a" (first asked))
     (true (search "Run LaTeX without the sandbox" (first asked)))
-    (let ((details (getf (rest asked) :details)))
+    (let ((details (details-text (getf (rest asked) :details))))
       (true (search "could read any of your files (it writes only in its working directory)" details) "~a" details)
-      (true (search "n: nothing is exported" details)))))
+      (true (search "n  nothing is exported" details)))))
 
 (define-test (latex-export engine-shut-in)
   ;; LaTeX's own Lua, run by lualatex for a document, reads only the document's directory and TeX's own,
@@ -2205,6 +2249,7 @@ Shut in.
       (let ((job (tuatara.export::make-pdf-export nil tex :org :file nil nil nil)))
         (setf (tuatara.export::pdf-export-trusted job)
               (list (format nil "\\includegraphics{~a}" logo) (format nil "\\includegraphics{~a}" fake)))
+        (is equal '() (tuatara.export::latex-places-unshown job tex))
         (destructuring-bind (&key directories &allow-other-keys)
             (tuatara.export::latex-sandbox-places job tex (stand-in-latex dir "xelatex") "/build/")
           (true (member logo directories :test #'string=))
@@ -2522,7 +2567,18 @@ Shut in.
                                                            nil))
                                      (unwind-protect
                                           (true (tuatara.export::export-asked-again job "the document"))
-                                       (sb-int:unencapsulate 'tuatara.command:yes-or-no-p* 'answered)))))
+                                       (sb-int:unencapsulate 'tuatara.command:yes-or-no-p* 'answered))
+                                     ;; C-g is no
+                                     (tuatara.command:message "asked again")
+                                     (sb-int:encapsulate 'tuatara.command:yes-or-no-p* 'quit
+                                                         (lambda (f &rest how)
+                                                           (declare (ignore f how))
+                                                           (error 'tuatara.runtime:quit)))
+                                     (unwind-protect
+                                          (progn (true (tuatara.export::export-asked-again job "the document"))
+                                                 (true (search "Not exported" (tuatara.command:editor-message
+                                                                               tuatara.command:*editor*))))
+                                       (sb-int:unencapsulate 'tuatara.command:yes-or-no-p* 'quit)))))
                       :width 200)
       (is equal '("Make the document anyway?") asked)
       (let ((said (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Redactions*"))))
@@ -3043,10 +3099,35 @@ Shut in.
                  (true (member (string-right-trim "/" root) (getf keys :directories) :test #'string=)
                        "~s" (getf keys :directories)))
                (setf outcome :unavailable)
-               (is equal (list (list (string-right-trim "/" bin)) nil) (trees)))
+               (is equal (list (cons (string-right-trim "/" bin) (tuatara.export::tex-system-places)) nil)
+                   (trees)))
           (sb-int:unencapsulate 'tuatara.io:sandbox-run 'tex-directories-seen)
           (sb-int:unencapsulate 'tuatara.io:program-output 'tex-directories-seen)
           (remhash (list engine (sb-posix:getenv "HOME")) tuatara.export::*tex-trees*))))))
+
+(define-test (latex-export tex-of-the-system-shown)
+  ;; a distribution keeps texmf.cnf and the formats outside /usr, linked to from there: shown to kpsewhich and to the
+  ;; LaTeX program, those that are here, before kpsewhich has said anything
+  (with-test-directory (dir)
+    (let* ((base (string-right-trim "/" (tuatara.io:native dir)))
+           (settings (concatenate 'string base "/etc-texlive")) (paper (concatenate 'string base "/paperspecs"))
+           (engine (concatenate 'string base "/bin/xelatex"))
+           (tuatara.export::*tex-system-places* (list settings paper (concatenate 'string base "/not-here")))
+           (shown '()))
+      (dolist (name '("etc-texlive/" "bin/")) (ensure-directories-exist (merge-pathnames name dir)))
+      (put-file paper "a4 210 297 mm")
+      (dolist (name '("bin/xelatex" "bin/kpsewhich"))
+        (put-program (merge-pathnames name dir) (format nil "#!/bin/sh~%exit 1~%")))
+      (with-functions-replaced ((tuatara.io:sandbox-run (lambda (program arguments &key directories &allow-other-keys)
+                                                          (declare (ignore program arguments))
+                                                          (push directories shown)
+                                                          (values nil :unavailable ""))))
+        (let ((directories (getf (tuatara.export::tex-program-places engine (concatenate 'string base "/build"))
+                                 :directories)))
+          (is = 1 (length shown))
+          (dolist (list (cons directories shown))
+            (true (subsetp (list settings paper) list :test #'string=) "~s" list)
+            (false (find-if (lambda (d) (search "not-here" d)) list) "~s" list)))))))
 
 (define-test (latex-export fallback-font-has-a-space)
   ;; a font xelatex loads without a space glyph says so on every run: a font that has the
@@ -3217,17 +3298,12 @@ and *LATEX-ENGINES* the stand-in ENGINE with its programs in BIN (STAND-IN-TEX-H
     (is equal '("xelatex" "bibtex" "xelatex") (helper-session tex))))
 
 (define-test (latex-export bibliography-unknown-made-again)
-  ;; a style or bibliography that cannot be looked for (no kpsewhich here) has bibtex run on every export
-  (unless (tuatara.io:find-program "kpsewhich")
-    (with-helper-paper (tex bin directory)
-      (let ((directories tuatara.export::*tex-live-directories*))
-        (unwind-protect
-             (progn
-               (setf tuatara.export::*tex-live-directories* '())
-               (write-paper tex "\\bibliographystyle{plain}" "\\bibliography{refs}")
-               (is equal '("xelatex" "bibtex" "xelatex") (helper-session tex))
-               (is equal '("xelatex" "bibtex" "xelatex") (helper-session tex)))
-          (setf tuatara.export::*tex-live-directories* directories))))))
+  ;; a style or bibliography that cannot be looked for (no kpsewhich) has bibtex run on every export
+  (with-helper-paper (tex bin directory)
+    (write-paper tex "\\bibliographystyle{plain}" "\\bibliography{refs}")
+    (without-tex-live
+      (is equal '("xelatex" "bibtex" "xelatex") (helper-session tex))
+      (is equal '("xelatex" "bibtex" "xelatex") (helper-session tex)))))
 
 (define-test (latex-export helper-after-the-last-run)
   ;; a bibliography made after the last run LaTeX may have is taken in by one more
@@ -3563,7 +3639,10 @@ done"))))
 
 (define-test (latex-export formulas-copied-once)
   ;; the formulas' PDF is copied into memory once, however many pages it has
-  (let ((copies 0) (pages '()))
+  (let ((copies 0) (pages '())
+        ;; asking kpsewhich would make files in memory of its own
+        (stood-in '(tuatara.export::run-shut-in tuatara.export::tex-program-places tuatara.io:file-octets
+                    tuatara.defaults::pdf-page-boxes tuatara.io:memory-file tuatara.defaults::decode-pdf-page)))
     (flet ((stand-in (name function)
              (sb-int:encapsulate name 'stand-in (lambda (old &rest arguments)
                                                   (declare (ignore old))
@@ -3573,6 +3652,7 @@ done"))))
                   (declare (ignore job tex path arguments more))
                   (tuatara.io:replace-file (tuatara.io:path-join directory "formulas.pdf") "%PDF-")
                   t))
+      (stand-in 'tuatara.export::tex-program-places (constantly '()))
       (stand-in 'tuatara.io:file-octets (lambda (&rest arguments) (declare (ignore arguments))
                                           (coerce #(1 2 3) '(simple-array (unsigned-byte 8) (*)))))
       (stand-in 'tuatara.defaults::pdf-page-boxes
@@ -3587,9 +3667,7 @@ done"))))
              (is equal '(:image :image :image)
                  (tuatara.export::formula-pages (tuatara.export::make-pdf-export nil nil :org nil nil "" nil)
                                                 "/bin/true" "stand-in" "" (list "a" "b" "c") 20)))
-        (dolist (name '(tuatara.export::run-shut-in tuatara.io:file-octets tuatara.defaults::pdf-page-boxes
-                        tuatara.io:memory-file tuatara.defaults::decode-pdf-page))
-          (sb-int:unencapsulate name 'stand-in))))
+        (dolist (name stood-in) (sb-int:unencapsulate name 'stand-in))))
     (is = 1 copies)
     (is equal '(3 2 1) pages)))
 
@@ -4145,3 +4223,10 @@ function of the program's path and its working directory, giving what RUN-TEX-PR
 (define-test (latex-export no-program-named-said)
   (let ((tuatara-user:*latex-engines* '()))
     (true (search "*latex-engines* names no program" (tuatara.export:latex-export-words)))))
+
+(define-test (latex-export files-with-no-document-to-trust-are-refused)
+  ;; with no document being exported nothing says that it is trusted: only a file of the templates' is taken
+  (with-test-directory (dir)
+    (let ((file (namestring (merge-pathnames "kea.png" dir))) (tuatara.defaults::*org-export* nil))
+      (alexandria:write-string-into-file "x" file)
+      (false (tuatara.defaults::org-export-directory-p file)))))

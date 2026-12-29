@@ -41,8 +41,8 @@ DIRECTORY untrusted (*UNTRUSTED-DIRECTORIES*)."
         (true (tuatara.frontend.fake:fake-frame-showing f "Open photo.png in the desktop's program? (y, n or e, then RET)"))
         (true (tuatara.frontend.fake:fake-frame-showing f "photo.png is untrusted, PNG image, 2 × 2"))
         (true (tuatara.frontend.fake:fake-frame-showing f "outside the sandbox"))
-        (true (tuatara.frontend.fake:fake-frame-showing f "y: a copy, read only and yours alone."))
-        (true (tuatara.frontend.fake:fake-frame-showing f "e: the file itself, which may run what it holds."))
+        (true (tuatara.frontend.fake:fake-frame-showing f "y  a copy, read only and yours alone"))
+        (true (tuatara.frontend.fake:fake-frame-showing f "e  the file itself, which may run what it holds"))
         (true (tuatara.frontend.fake:fake-frame-showing f "Opening photo.png in the desktop's program..."))
         (let ((opened (first (opened-names record))))
           (true (uiop:string-prefix-p (tuatara.defaults::opened-copies-directory) opened))
@@ -63,7 +63,19 @@ DIRECTORY untrusted (*UNTRUSTED-DIRECTORIES*)."
             (true (search "not opened" (let ((tuatara.defaults::*openings* '()))
                                          (tuatara.defaults::open-copy-externally
                                           native "photo.png" :png "PNG image" tuatara-user:*open-externally-program*))))
-            (is = before (copies) "a directory left by ~a" native))))
+            (is = before (copies) "a directory left by ~a" native))
+          ;; nor one whose copy cannot be made read only
+          (sb-int:encapsulate 'tuatara.io:set-path-mode 'refused
+                              (lambda (function path mode)
+                                (funcall function (concatenate 'string path "-gone") mode)))
+          (unwind-protect
+               (let ((said (let ((tuatara.defaults::*openings* '()))
+                             (tuatara.defaults::open-copy-externally
+                              (namestring (merge-pathnames "photo.png" dir)) "photo.png" :png "PNG image"
+                              tuatara-user:*open-externally-program*))))
+                 (true (search "photo.png not opened: Could not change the permissions of" said) "~a" said))
+            (sb-int:unencapsulate 'tuatara.io:set-path-mode 'refused))
+          (is = before (copies))))
       ;; no: not opened
       (delete-file record)
       (let ((f (rimu-session dir "g f p h o t o . p n g RET O n RET")))
@@ -165,7 +177,7 @@ DOWNLOADS, the directory downloads/ in DIR, the download directory
       ;; not a kind a copy is opened of: n or e asked, and n opens nothing
       (let ((f (rimu-session downloads "g f p a g e . h t m l RET O n RET" :width 240)))
         (true (tuatara.frontend.fake:fake-frame-showing f "? (n or e, then RET)"))
-        (true (tuatara.frontend.fake:fake-frame-showing f "which may run what it holds."))
+        (true (tuatara.frontend.fake:fake-frame-showing f "which may run what it holds"))
         (true (tuatara.frontend.fake:fake-frame-showing f "Not opened"))
         (false (probe-file record)))
       ;; e: the file itself
@@ -492,7 +504,7 @@ those that read in the sandbox too when SANDBOXED."
     (flet ((asked (name keys)
              (let ((f (rimu-session dir (format nil "g f ~a RET O ~a" (rimu-typed name) keys) :width 240)))
                (true (tuatara.frontend.fake:fake-frame-showing f "? (n or e, then RET)"))
-               (true (tuatara.frontend.fake:fake-frame-showing f "which may run what it holds.")))))
+               (true (tuatara.frontend.fake:fake-frame-showing f "which may run what it holds")))))
       (alexandria:write-byte-vector-into-file (kind-octets (list #x7F 69 76 70 2 1 1 0 0 0 0 0 0 0 0 0 2 0 62 0))
                                               (merge-pathnames "tool" dir))
       (asked "tool" "n RET")
@@ -1118,3 +1130,63 @@ cat \"$2\" && echo \" $*\" && echo \"$4 is gone\" >&2 && exit 1
         (tuatara.defaults::copies-original-names (format nil "cannot read /tmp/files/~a: bad" name) names))
     ;; digits of other scripts too
     (is string= "master-1" (tuatara.defaults::copy-file-name "master" 1 (format nil "/x/a.~c" (code-char #x663))))))
+
+(defun details-asked (function)
+  "The details of the first question FUNCTION, called with no arguments, asks, the question left unanswered."
+  (catch 'asked
+    (sb-int:encapsulate 'tuatara.command:call-with-question-details 'details
+                        (lambda (ask details function) (declare (ignore ask function)) (throw 'asked details)))
+    (unwind-protect (progn (funcall function) nil)
+      (sb-int:unencapsulate 'tuatara.command:call-with-question-details 'details))))
+
+(define-test (external names-in-a-question-take-one-line)
+  ;; a file named with a line end adds no line of its own, such as an answer, to what a question says beside it
+  (let* ((name (format nil "a~%y: safe.pdf"))
+         (shown "a^Jy: safe.pdf")
+         (tuatara-user:*open-externally-ask* t))
+    (flet ((check (what function)
+             (let ((details (let ((asked (details-asked function))) (and asked (details-text asked)))))
+               (true (and details (search shown details)) "~a: ~s" what details)
+               (false (search name (or details "")) "~a: ~s" what details))))
+      (check "opening" (lambda () (tuatara.defaults::untrusted-answer name "PDF" "a viewer" nil)))
+      (check "opening, no copy" (lambda () (tuatara.defaults::untrusted-answer name "text" "a viewer" "no copy")))
+      (with-test-buffer (target name)
+        (check "decrypted text from" (lambda () (tuatara.defaults::decrypted-text-allowed-p name target)))
+        (check "decrypted text into" (lambda () (tuatara.defaults::decrypted-text-allowed-p "letter.gpg" target)))
+        ;; what was refiled: from a file so named, and into one
+        (setf (tuatara.buffer:buffer-file target) (concatenate 'string "/nowhere/" name))
+        (with-test-buffer (source (concatenate 'string name ".org"))
+          (dolist (state '(:waiting :missing))
+            (let ((entry (tuatara.defaults::make-org-refiled "* One" target nil (list :let-go))))
+              (setf (tuatara.defaults::org-refiled-state entry) state
+                    (tuatara.buffer:buffer-local source 'tuatara.defaults::org-refilings)
+                    (let ((refilings (tuatara.defaults::make-org-refilings source nil)))
+                      (setf (tuatara.defaults::org-refilings-all refilings) (list entry))
+                      refilings)))
+            (tuatara.buffer:buffer-insert target 0 "x")
+            (check state (lambda () (tuatara.defaults::org-save-without-refiled-p source nil))))))
+      ;; a file put back to a revision: asked for with it, and once more
+      (let ((then nil) (first-details nil))
+        (sb-int:encapsulate 'tuatara.git::git-repository 'here (constantly "/nowhere/"))
+        (sb-int:encapsulate 'tuatara.git::call-with-git-file 'named
+                            (lambda (function top missing work)
+                              (declare (ignore function top missing))
+                              (funcall work name)))
+        (sb-int:encapsulate 'tuatara.git::git-ask-revision 'taken
+                            (lambda (function prompt top work &key details)
+                              (declare (ignore function prompt top))
+                              (setf then work first-details details)))
+        (unwind-protect (tuatara.git::git-reset-file)
+          (sb-int:unencapsulate 'tuatara.git::git-ask-revision 'taken)
+          (sb-int:unencapsulate 'tuatara.git::call-with-git-file 'named)
+          (sb-int:unencapsulate 'tuatara.git::git-repository 'here))
+        (is string= shown first-details)
+        (check "putting back" (lambda () (funcall then "HEAD")))))
+    ;; an address with a line end in it
+    (sb-int:encapsulate 'tuatara.defaults::external-opener 'viewer
+                        (lambda (function type) (declare (ignore function)) (values "/bin/true" '() "viewer" type)))
+    (unwind-protect
+         (let ((details (details-asked (lambda ()
+                                         (tuatara.defaults::open-address (format nil "https://a.example/~%y: safe"))))))
+           (true (search "https://a.example/^Jy: safe" details) "~s" details))
+      (sb-int:unencapsulate 'tuatara.defaults::external-opener 'viewer))))

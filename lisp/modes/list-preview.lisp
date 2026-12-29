@@ -94,7 +94,7 @@ With no room for a window, nothing is shown. True when BUFFER is shown."
     (when (and (null window) own)
       (tuatara.buffer:kill-buffer buffer))
     (when window
-      (tuatara.display:set-window-buffer window buffer :remember nil))
+      (tuatara.display:set-window-buffer window buffer :remember nil :preview t))
     (setf (side-preview-window state) window
           (side-preview-buffer state) (and window buffer)
           (side-preview-own state) (and window own)

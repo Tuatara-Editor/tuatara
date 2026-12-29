@@ -468,7 +468,7 @@ column of sizes wants it, in units of 1,024 with one letter for the unit:
   "A new string of COUNT spaces; an empty one when COUNT is not above zero."
   (make-string (max 0 count) :initial-element #\Space))
 
-(defun search-count (needle text &key (end (length text)))
+(defun count-substring (needle text &key (end (length text)))
   "How many times NEEDLE stands in TEXT below END, none overlapping; 0 for an
 empty NEEDLE."
   (if (zerop (length needle))
@@ -629,6 +629,11 @@ as it was."
                           (< (car range) (cdr (first merged)))))
           (setf (cdr (first merged)) (max (cdr (first merged)) (cdr range)))
           (push (cons (car range) (cdr range)) merged)))))
+
+(defun ranges-overlap-p (ranges start end)
+  "True when one of RANGES, each (START . END), holds an octet of the stretch
+from START below END."
+  (loop for (from . to) in ranges thereis (and (< from end) (< start to))))
 
 (defun ranges-octets (ranges)
   "The octets the stretches RANGES, each (START . END), cover, those two of

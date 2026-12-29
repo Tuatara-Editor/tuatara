@@ -33,10 +33,7 @@ have gone."
 through edits: text put in just before its first line, or after the text of
 its last line (a line opened below it), stays outside it."
   (let* ((version (tuatara.buffer:buffer-version buffer))
-         (last (tuatara.buffer:buffer-line-end
-                buffer (if (and (> end start) (= end (tuatara.buffer:buffer-line-start buffer end)))
-                           (tuatara.buffer:buffer-forward-char buffer end -1)
-                           end))))
+         (last (tuatara.buffer:buffer-line-end buffer (range-last-place buffer start end))))
     (list (tuatara.text:make-anchor version start :bias :after)
           (tuatara.text:make-anchor version end)
           (tuatara.text:make-anchor version (max start (min last end))))))

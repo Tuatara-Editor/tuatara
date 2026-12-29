@@ -113,6 +113,16 @@ in seconds as a double (nanosecond clock), and the bytes consed while it ran
                  (- (monotonic-seconds) ,t0)
                  (- (bytes-consed) ,b0))))))
 
+(defun time-in-step-p (work size)
+  "True when what WORK, a function of a size, gives, a function of no arguments, takes no more than eight
+times as long to run for four times SIZE as for SIZE, as work that grows with the size does and work that
+grows with its square does not; the least time of three each. The two times in seconds are a second value."
+  (flet ((least (size)
+           (let ((run (funcall work size))) (loop repeat 3 minimize (nth-value 1 (measuring (funcall run)))))))
+    (let ((once (least size)) (four-times (least (* 4 size))))
+      ;; a hundredth of a second for what the machine does besides
+      (values (< four-times (+ 0.01 (* 8 once))) (list once four-times)))))
+
 (defmacro define-benchmark (name (&key (budget-ms nil) (most-bytes nil) (reps 5)) &body body)
   "Register a benchmark called NAME (a symbol) that runs BODY.
 BUDGET-MS is the wall-time budget in milliseconds, or

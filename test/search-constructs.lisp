@@ -327,6 +327,73 @@ question as PATTERN/REPLACEMENT."
             (is equal finds (construct-finds pattern text) "~a: ~a on ~s" written pattern text)
             (is equal finds (construct-finds-in-string pattern text) "~a: ~a on ~s, in a string" written pattern text))))))
 
+(define-test (search-constructs look-alikes-of-what-each-finds)
+  ;; a zero-width space put inside what a repeat's example finds, after its first character and before its last: the
+  ;; search holds all of it still, or it is listed
+  (let ((tried 0))
+    (loop for (nil nil pattern text finds) in (third (find "How many" *search-constructs* :key #'first :test #'equal))
+          for found = (first finds)
+          when (> (length found) 1)
+            do (dolist (inside (remove-duplicates (list 1 (1- (length found)))))
+                 (let* ((space (string (code-char #x200B)))
+                        (written (concatenate 'string (subseq found 0 inside) space (subseq found inside)))
+                        (at (search found text))
+                        (changed (concatenate 'string (subseq text 0 at) written (subseq text (+ at (length found))))))
+                   (incf tried)
+                   (true (or (find written (look-alike-texts changed pattern) :test #'search)
+                             (find written (construct-finds pattern changed) :test #'search))
+                         "~a on ~s" pattern changed))))
+    (true (>= tried 20))))
+
+(define-test (search-constructs look-alikes-with-what-draws-nothing)
+  ;; the dot, sets turned round, a word's edge and a lookahead on a byte-order mark, a soft hyphen and a zero-width space:
+  ;; (PATTERN TEXT FINDS LISTED), ~ an invisible character
+  (loop for (pattern text finds listed)
+          in '(("." "~ab" ("~" "a" "b") ()) ("." "a~b" ("a" "~" "b") ()) ("[^,]" "~a,b" ("~" "a" "b") ())
+               ("\\S" "a~b" ("a" "~" "b") ()) ("[^a-z]" "a~1" ("~" "1") ()) (".{2}" "a~b" ("a~") ("a~b"))
+               ("\\d+" "1~2" ("1" "2") ("1~2")) ("a\\s+\\bb" "a ~b" () ("a ~b")) ("\\bb" "a~b" ("b") ())
+               ("a(?=b)" "a~b" () ("a")))
+        do (dolist (code '(#xFEFF #xAD #x200B))
+             (flet ((made (text) (substitute (code-char code) #\~ text)))
+               (is equal (mapcar #'made finds) (construct-finds pattern (made text)) "~a on ~a with ~x" pattern text code)
+               (is equal (mapcar #'made listed) (look-alike-texts (made text) pattern)
+                   "like ~a on ~a with ~x" pattern text code)))))
+
+(define-test (search-constructs dot-star-after-what-has-no-width)
+  ;; a match that .* begins stands wherever what comes before the .* holds, not at the starts of lines alone
+  (dolist (case `(("\\b.*b" " ab" ("ab"))
+                  ("\\b.*?b" " ab" ("ab"))
+                  ("\\B.*b" "aab" ("ab"))
+                  ("(?s)\\b.*b" ,(joined-lines " a" "b") (,(joined-lines "a" "b")))
+                  ("(?s)\\b.*b" ,(format nil " a~cb" #\Return) (,(format nil "a~cb" #\Return)))
+                  ("\\b(.*)b" " ab" ("ab"))
+                  ("(\\b)(?:.*b)" " ab" ("ab"))
+                  ("(?:\\b).*b" " ab" ("ab"))
+                  ("\\b(?i).*b" " ab" ("ab"))
+                  ("\\b(?i:.*b)" " ab" ("ab"))
+                  ("\\b(?:).*b" " ab" ("ab"))
+                  ("\\b\\b.*b" " ab" ("ab"))
+                  ("\\b.{0,}b" " ab" ("ab"))
+                  ("\\b(?:.*b|c)" " ab" ("ab"))
+                  ("(?=a).*b" " ab" ("ab"))
+                  ("(?<= ).*b" " ab" ("ab"))
+                  ("\\b.+b" " ab" ("ab"))
+                  (".*b" " ab" (" ab"))
+                  ("$.*\\n.*b" ,(joined-lines "a" " b") (,(joined-lines "" " b")))
+                  ("^.*b" ,(joined-lines " ab" "a" "ab") (" ab" "ab"))
+                  ;; what a group took, met again: only a shorter one is
+                  ("(.*)b\\1c" "xabac" ("abac"))
+                  ("(?<n>.*)b\\k<n>c" "xabac" ("abac"))
+                  ;; a condition on a group that took no part from where the match starts
+                  ("((.)*)b?\\n(?(2)b|a)" ,(joined-lines "abé" "aaécé ") (,(joined-lines "" "a")))
+                  ("(.)*b(?(1)a|c)" "xbc" ("bc"))
+                  ("(?<n>.)*b(?(1)a|c)" "xbc" ("bc"))
+                  ("(?:(.)){0,}b(?(1)a|c)" "xbc" ("bc"))
+                  ("(?s)(.)*?b(?(1)a|c)" ,(joined-lines "x" "bc") ("bc"))))
+    (destructuring-bind (pattern text finds) case
+      (is equal finds (construct-finds pattern text) "~s on ~s" pattern text)
+      (is equal finds (construct-finds-in-string pattern text) "~s on ~s, in a string" pattern text))))
+
 (define-test (search-constructs escapes-written-whole)
   ;; a possessive quantifier after \\p{...}, \\P{...} or \\k<name> repeats all of it; \\x{...} naming no
   ;; character is refused, never read as a NUL and what follows; \\R takes a carriage return and line
@@ -368,13 +435,13 @@ question as PATTERN/REPLACEMENT."
 (define-test (search-constructs encoded-blocks-and-onions)
   ;; SHA3-256 as FIPS 202 gives it
   (is string= "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"
-      (tuatara.text:octets-hex (tuatara.syntax::sha3-256 (tuatara.text:string-octets ""))))
+      (tuatara.text:octets-hex (tuatara.text:sha3-256 (tuatara.text:string-octets ""))))
   (is string= "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"
-      (tuatara.text:octets-hex (tuatara.syntax::sha3-256 (tuatara.text:string-octets "abc"))))
+      (tuatara.text:octets-hex (tuatara.text:sha3-256 (tuatara.text:string-octets "abc"))))
   ;; SHA-256 as FIPS 180-4 gives it, the digest written where it is asked
   (let ((digest (make-array 32 :element-type '(unsigned-byte 8))))
     (is string= "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        (tuatara.text:octets-hex (tuatara.syntax::short-sha256 (tuatara.text:string-octets "abc") 3 digest))))
+        (tuatara.text:octets-hex (tuatara.text:short-sha256 (tuatara.text:string-octets "abc") 3 digest))))
   (flet ((both (pattern text)
            (let ((finds (construct-finds pattern text)))
              (is equal finds (construct-finds-in-string pattern text) "~a on ~s, in a string" pattern text)

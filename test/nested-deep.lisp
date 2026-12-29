@@ -29,6 +29,11 @@
     ("empty choices" "groups or empty choices inside one another")
     ("choices" "more than 10,000 choices")
     ("look-alikes" "not supported: ")
+    ("look-alikes of a search" "too large: written out, it has more than 200,000 parts")
+    ("look-alikes of literal brackets" 0) ("look-alikes of the deepest groups" 0)
+    ("look-alikes of the longest row" 0)
+    ("filter of a list" t) ("filters lit as one" "more than 250 groups or empty choices inside one another")
+    ("file names of a mode" "not supported: more than 250 groups")
     ("link" "(ab(ab(ab(ab(ab(ab(ab(ab(ab(ab(ab(ab(ab… is not supported: more than 250 groups")
     ("block" :bad) ("block in Org's syntax" :bad)
     ("agenda match" "is not run: not supported: more than 250 groups")
@@ -121,9 +126,7 @@ the most, DEPTH or fewer, among brackets and bars that are no group's."
       (multiple-value-bind (pattern depth) (pattern-of-depth 6)
         (flet ((refused-p (most)
                  (let ((tuatara.syntax::*pattern-levels-most* most))
-                   (handler-case (progn (tuatara.syntax::with-pattern-syntax
-                                          (tuatara.syntax::engine-tree (tuatara.syntax::engine-pattern pattern)))
-                                        nil)
+                   (handler-case (progn (tuatara.syntax:engine-tree (tuatara.syntax::engine-pattern pattern)) nil)
                      (tuatara.syntax:pattern-refused () t)
                      (cl-ppcre:ppcre-syntax-error (e) (princ-to-string e))))))
           (when (plusp depth)
@@ -132,12 +135,44 @@ the most, DEPTH or fewer, among brackets and bars that are no group's."
           (is eq nil (refused-p depth) "~s is ~d deep" pattern depth))))
     (true (> deep 1500))))
 
+(defmacro with-file-name-mode ((pattern) &body body)
+  "Run BODY with NESTED-DEEP-MODE the mode of files whose path PATTERN, a regular
+expression, matches; the modes and their patterns are as before after it."
+  `(let ((tuatara.modes::*modes* (alexandria:copy-hash-table tuatara.modes::*modes*))
+         (tuatara.modes::*auto-mode-patterns* tuatara.modes::*auto-mode-patterns*))
+     (tuatara.modes:register-major-mode 'nested-deep-mode 'tuatara.defaults::text-mode "A mode for the tests."
+                                        :patterns (list ,pattern))
+     ,@body))
+
+(define-test (nested-deep patterns-read-each-by-itself)
+  ;; (?x) in the pattern of a mode's files or of a colouring rule holds for that one alone
+  (flet ((rule-finds-p (pattern text)
+           (and (funcall (tuatara.syntax::compile-regex-for-query pattern) text 0 (length text)) t))
+         (mode-finds-p (pattern path)
+           (with-file-name-mode (pattern) (eq 'nested-deep-mode (tuatara.modes:mode-for-file path)))))
+    (dolist (first (list (lambda () (true (rule-finds-p "(?x)k e a # a bird" "kea")))
+                         (lambda () (true (mode-finds-p "(?x)k e a # a bird" "/tmp/kea")))))
+      (let ((cl-ppcre::*extended-mode-p* nil))
+        (funcall first)
+        (true (rule-finds-p "a b" "a b"))
+        (true (mode-finds-p "a b" "/tmp/a b"))
+        (false (rule-finds-p "a b" "ab"))
+        (false (mode-finds-p "a b" "/tmp/ab"))))
+    ;; both read what a search reads: a property, a group with a name
+    (dolist (pattern '("\\p{Lu}ea" "(?<n>K)ea"))
+      (true (rule-finds-p pattern "Kea") "~a" pattern)
+      (true (mode-finds-p pattern "/tmp/Kea") "~a" pattern))
+    (false (mode-finds-p "\\p{Lu}ea" "/tmp/kea"))))
+
 (define-test (nested-deep limits-of-size)
   ;; a repeat of at least once is made twice, so that each level doubles what is in it; others are made once
   (let ((large "too large: written out, it has more than 200,000 parts"))
     (dolist (repeat '("+" "{1,}" "{2,}?" "{3,9}"))
       (true (eq t (pattern-taken-p (levels-text "(?:" "s" (format nil ")~a" repeat) 12))) "~a" repeat)
       (is equal large (pattern-taken-p (levels-text "(?:" "s" (format nil ")~a" repeat) 16)) "~a" repeat))
+    ;; and in what tells the files of a mode
+    (is equal large (handler-case (with-file-name-mode ((levels-text "(?:" "s" ")+" 16)) :taken)
+                      (tuatara.syntax:pattern-refused (e) (tuatara.defaults::regex-problem e))))
     ;; one repeat of a long text is told in words that fit it
     (is equal large (pattern-taken-p (format nil "(?:~a)+" (levels-text "word[- ]" "" "" 30000))))
     ;; so is one whose look-alikes are searched for, once each letter stands for all that look like it
@@ -163,6 +198,13 @@ the most, DEPTH or fewer, among brackets and bars that are no group's."
     (is eq t (pattern-taken-p (format nil "(?:~a)+" (levels-text "kea" "" "" 5000))))
     (is equal "ssss"
         (cl-ppcre:scan-to-strings (tuatara.syntax:compile-pattern (levels-text "(?:" "s" ")+" 12)) "kssssk"))))
+
+(define-test (nested-deep many-groups-looked-at-once)
+  ;; whether a condition asks for one of the groups in a repeat is not looked for once for each of them
+  (let ((tree (tuatara.syntax:engine-tree (format nil "(?:~a)*(?(30000)a|b)" (levels-text "(a)" "" "" 20000))))
+        (began (get-internal-real-time)))
+    (false (tuatara.syntax::start-passed-over-p tree))
+    (true (< (- (get-internal-real-time) began) (* 2 internal-time-units-per-second)))))
 
 (define-test (nested-deep limits-of-a-pattern-from-a-file)
   (let ((large "too large: written out, it has more than 10,000 parts")
@@ -190,8 +232,7 @@ the most, DEPTH or fewer, among brackets and bars that are no group's."
 (define-test (nested-deep weighed-again-as-it-is-made)
   ;; line ends make a pattern larger than it was read: what the engine is given counts
   (let* ((pattern (levels-text "\\n" "" "" 100))
-         (read (tuatara.syntax::with-pattern-syntax
-                 (tuatara.syntax::engine-tree (tuatara.syntax::engine-pattern pattern))))
+         (read (tuatara.syntax:engine-tree (tuatara.syntax::engine-pattern pattern)))
          (tuatara.syntax::*pattern-weight-most* (tuatara.syntax::tree-weight read)))
     (true (tuatara.syntax::check-pattern-weight read))
     (is equal (format nil "too large: written out, it has more than ~:d parts" tuatara.syntax::*pattern-weight-most*)

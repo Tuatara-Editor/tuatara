@@ -3,11 +3,11 @@
 
 (in-package #:tuatara.display)
 
-;; The two tables below are generated from the Unicode Character Database,
-;; version 18.0: EastAsianWidth.txt (the W and F characters, with the regional
-;; indicators, which terminals draw two wide as Emoji_Presentation says) and
-;; emoji-variation-sequences.txt (the bases of an emoji sequence that are
-;; otherwise one column wide).
+;; The two tables below are what tools/width-tables.py prints from the Unicode
+;; Character Database, version 18.0: from EastAsianWidth.txt, the W and F
+;; characters, with the regional indicators, which terminals draw two wide as
+;; Emoji_Presentation says; and from emoji-variation-sequences.txt, the bases of
+;; an emoji sequence that are otherwise one column wide.
 
 (defparameter *wide-ranges*
   '((#x1100 . #x115F) (#x231A . #x231B) (#x2329 . #x232A) (#x23E9 . #x23EC) (#x23F0 . #x23F0)
@@ -89,6 +89,12 @@ Tabs are handled by the layout engine, not here."
 letter (*INVISIBLE-CHARACTERS*)."
   (and (>= code #xAD) (in-ranges-p code *invisible-characters*)))
 
+(declaim (inline direction-control-code-p))
+(defun direction-control-code-p (code)
+  "True when the character of CODE changes the direction text is drawn in
+(*DIRECTION-CONTROLS*)."
+  (and (<= #x61C code #x2069) (in-ranges-p code *direction-controls*)))
+
 (defun misleading-code-p (code)
   "True when the character of CODE could turn round or hide what a text from
 elsewhere says and is part of no language's text: one that changes the
@@ -99,7 +105,7 @@ A message or paste from another machine leaves it out
 what is said (a soft hyphen, a filler, the empty braille pattern) is kept,
 and shown by its code where a name is (HIDING-CODE-P)."
   (and (>= code #x61C)
-       (or (in-ranges-p code *direction-controls*) (= code #x200B) (<= #x2060 code #x2064) (= code #xFEFF))))
+       (or (direction-control-code-p code) (= code #x200B) (<= #x2060 code #x2064) (= code #xFEFF))))
 
 (defun shown-name (text)
   "TEXT, a name from elsewhere, as a list, a menu or the window's title shows
@@ -124,7 +130,7 @@ combines with the character before it (an accent, a vowel sign), or one of
 as the ranges of characters set out above say (CODE-COLUMNS)."
   (cond ((tuatara.text:raw-byte-code-p code) 4)
         ((line-separator-code-p code) 6)    ; <2028>
-        ((in-ranges-p code *direction-controls*) 1)
+        ((direction-control-code-p code) 1)
         ((zero-width-code-p code) 0)
         ((in-ranges-p code *wide-ranges*) 2)
         (t 1)))
@@ -308,6 +314,17 @@ or cut where it must when no word ends early enough (FIT-COLUMNS). With
 ONE-LINE, put on one line first (TUATARA.TEXT:ONE-LINE)."
   (values (fit-columns (if one-line (tuatara.text:one-line string) string) '() most :words t :ellipsis ellipsis)))
 
+(defun shorten-told (text most)
+  "TEXT, which is to be said, logged or named in a list, on one line of at most
+MOST columns, without what a variable marked secret (MARK-SECRET) holds: (secret)
+stands in its place, and … at the end where the text was cut. Line ends, tabs
+and other control characters are made single spaces. Give TEXT whole, as half a
+line of a secret is not found: a text cut before may tell the rest. A secret, or
+a line of one, shorter than eight characters is not looked for. For a condition, give what
+FAILURE-WORDS makes of it, which knows more of what may not be told. A text kept
+in a document is cut by SHORTEN-STRING, which hides nothing."
+  (shorten-string (tuatara.runtime:secrets-hidden text) most :one-line t))
+
 (sb-ext:define-load-time-global **spaces**
     (let ((texts (make-array 65)))
       (dotimes (n 65 texts)
@@ -363,7 +380,7 @@ that it is set apart."
           ((and invisible (invisible-code-p code))
            (let ((text (invisible-code-display code))) (values text (length text) :invisible-character)))
           ;; a character that sets the direction text is drawn in: its stand-in, set apart
-          ((and (<= #x61C code #x2069) (in-ranges-p code *direction-controls*))
+          ((direction-control-code-p code)
            (values char 1 :invisible-character))
           (t (values char (char-columns char) nil)))))
 
@@ -382,7 +399,7 @@ a picture. Returns STRING itself when nothing needs it."
                  (and controls (or (tuatara.text:control-code-p code)
                                    (line-separator-code-p code)
                                    (= code tuatara.frontend:+kitty-placeholder+)
-                                   (and (<= #x61C code #x2069) (in-ranges-p code *direction-controls*))))))))
+                                   (direction-control-code-p code)))))))
     (if (find-if #'unsafe string)
         (map 'string (lambda (c)
                        (let ((code (char-code c)))

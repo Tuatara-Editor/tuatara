@@ -316,7 +316,7 @@ none."
 
 (defun org-resized-width (written shown steps)
   "The width a picture is given STEPS steps (*ORG-PICTURE-STEP*) larger,
-fewer than none smaller, each step at least one pixel or one whole percent,
+negative STEPS smaller, each step at least one pixel or one whole percent,
 from the width WRITTEN on its #+ATTR_ORG: line
 \(ORG-PICTURE-WIDTH-VALUE: a percentage or a fraction stays one), or from the
 pixels it is SHOWN at when that gives none in pixels or a share."

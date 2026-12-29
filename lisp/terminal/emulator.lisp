@@ -1652,7 +1652,8 @@ the first time."
   (sb-thread:with-mutex (*compressor-lock*)
     (unless (and *compressor* (sb-thread:thread-alive-p *compressor*))
       (setf *compressor*
-            (tuatara.runtime:make-guarded-thread #'compress-quiet-terminals :name "tuatara terminal compressor")))
+            (tuatara.runtime:make-guarded-thread #'compress-quiet-terminals :kept t
+                                                                            :name "tuatara terminal compressor")))
     (setf *compressor-woken* t)
     (sb-thread:condition-broadcast *compressor-wake*)))
 

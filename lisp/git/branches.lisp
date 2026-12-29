@@ -323,7 +323,8 @@ asking again, as they would be lost."
                             (git-delete-asking-again "Deleting a worktree" top (list "worktree" "remove" path)
                                                      "modified or untracked" (list "worktree" "remove" "--force" path)
                                                      (format nil "Delete ~a all the same?" shown)
-                                                     "It has changes not committed: they cannot be got back."
+                                                     '(("It has changes not committed: they cannot be got back."
+                                                        . :warning))
                                                      (format nil "Deleted the worktree ~a" shown) "Worktree kept"))))
                       :others t)))
 

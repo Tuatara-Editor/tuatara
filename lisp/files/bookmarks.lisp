@@ -253,11 +253,11 @@ its mark, name, kind (KIND, a function of a bookmark) and file."
         (funcall kind bookmark)
         (abbreviated-path (bookmark-path bookmark))))
 
-(defun bookmarks-summary (all kind)
+(defun bookmarks-summary (all categories kind)
   "The pieces of the bookmark manager's last line: how many bookmarks ALL
 holds, how many of them are gone (KIND, a function of a bookmark, blank for
 one not yet looked at), or that they are being looked for, and how many
-categories there are; with none, how to set one."
+CATEGORIES there are; with none, how to set one."
   (if all
       (table-row-pieces *bookmarks-columns*
                         (list "" (format nil "~[No bookmarks~;1 bookmark~:;~:*~d bookmarks~]" (length all))
@@ -266,7 +266,7 @@ categories there are; with none, how to set one."
                                            ~[no categories~;1 category~:;~:*~d categories~]"
                                       (find "" all :key kind :test #'string=)
                                       (count "gone" all :key kind :test #'string=)
-                                      (length (bookmark-category-names)))))
+                                      categories)))
       (list (format nil "   No bookmarks: ~a sets one~%" (substitute-command-keys "\\[bookmark-set]")))))
 
 (defvar *bookmark-kinds* (make-hash-table :test 'equal :synchronized t)
@@ -302,18 +302,19 @@ those still there, a mark kept by the bookmark's name and its section. What
 each file or directory is comes from a look in the background
 \(LOOK-AT-BOOKMARK-KINDS): blank until it ends; one on another machine is
 said to be at once, from its name."
-  (let ((unknown (make-hash-table :test 'equal)))
+  (let ((unknown (make-hash-table :test 'equal)) (sections (bookmark-sections)))
     (flet ((kind (bookmark)
              (let ((path (bookmark-path bookmark)))
                (or (gethash path *bookmark-kinds*)
                    (and (remote-name-p path) (file-place-kind path))
                    (progn (setf (gethash path unknown) t) "")))))
       (render-table-list
-       list *bookmarks-columns* (bookmark-sections)
+       list *bookmarks-columns* sections
        (lambda (bookmark mark section) (declare (ignore section)) (bookmark-cells bookmark mark #'kind))
        :sections t :section-title #'bookmark-section-title
        :marked-by (lambda (bookmark section) (cons (bookmark-name bookmark) section))
-       :after (cons (string #\Newline) (bookmarks-summary (state-list-entries *bookmarks*) #'kind))
+       :after (cons (string #\Newline) (bookmarks-summary (state-list-entries *bookmarks*)
+                                                           (count-if #'stringp sections :key #'car) #'kind))
        :point point
        :refill (lambda (list) (bookmarks-render list :keep)))
       (when (plusp (hash-table-count unknown))

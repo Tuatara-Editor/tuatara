@@ -14,26 +14,6 @@ the background says how far it has got in the same words everywhere.")
   (map 'list #'tuatara.command:candidate-string
        (tuatara.command::completion-candidates (tuatara.command:editor-completion tuatara.command:*editor*))))
 
-(defmacro with-test-home ((home) &body body)
-  "Run BODY with HOME bound to a home directory of the test's own, in a new
-temporary directory, holding the directories Documents/ and notes/ and the file
-todo.org: ~ leads there meanwhile, never to your own home, and HOME is as it
-was afterwards (unset when it was)."
-  (let ((old (gensym "OLD")) (dir (gensym "DIR")))
-    `(with-test-directory (,dir)
-       (let ((,home (merge-pathnames "home/" ,dir))
-             (,old (uiop:getenv "HOME")))
-         (ensure-directories-exist (merge-pathnames "Documents/" ,home))
-         (ensure-directories-exist (merge-pathnames "notes/" ,home))
-         (put-file (merge-pathnames "todo.org" ,home) "* one")
-         (unwind-protect
-              (progn (sb-posix:setenv "HOME" (string-right-trim "/" (namestring ,home)) 1)
-                     ;; the directory ~ named a moment ago is looked up again
-                     (tuatara.runtime:forget-kept-answer tuatara.io::*default-directory-kept*)
-                     ,@body)
-           (if ,old (sb-posix:setenv "HOME" ,old 1) (sb-posix:unsetenv "HOME"))
-           (tuatara.runtime:forget-kept-answer tuatara.io::*default-directory-kept*))))))
-
 (define-test (picking directory-in-search-in-files)
   (with-test-directory (dir)
     (let ((root (tuatara.io:native dir)))

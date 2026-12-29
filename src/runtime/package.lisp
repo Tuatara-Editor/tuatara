@@ -14,7 +14,7 @@ line and column numbers a person sees start, refusals and the reports of debug m
            #:*direction-controls* #:in-ranges-p #:line-separator-code-p #:line-control-code-p #:invisible-code-display
            #:*invisible-characters* #:mark-code-p #:hiding-code-p #:flag-tags-end #:hiding-at-p
            #:raw-byte-display #:escape-controls
-           #:host #:*host* #:host-wake #:host-waits-briefly-p #:jobs-of
+           #:host #:*host* #:host-wake #:host-waits-briefly-p #:host-work-here #:*work-carried* #:jobs-of
            #:make-spares #:take-spare #:give-back-spare #:with-spare #:with-scratch-vectors #:with-scratch-store
            #:heap-exhausted-p #:heap-short-p #:make-room-after #:make-room-again #:resource-directories #:own-variable
            #:foreign-library-p #:*source-tree*
@@ -30,28 +30,30 @@ line and column numbers a person sees start, refusals and the reports of debug m
            #:join-within #:counting-pending-work #:pending-work-p
            #:thread-result #:left-running #:locked-table-entries
            #:clock-milliseconds #:time-stamp #:stamped #:stamp-length
-           #:set-debug #:milliseconds-since #:seconds-since #:deadline-in #:deadline-passed-p #:seconds-left
-           #:milliseconds-left
+           #:set-debug #:milliseconds-since #:seconds-since #:waited-microseconds #:deadline-in #:deadline-passed-p
+           #:seconds-left #:milliseconds-left
            #:wait-until #:*debug-log-path* #:lock-held-p #:open-to-lock #:debug-report-line #:backtrace-lines
            #:reporting-errors #:handling-errors-reported #:ignoring-errors-reported
            #:ignoring-errors-and-stops
            #:close-fd-quietly #:with-fd-closed-on-error
            #:+o-cloexec+ #:duplicate-fd #:keep-from-programs #:fd-for-program
            ;; hooks
-           #:quit #:quit-words #:run-hook #:run-hook-to-the-end #:run-hook-until-success #:run-hook-until-done
+           #:quit #:quit-words #:quit-secret-p #:quit-saying
+           #:run-hook #:run-hook-to-the-end #:run-hook-until-success #:run-hook-until-done
            #:call-hook-function #:hook-function-name
-           #:host-say-problem #:*hook-failures-said*
-           #:*secret-at-hand* #:secret-free #:refusal #:refuse
+           #:host-say-problem #:host-keep-note #:*hook-failures-said*
+           #:*secret-at-hand* #:safe-to-report #:write-error-log #:secret-free #:refusal #:refuse
            ;; settings and the values they take
            #:define-setting #:seconds-in-words #:setting-values #:setting-values-words #:setting-value-fault
-           #:setting-obsolete
+           #:setting-obsolete #:mark-secret #:variable-value-words #:secrets-hidden #:told-start
            #:set-setting #:setting-standard-value #:setting-in-force #:settings-snapshot #:put-back-misfit-settings
            #:settings-watch #:make-settings-watch #:settings-moved-p
            ;; the line and column numbers a person sees and types
            #:user-count-number #:user-count-index
            #:host-secret-buffer-p #:secret-buffer-p #:failure-words #:note-editor-busy
            #:editor-busy-seconds
-           #:start-hang-watch #:*hang-report-seconds* #:lock-fd #:unlock-fd #:open-rotated-log #:rotated-log-names
+           #:start-hang-watch #:*hang-report-seconds* #:lock-fd #:lock-fd-places #:unlock-fd
+           #:open-rotated-log #:rotated-log-names
            ;; work stopped at once
            #:background-work #:start-background-work #:background-work-key #:background-work-value
            #:stop-background-work
@@ -61,17 +63,18 @@ line and column numbers a person sees start, refusals and the reports of debug m
            ;; jobs in the background
            #:job #:job-p #:job-buffer #:job-status #:job-error #:job-cancel #:current-job-cancel
            #:job-thread #:job-started #:job-wake
-           #:job-frame #:job-wake-editor #:job-process #:job-program-started
+           #:job-frame #:job-of-no-one #:job-wake-editor #:job-process #:job-program-started
            #:*jobs* #:*job* #:host-job-started #:host-job-waits-p
            #:job-between-commands-p #:host-take-in-job #:host-wait-for-job
            #:host-end-program
            #:*job-buffer-name* #:job-buffer-name #:job-stopped #:job-running-p #:job-check-stop
            #:job-percent #:job-doing #:define-job-words #:job-state-words #:job-description #:job-verb #:job-left-words
            #:job-consequence #:job-stop #:job-holds-queue-p #:job-reads-text-p #:job-shows-processing-p
-           #:job-kind #:job-at-exit #:job-take-in
+           #:job-kind #:job-at-exit #:job-at-exit-p #:job-take-in
            #:job-guarded-spans #:*job-taken-in* #:span-touched-p #:job-guards #:guard-touched #:job-guard-question
            #:job-guard-refusal
            #:job-ending-words #:job-stop-question #:part-percent #:running-percent #:running-job #:two-phase-percent
            #:two-phase-words
-           #:report-job #:start-background-result #:start-job-thread #:condition-words #:forget-job #:take-in-jobs
+           #:report-job #:job-told #:job-state-told #:*secret-job-words* #:start-background-result
+           #:start-job-thread #:condition-words #:forget-job #:take-in-jobs
            #:stop-and-settle #:when-job-taken-in #:*work-cancel*))

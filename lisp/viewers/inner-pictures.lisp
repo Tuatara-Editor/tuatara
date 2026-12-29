@@ -12,8 +12,7 @@
 ;;;; count. Their pixels are drawn in the sandbox (decode.lisp). M-x
 ;;;; show-file-metadata lists them in a section "Pictures inside", each
 ;;;; compared with the picture shown; in an image's view n and p step through
-;;;; them. It lists the editing data a PDF keeps (Illustrator's own file,
-;;;; Photoshop's and others' private data) as well.
+;;;; them.
 
 (in-package #:tuatara.defaults)
 
@@ -272,10 +271,9 @@ number; with its name from NAME, the octets of its name tag, when it has one."
 \(FD), of SIZE octets, its numbers BIG-endian or not: its count, all its entries
 and where the next is. NIL when it cannot be read, or takes more than BUDGET,
 what is left of *TIFF-DIRECTORIES-READ*, which is said (PART-ENDED)."
-  (let* ((count-octets (and (< 7 at size) (tuatara.io:read-fd-exactly fd 2 at)))
-         (count (if count-octets (tuatara.text:octets-integer count-octets 0 2 :big-endian big) 0))
-         (length (+ 6 (* 12 count))))
-    (cond ((null count-octets) (part-ended :outside at "lead past the end, to where there is none"))
+  (let* ((count (and (< 7 at size) (tiff-directory-count fd at big)))
+         (length (+ 6 (* 12 (or count 0)))))
+    (cond ((null count) (part-ended :outside at "lead past the end, to where there is none"))
           ((zerop count) (part-ended :damaged at "lead to one with nothing in it"))
           ((> (+ at length) size) (part-ended :outside at "lead to one of ~:d entries that runs past the end" count))
           ((> length budget)
@@ -537,8 +535,7 @@ said (PART-ENDED)."
   (let* ((several (rest segments))
          (all (cond ((not several) octets)
                     ((report-room-p (loop for (start . end) in segments sum (- end start)))
-                     (apply #'concatenate 'tuatara.text:octets
-                            (loop for (start . end) in segments collect (subseq octets start end))))
+                     (tuatara.text:join-octets (loop for (start . end) in segments collect (subseq octets start end))))
                     (t (return-from photoshop-resources
                          (values '() octets (lambda (start end) (list (cons start end))))))))
          ;; where in ALL each segment begins, and where in OCTETS
@@ -829,6 +826,14 @@ are; that they were not all looked at is said (PART-ENDED)."
              (when (zerop (mod visited 1024)) (tuatara.runtime:job-check-stop))
              (incf at (+ 12 (tuatara.text:octets-integer header 0 4 :big-endian t))))))
 
+(defun animation-frame-words (x y seconds over after chunk at)
+  "What a frame of an animation does, in words: placed at X, Y, shown for
+SECONDS, laid OVER the frame before or, with NIL, replacing it, then AFTER, what
+becomes of it; its CHUNK at the octet AT."
+  (format nil "at ~d, ~d on the picture; shown ~,2f s; ~:[replacing what is under it~;laid over the frame before~]; ~
+               then ~a; its ~a chunk at octet ~:d"
+          x y (float seconds) over after chunk at))
+
 (defun apng-inner-pictures (fd head size)
   "The pictures of the animated PNG open as file descriptor (FD), whose first
 octets are HEAD, of SIZE octets: the picture itself, then each frame of the
@@ -859,46 +864,48 @@ is said that its frames are not read."
                                     (make-inner-picture
                                      (format nil "frame ~d of ~d" (1+ n)
                                              (max (length frames) (or (getf layout :named) 0)))
-                                     (format nil "at ~d, ~d on the picture; shown ~,2f s; ~a; then ~a; its fcTL ~
-                                                  chunk at octet ~:d"
-                                             x y (float delay)
-                                             (if (eql blend 1)
-                                                 "laid over the frame before"
-                                                 "replacing what is under it")
-                                             (case dispose (1 "cleared") (2 "the frame before put back")
-                                                   (t "left as it is"))
-                                             at)
+                                     (animation-frame-words x y delay (eql blend 1)
+                                                            (case dispose (1 "cleared")
+                                                                  (2 "the frame before put back")
+                                                                  (t "left as it is"))
+                                                            "fcTL" at)
                                      width height (list :apng-frame (apng-frame-parts layout frame))
                                      (list x y)))))))))))
 
 ;;; WebP: an animation's frames in ANMF chunks
 
+(defun map-riff-chunks (function read start end)
+  "Call FUNCTION with the type of each chunk of a RIFF file (a WebP) from START below END, a string
+of four letters such as \"EXIF\", where its data begins and where it ends, in order,
+*PNG-CHUNKS-MOST* of them at most, until it returns true. READ is a function of a start and an end
+giving the octets there, or NIL. Returns how the walk ended, as WALK-ENDED takes it (:FOUND when
+FUNCTION ended it), and where."
+  (loop with at = start
+        for chunks from 0
+        do (cond ((>= at end) (return (values :whole at)))
+                 ((= chunks *png-chunks-most*) (return (values :limit at)))
+                 ((and (plusp chunks) (zerop (mod chunks 64)) (report-spent-p 64)) (return (values :spent at))))
+           (let* ((data (+ at 8))
+                  (header (and (<= data end) (funcall read at data)))
+                  (length (and header (tuatara.text:octets-integer header 4 4))))
+             (when (or (null header) (> (+ data length) end)) (return (values :outside at)))
+             (when (funcall function (tuatara.text:octets-latin-1 header :end 4) data (+ data length))
+               (return (values :found at)))
+             (setf at (+ data length (mod length 2))))))
+
 (defun map-webp-chunks (function read size)
-  "Call FUNCTION with the type of each chunk of a WebP of SIZE octets, a string
-of four letters such as \"EXIF\", where its data begins and where it ends, in
-order, *PNG-CHUNKS-MOST* of them at most, READ being a function of a start and an
-end giving the octets there, or NIL. How the walk ended is said of the part being
-read (PART-ENDED)."
-  (let* ((head (funcall read 0 12)) (named (and head (+ 8 (tuatara.text:octets-integer head 4 4)))) (at 12)
-         (end (min size (or named 0))))
-    (loop for chunks from 0
-          do (when (and (zerop (mod chunks 64)) (report-spent-p 64)) (return))
-             (when (>= at end)
-               (cond ((or (null named) (> named size))
-                      (part-ended :outside size "are cut short: ~:d octets are named, and ~:d are there" named size))
-                     ((< (1+ named) size)
-                      (part-ended :limit at "end before the file does, whose last ~:d octets are none of theirs"
-                                  (- size named)))
-                     (t (part-ended :whole)))
-               (return))
-             (when (= chunks *png-chunks-most*) (return (walk-ended :limit at "chunk")))
-             (let* ((header (and (<= (+ at 8) end) (funcall read at (+ at 8))))
-                    (data (+ at 8))
-                    (length (and header (tuatara.text:octets-integer header 4 4))))
-               (when (or (null header) (> (+ data length) end))
-                 (return (walk-ended :outside at "chunk")))
-               (funcall function (tuatara.text:octets-latin-1 header :end 4) data (+ data length))
-               (setf at (+ data length (mod length 2)))))))
+  "Call FUNCTION with each chunk of a WebP of SIZE octets, READ giving its octets, as
+MAP-RIFF-CHUNKS does, to the last. How the walk ended is said of the part being read
+\(PART-ENDED)."
+  (let* ((head (funcall read 0 12)) (named (and head (+ 8 (tuatara.text:octets-integer head 4 4)))))
+    (multiple-value-bind (how at)
+        (map-riff-chunks (lambda (type data end) (funcall function type data end) nil) read 12 (min size (or named 0)))
+      (cond ((not (eq how :whole)) (walk-ended how at "chunk"))
+            ((or (null named) (> named size))
+             (part-ended :outside size "are cut short: ~:d octets are named, and ~:d are there" named size))
+            ((< (1+ named) size)
+             (part-ended :limit at "end before the file does, whose last ~:d octets are none of theirs" (- size named)))
+            (t (part-ended :whole))))))
 
 (defun webp-inner-pictures (fd head size)
   "The pictures of the animated WebP open as file descriptor (FD), whose
@@ -938,11 +945,8 @@ animation."
                       collect (destructuring-bind (&key x y width height duration blend dispose at) frame
                                 (make-inner-picture
                                  (format nil "frame ~d of ~d" (1+ n) (length frames))
-                                 (format nil "at ~d, ~d on the picture; shown ~,2f s; ~a; then ~a; its ANMF chunk at ~
-                                              octet ~:d"
-                                         x y (/ duration 1000.0)
-                                         (if blend "laid over the frame before" "replacing what is under it")
-                                         (if dispose "cleared" "left as it is") at)
+                                 (animation-frame-words x y (/ duration 1000) blend
+                                                        (if dispose "cleared" "left as it is") "ANMF" at)
                                  width height (list :frame n) (list x y))))))))))
 
 ;;; HEIF (HEIC, AVIF): the items of its meta box
@@ -1441,162 +1445,3 @@ otherwise."
   (multiple-value-bind (match groups) (cl-ppcre:scan-to-strings "^picture (\\d{1,6})$" search)
     (let ((n (and match (parse-integer (aref groups 0)))))
       (and n (<= 1 n count) (1- n)))))
-
-;;; The editing data a PDF keeps: Illustrator's own file, Photoshop's and others' private data
-
-(defparameter *pdf-editing-applications*
-  '(("/Illustrator" . "Illustrator") ("/AdobePhotoshop" . "Photoshop") ("/Photoshop" . "Photoshop")
-    ("/InDesign" . "InDesign"))
-  "The programs a PDF's page-piece dictionaries (/PieceInfo) are known to name,
-by the name they keep their data under.")
-
-(defparameter *illustrator-data-read* (* 16 1024 1024)
-  "The most octets of Illustrator's own file, kept in a PDF, read to find its
-creator and layers, its parts decoded and put together: the rest is not
-read.")
-
-(defun pdf-private-streams (octets private)
-  "The streams the private data PRIVATE, a dictionary of a PDF in OCTETS,
-names directly, as a list of (KEY . OBJECT), OBJECT a PDF-INDIRECT."
-  (loop for (key . value) in (and (pdf-dictionary-p private) private)
-        for object = (and (pdf-ref-p value) (pdf-find-object octets (second value) (third value)))
-        when (and object (pdf-indirect-get object :stream-start)) collect (cons key object)))
-
-(defun pdf-stream-size (object)
-  "The octets OBJECT's stream takes in its PDF, as written."
-  (- (pdf-indirect-get object :stream-end) (pdf-indirect-get object :stream-start)))
-
-(defun illustrator-file-facts (text)
-  "What TEXT, the start of Illustrator's own file as a PDF keeps it, says of
-itself, as a plist: :CREATOR and :TITLE from its header, :PACKED, the words
-for how the rest is compressed (zlib, Zstandard) or NIL, :PACKED-AT, where
-the compressed part starts, and :LAYERS, the layer names found in what is
-plain, before any compressed part (each \"(NAME) Ln\", at most 50)."
-  (flet ((header (name)
-           (multiple-value-bind (match groups)
-               (cl-ppcre:scan-to-strings (format nil "(?:^|[\\r\\n])%%~a:[ \\t]*([^\\r\\n]{1,200})" name)
-                                         text :end (min (length text) 65536))
-             (and match (escape-controls (string-trim " " (aref groups 0)))))))
-    (let* ((zstd (search "%AI24_ZStandard_Data" text))
-           (zlib (search "%AI12_CompressedData" text)))
-      (list :creator (header "Creator") :title (header "Title")
-            :packed (cond (zstd "Zstandard") (zlib "zlib"))
-            :packed-at (cond (zstd (+ zstd 20)) (zlib (+ zlib 20)))
-            :layers (illustrator-layer-names (if (or zstd zlib) (subseq text 0 (or zstd zlib)) text))))))
-
-(defun illustrator-layer-names (text &optional (start 0))
-  "The names of the layers in TEXT, Illustrator's own file, from START: each
-line \"(NAME) Ln\" names one, NAME at most 200 characters; at most 50, each
-once. Each \") Ln\" is found once and looked back from no more than 201
-characters, and no further than the name before, so the time grows with
-TEXT alone; in a job, asking it to stop ends it."
-  (let ((names '()) (from start) (floor start) (n (length text)))
-    (loop for close = (search ") Ln" text :start2 from)
-          for k from 0
-          while (and close (< (length names) 50))
-          do (when (zerop (mod k 1024)) (tuatara.runtime:job-check-stop))
-             (let* ((after (+ close 4))
-                    (back (max floor (- close 201)))
-                    (line (position-if (lambda (c) (member c '(#\Return #\Newline))) text
-                                       :start back :end close :from-end t))
-                    (open (and (< after n) (member (char text after) '(#\Return #\Newline))
-                               (position #\( text :start (if line (1+ line) back) :end close))))
-               ;; a ") Ln" within a name, not at its line's end, leaves the "(" before it to the next
-               (if open
-                   (progn (pushnew (escape-controls (subseq text (1+ open) close)) names :test #'string=)
-                          (setf from (1+ after) floor from))
-                   (setf from (1+ close)))))
-    (nreverse names)))
-
-(defun illustrator-data-octets (octets parts)
-  "The octets of PARTS, the streams of Illustrator's own file in the PDF in
-OCTETS, each (N . OBJECT), decoded and joined in order as Illustrator wrote
-them, at most *ILLUSTRATOR-DATA-READ* of them: no part is decoded once that
-many are read."
-  (let ((decoded '()) (total 0))
-    (loop for (nil . object) in parts
-          until (>= total *illustrator-data-read*)
-          do (let ((d (pdf-indirect-octets octets object :resolve (lambda (value) (pdf-resolve octets value))
-                                                         :limit *illustrator-data-read*)))
-               (when d
-                 (push d decoded)
-                 (incf total (length d)))))
-    (let ((out (make-array (min *illustrator-data-read* total) :element-type '(unsigned-byte 8)))
-          (at 0))
-      (dolist (d (nreverse decoded) out)
-        (replace out d :start1 at)
-        (incf at (length d))))))
-
-(defun illustrator-data-fields (octets private where changed)
-  "The fields of the note for Illustrator's own file kept in the private data
-PRIVATE of the PDF in OCTETS, found WHERE (Page 1, Document), last CHANGED
-\(words, or NIL): how many parts (AIPrivateData1, 2...) and octets, who wrote
-it, how it is compressed, and its layers' names when they could be read
-\(plain, or packed with zlib). NIL when it holds no such parts."
-  (let* ((parts (sort (loop for (key . object) in (pdf-private-streams octets private)
-                            for n = (and (uiop:string-prefix-p "/AIPrivateData" key)
-                                         (parse-integer key :start 14 :junk-allowed t))
-                            when n collect (cons n object))
-                      #'< :key #'car))
-         (data (illustrator-data-octets octets parts))
-         (text (tuatara.text:octets-latin-1 data))
-         (facts (illustrator-file-facts text))
-         (packed (getf facts :packed))
-         (unpacked (and (equal packed "zlib")
-                        (let ((at (position #x78 data :start (getf facts :packed-at)
-                                                      :end (min (length data) (+ 4 (getf facts :packed-at))))))
-                          (and at (zlib-octets data at (length data) :limit *illustrator-data-read*)))))
-         (layers (remove-duplicates
-                  (append (getf facts :layers)
-                          (and unpacked (illustrator-layer-names (tuatara.text:octets-latin-1 unpacked))))
-                  :test #'string= :from-end t))
-         (version (pdf-resolve octets (pdf-get private "/CreatorVersion"))))
-    (when parts
-      (list (cons where
-                  (format nil "Illustrator's own file, kept for editing: ~d part~:p, ~a~@[, written by ~a~]~
-                               ~:[~*~;, version ~a~]~@[, titled ~a~]~@[; ~a~]~@[; last changed ~a~]"
-                          (length parts) (octets-words (reduce #'+ parts :key (lambda (p) (pdf-stream-size (cdr p)))))
-                          (getf facts :creator) (integerp version) version (getf facts :title)
-                          (cond ((equal packed "Zstandard") "compressed with Zstandard: its layers are not read")
-                                ((and (equal packed "zlib") (null unpacked))
-                                 "compressed with zlib, which could not be undone: its layers are not read"))
-                          changed))
-            (cons (format nil "~a, Illustrator's layers" where)
-                  (and layers (format nil "~{\"~a\"~^, ~}" layers)))))))
-
-(defun pdf-editing-data-fields (octets)
-  "The fields of the note for the editing data the PDF in OCTETS keeps in its
-page-piece dictionaries (/PieceInfo), of the document and of each page: for
-each program, its name, when it last changed the data, and how many streams
-and octets its private data takes; Illustrator's own file read further
-\(ILLUSTRATOR-DATA-FIELDS). Nothing of it is run."
-  (let ((fields '()))
-    (labels ((piece (dictionary where)
-               (let ((info (pdf-resolve octets (pdf-get dictionary "/PieceInfo"))))
-                 (loop for (key . value) in (and (pdf-dictionary-p info) info)
-                       for data = (pdf-resolve octets value)
-                       for private = (pdf-resolve octets (pdf-get data "/Private"))
-                       for program = (or (cdr (assoc key *pdf-editing-applications* :test #'string=))
-                                         (escape-controls (subseq key 1 (min (length key) 64))))
-                       for changed = (let ((d (pdf-resolve octets (pdf-get data "/LastModified"))))
-                                       (and (stringp d) (pdf-date-words d)))
-                       for streams = (pdf-private-streams octets private)
-                       for illustrator = (and (string= key "/Illustrator")
-                                              (illustrator-data-fields octets private where changed))
-                       do (if illustrator
-                              (setf fields (revappend illustrator fields))
-                              (push (cons where
-                                          (format nil "~a's private data: ~d stream~:p, ~a, not read~
-                                                       ~@[; last changed ~a~]"
-                                                  program (length streams)
-                                                  (octets-words (reduce #'+ streams
-                                                                        :key (lambda (s) (pdf-stream-size (cdr s)))))
-                                                  changed))
-                                    fields))))))
-      (piece (pdf-resolve octets (pdf-get (pdf-trailer octets) "/Root")) "Document")
-      (let ((n 0))
-        (map-pdf-pages (lambda (page media crop turn)
-                         (declare (ignore media crop turn))
-                         (piece page (format nil "Page ~d" (incf n))))
-                       octets)))
-    (nreverse fields)))

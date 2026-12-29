@@ -99,7 +99,7 @@ let go, and what it kept for painting is released with the window."
   (forget-window f)
   (loop for (instance . number) in (shiftf (gtk-signals f) '())
         do (g-signal-handler-disconnect instance number))
-  (let ((desktop (shiftf (gtk-desktop-settings f) nil)))
+  (dolist (desktop (list (shiftf (gtk-desktop-settings f) nil) (shiftf (gtk-scheme-settings f) nil)))
     (when desktop (g-object-unref desktop)))
   (when (gtk-window f)
     (release-window-resources f)
@@ -199,17 +199,12 @@ a paste in this program the text put."
           (put-clipboard-text (gdk-display-get-primary-clipboard (gdk-display-get-default)) primary)))))
   nil)
 
-(defun shown-title (title)
-  "TITLE as the window's title bar shows it: each octet of a name that is not
-UTF-8 written \\xNN, as the mode line writes it, so that two such names never
-look alike."
-  (tuatara.display:displayable (tuatara.display:escape-controls title nil :raw-bytes) :controls nil))
-
 (define-callback on-set-title :boolean ((data :pointer))
   (let* ((f (data-window data))
          (title (and f (sb-thread:with-mutex ((gtk-lock f)) (gtk-title f)))))
     (when (and title (gtk-window f))
-      (gtk-window-set-title (gtk-window f) (shown-title title))))
+      ;; the editor wrote it out for showing (SHOWN-NAME); only what GTK cannot be given is taken care of
+      (gtk-window-set-title (gtk-window f) (tuatara.display:displayable title :controls nil))))
   nil)
 
 (defun clipboard-text-read (clipboard result)
@@ -265,24 +260,30 @@ thread, a paste meanwhile waiting for it."
 
 ;;; The window
 
+(defun watch-setting (f key handler)
+  "Call HANDLER, a C callback, when the desktop's setting KEY of
+org.gnome.desktop.interface changes, for F's window; the settings it is read
+from, or NIL when the desktop has no such setting."
+  (let ((desktop (g-settings-of "org.gnome.desktop.interface" key)))
+    (when desktop
+      (push (cons desktop (g-signal-connect desktop (format nil "changed::~a" key) handler (window-data f)))
+            (gtk-signals f))
+      ;; GSettings tells of a change only of a setting read since the handler was connected
+      (g-settings-get-string desktop key)
+      desktop)))
+
 (defun watch-desktop (f)
   "Have F's window follow the desktop, on GTK's thread: its light or dark
 style, and its monospace font while *GUI-FONT* names none, each as it
 changes."
-  (let ((data (window-data f)))
-    (setf (gtk-desktop-style f) (settings-desktop-style))
-    (let ((settings (gtk-settings-get-default)))
-      (dolist (signal '("notify::gtk-interface-color-scheme" "notify::gtk-theme-name"
-                        "notify::gtk-application-prefer-dark-theme"))
-        (push (cons settings (g-signal-connect settings signal (callback on-style-changed) data)) (gtk-signals f))))
-    (let ((desktop (g-settings-of "org.gnome.desktop.interface" "monospace-font-name")))
-      (when desktop
-        (setf (gtk-desktop-settings f) desktop)
-        (push (cons desktop (g-signal-connect desktop "changed::monospace-font-name"
-                                              (callback on-desktop-font-changed) data))
-              (gtk-signals f))
-        ;; GSettings tells of a change only of a setting read since the handler was connected
-        (g-settings-get-string desktop "monospace-font-name")))))
+  (let ((settings (gtk-settings-get-default)))
+    (dolist (signal '("notify::gtk-interface-color-scheme" "notify::gtk-theme-name"
+                      "notify::gtk-application-prefer-dark-theme"))
+      (push (cons settings (g-signal-connect settings signal (callback on-style-changed) (window-data f)))
+            (gtk-signals f))))
+  (setf (gtk-scheme-settings f) (watch-setting f "color-scheme" (callback on-style-changed))
+        (gtk-desktop-settings f) (watch-setting f "monospace-font-name" (callback on-desktop-font-changed)))
+  (read-desktop-style f))
 
 (defun open-window (f)
   "Open F's window, on GTK's thread: a drawing area sized to the font's cells,
@@ -513,7 +514,7 @@ figures to the file OUT."
     (let ((figures (sb-thread:with-mutex ((gtk-lock f))
                      (setf (gtk-measured f) nil)
                      (apply #'drawing-figures (coerce measured 'list)))))
-      (with-open-file (o out :direction :output :if-exists :supersede)
+      (with-open-file (o out :direction :output :if-exists :error)
         (with-standard-io-syntax
           (prin1 (list* :renderer (gtk-drawn-by f) figures) o))))))
 
@@ -531,14 +532,22 @@ processor, as in many virtual machines."
                 (t '(:gl :vulkan :cairo)))
           *gui-renderer*))
 
-(defun drawing-sample (path)
-  "Write to PATH the text a window is measured drawing: four thousand records
-of comma-separated values, as a large file of them has."
-  (with-open-file (o path :direction :output :if-exists :supersede :external-format :utf-8)
+(defun drawing-sample (directory)
+  "Write into DIRECTORY what a copy measuring how its window draws needs, and
+return the names of two of the files. The first is the text it draws, four
+thousand records of comma-separated values, as a large file of them has. The
+second is an empty init file. The third, asked, says that the measuring is
+meant (BEGIN-MEASURING-COPY)."
+  (dolist (empty '("init.lisp" "asked"))
+    (with-open-file (o (merge-pathnames empty directory) :direction :output :if-exists :error)))
+  (with-open-file (o (merge-pathnames "sample.csv" directory) :direction :output :if-exists :error
+                                                              :external-format :utf-8)
     (dotimes (i 4000)
       (format o "2026-~2,'0d-~2,'0dT~2,'0d:~2,'0d:~2,'0dZ,~d,The quick brown fox jumps over the lazy dog.,~36r~%"
               (1+ (mod i 12)) (1+ (mod i 28)) (mod i 24) (mod i 60) (mod (* 7 i) 60)
-              (+ 1700000000 (* 7919 i)) (* 104729 (1+ i))))))
+              (+ 1700000000 (* 7919 i)) (* 104729 (1+ i)))))
+  (values (uiop:native-namestring (merge-pathnames "sample.csv" directory))
+          (uiop:native-namestring (merge-pathnames "init.lisp" directory))))
 
 (defun measuring-directory (&optional (name (tuatara.io:random-name)))
   "Make the directory tuatara-drawing-NAME in the temporary directory, for you
@@ -550,30 +559,41 @@ never one someone else made taken over."
     (tuatara.io:make-directory path #o700)
     (uiop:parse-native-namestring path :ensure-directory t)))
 
+(defun begin-measuring-copy ()
+  "When this program was started to measure how its window draws
+\(FRONTEND-MEASURE-DRAWING), the file to write the figures to, *GUI-FONT* made
+the font of the window that asked; else NIL. The directory named in the
+environment has to hold the file asked (DRAWING-SAMPLE), and no figures yet: a
+variable left over in the environment, whose directory is long gone, starts
+nothing."
+  (let ((directory (tuatara.runtime:own-variable "TUATARA_MEASURE_DRAWING")))
+    (flet ((there-p (name) (tuatara.io:path-kind (tuatara.io:path-join directory name) :follow nil)))
+      (when (and (plusp (length directory)) (there-p "asked") (not (there-p "figures")))
+        (setf *gui-font* (tuatara.runtime:own-variable "TUATARA_MEASURE_FONT"))
+        (tuatara.io:path-join directory "figures")))))
+
 (defmethod tuatara.frontend:frontend-measure-drawing ((f gtk-frontend) renderer)
   ;; a copy of Tuatara, drawn as RENDERER says, that measures itself (MEASURE-DRAWING):
-  ;; no init file, its state and cache in a directory of its own, gone after
+  ;; an empty init file, its state and cache in a directory of its own, gone after
   (let ((name (tuatara.frontend:renderer-name renderer)))
     (when (and name tuatara.io:*saved-program*)
       (let ((directory (measuring-directory)))
         (unwind-protect
-            (let ((sample (merge-pathnames "sample.csv" directory))
-                  (out (merge-pathnames "figures" directory)))
-              (drawing-sample sample)
+            (multiple-value-bind (sample init) (drawing-sample directory)
               (tuatara.io:program-output
-               (list tuatara.io:*saved-program* "--gui" (uiop:native-namestring sample))
+               (list tuatara.io:*saved-program* "--gui" "-c" init sample)
                :capture nil :seconds 60
                :environment (tuatara.io:environment-without
                              '("GSK_RENDERER=" "TUATARA_" "XDG_STATE_HOME=" "XDG_CACHE_HOME=" "XDG_DATA_HOME=")
                              (format nil "GSK_RENDERER=~a" name)
-                             (format nil "TUATARA_MEASURE_DRAWING=~a" (uiop:native-namestring out))
+                             (format nil "TUATARA_MEASURE_DRAWING=~a" (uiop:native-namestring directory))
                              (format nil "TUATARA_MEASURE_FONT=~a" (or (gtk-font-in-use f) ""))
                              "TUATARA_HEAP_DECIDED=1"
                              (format nil "XDG_STATE_HOME=~astate" (uiop:native-namestring directory))
                              (format nil "XDG_CACHE_HOME=~acache" (uiop:native-namestring directory))
                              (format nil "XDG_DATA_HOME=~adata" (uiop:native-namestring directory))))
-              (let ((figures (tuatara.runtime:ignoring-errors-reported ("reading ~a" out)
-                               (with-open-file (in out)
+              (let ((figures (tuatara.runtime:ignoring-errors-reported ("reading what ~a measured" name)
+                               (with-open-file (in (merge-pathnames "figures" directory))
                                  (with-standard-io-syntax
                                    (let ((*read-eval* nil)) (read in)))))))
                 (when (and (listp figures) (getf figures :median))
@@ -618,8 +638,9 @@ terminal shows it (LOG-STDERR-UNLESS-TERMINAL)."
   (log-stderr-unless-terminal)
   (load-gtk-libraries)
   (with-gtk-float-traps
-    (let ((f (open-first-window))
-          (ended nil))
+    (let* ((figures (begin-measuring-copy))
+           (f (open-first-window))
+           (ended nil))
       (let ((editor (sb-thread:make-thread
                      (lambda ()
                        (unwind-protect (tuatara.command:run-editor f :files files :setup setup :start start)
@@ -628,8 +649,7 @@ terminal shows it (LOG-STDERR-UNLESS-TERMINAL)."
                            (unless (gtk-done window) (tuatara.frontend:frontend-stop window)))
                          (wake-gtk-loop)))
                      :name "editor")))
-        (let ((out (tuatara.runtime:own-variable "TUATARA_MEASURE_DRAWING")))
-          (when out (measure-drawing f out)))
+        (when figures (measure-drawing f figures))
         (run-gtk-loop (lambda () (and ended (null (open-windows)))))
         (sb-thread:join-thread editor :default nil)
         0))))

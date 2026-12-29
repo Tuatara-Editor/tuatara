@@ -270,7 +270,7 @@ anywhere when that is NIL."
 (defun shortened-in-entry (part)
   "PART of an entry of *EVIDENCE-DIRECTORIES*, any value, as a message shows it: a
 text too long to be read there, such as a :regex of many names, by its beginning."
-  (cond ((stringp part) (tuatara.display:shorten-string part 150 :one-line t))
+  (cond ((stringp part) (tuatara.display:shorten-told part 150))
         ((consp part) (cons (shortened-in-entry (car part)) (shortened-in-entry (cdr part))))
         (t part)))
 
@@ -358,6 +358,8 @@ it cannot be read."
       (multiple-value-bind (path remote-p) (path-entry-named given)
         (let ((parts (and (not remote-p) (glob-components path))))
           (cond (remote-p (make-kept-entry given :remote :name path))
+                ((uiop:string-prefix-p "/ssh:" given)
+                 (refuse "~a names no directory on another machine: that is written /ssh:HOST:/DIRECTORY/" given))
                 ((notany (lambda (part) (search "**" part)) parts) (make-kept-entry given :path :parts parts))
                 (t (make-kept-entry given :pattern :parts (path-parts-before-special path)
                                                    :marks (lambda (directory) (path-matches-p path directory)))))))
@@ -1065,7 +1067,7 @@ the entry as written, the place, the names left and the mount."
 written is on it, or it was seen to answer. Each counts as followed from now on;
 one that met an error of the drive waits on, and the drive counts as one that
 does not answer."
-  (let ((mine (remove mount (places-look-waiting look) :key #'fourth :test-not #'equal)))
+  (let ((mine (remove-if-not (lambda (on) (equal on mount)) (places-look-waiting look) :key #'fourth)))
     (when mine
       (setf (places-look-waiting look) (set-difference (places-look-waiting look) mine))
       ;; what is marked now has names of its own
@@ -1386,14 +1388,13 @@ is tried either); NIL once none is left."
 does not answer: true for yes."
   (y-or-n-p* (format nil "Write ~a with a drive of evidence not answering?"
                      (tuatara.io:fit-name (tuatara.io:native-file-name written) :most 30))
-             :details (format nil "The drive of ~a does not answer or gives errors. The entry ~a of ~
-                                   *evidence-directories* leads through it, and a link there may lead back to ~
-                                   where this is written: ~
-                                   ~a~%~%y  writes, and does not ask again for this entry and drive in this ~
-                                   session~%n  ~
-                                   writes nothing"
-                              (abbreviated-path place) (entry-shown (kept-entry-given entry))
-                              (abbreviated-path written))))
+             :details (list (format nil "The drive of ~a does not answer or gives errors. The entry ~a of ~
+                                         *evidence-directories* leads through it, and a link there may lead back to ~
+                                         where this is written: ~a"
+                                    (abbreviated-path place) (entry-shown (kept-entry-given entry))
+                                    (abbreviated-path written))
+                            '(:answer "y" "writes, and does not ask again for this entry and drive in this session")
+                            '(:answer "n" "writes nothing"))))
 
 (defun mark-by-ways (look written dirfd fd follow other-names)
   "The mark on WRITTEN, a path from the root, by its names, by the way it leads with
@@ -1494,12 +1495,11 @@ What cannot be looked at keeps it."
 renamed as a whole, or NIL: its own (PLACE-MARK-OF), that of a marked directory in
 it, by any name or mounted there, of a file in it that has another name in a
 marked directory, of a link in it that an entry matches, or of what is held in
-it. Links in it are not followed. Every
-directory of it is gone through; one that cannot be, and a drive of another
-machine mounted in it, keeps it.
+it. Links in it are not followed. Every directory of it is gone through; one
+that cannot be, and a drive of another machine mounted in it, keeps it.
 Complexity: an examination of each entry of the tree."
   (or (place-mark-of directory :follow nil)
-      (let ((kept (kept-places-now)) (left *kept-tree-directories*))
+      (let ((kept (kept-places-now)))
         (when kept
           (handler-case
               (let* ((look (places-look-now kept)) (real (real-directory-name directory)) (whole nil)
@@ -1525,7 +1525,7 @@ Complexity: an examination of each entry of the tree."
                            (let* ((stamp (fifth entry)) (name (first entry))
                                   (place (if entry (concatenate 'string there name)
                                              (tuatara.io:without-end-slash there)))
-                                  (mark (cond ((null entry) (decf left) nil)
+                                  (mark (cond ((null entry) nil)
                                               ((null stamp)
                                                (and (tuatara.io:path-stamp place :follow nil)
                                                     (failed "~a could not be examined" (abbreviated-path place))))
@@ -1550,7 +1550,7 @@ Complexity: an examination of each entry of the tree."
                                    (when (and why (tuatara.io:path-stamp there :follow nil))
                                      (failed "~a cannot be listed: ~a" (abbreviated-path there) why))
                                    entries))
-                         :limit left :cancel (tuatara.runtime:current-job-cancel)))
+                         :limit *kept-tree-directories* :cancel (tuatara.runtime:current-job-cancel)))
                   (cond ((not (eq kept (kept-places-now))) (tree-mark-of directory))
                         (whole nil)
                         ((car (tuatara.runtime:current-job-cancel)) (failed "it was stopped"))

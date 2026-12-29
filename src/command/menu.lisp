@@ -400,7 +400,7 @@ says that \\`C-h' lists them all."
         ;; groups left out: the last row kept says where all of them are
         (when left-out
           (setf rows (append (subseq rows 0 (min (length rows) (1- room)))
-                             (list (list (format nil "... ~a lists all" *prefix-help-key*) nil nil)))))
+                             (list (list (all-keys-note) nil nil)))))
         (append (subseq rows 0 (min (length rows) room)) summary)))))
 
 (defun menu-panel-height (editor width room)

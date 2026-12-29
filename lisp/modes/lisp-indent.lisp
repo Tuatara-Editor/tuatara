@@ -318,7 +318,7 @@ the octets below END are read."
             ("autoload" defun) ("defalias" defun) ("defvaralias" defun) ("define-category" defun)
             ("condition-case" 2) ("save-excursion" 0) ("save-restriction" 0) ("save-current-buffer" 0)
             ("while" 1) ("handling-errors-reported" (4 4 &rest (&whole 2 &lambda &body))) ("ignore-errors" 0)
-            ("with-no-warnings" 0)
+            ("ignoring-errors-reported" 1) ("reporting-errors" 1) ("with-no-warnings" 0)
             ("dlet" 1) ("letrec" 1) ("while-let" 1) ("named-let" 2) ("cl-flet" 1)
             ("if-let" 2) ("if-let*" 2) ("when-let" 1) ("when-let*" 1) ("and-let*" 1)
             ("with-temp-file" 1) ("with-timeout" 1)

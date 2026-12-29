@@ -140,7 +140,7 @@ outside stoppable work, where nothing else is done."
 It stands level with the editor's thread, whose calls it cuts short, not with
 the work in the background, which may take every processor."
   (unless (and **stop-watch** (sb-thread:thread-alive-p **stop-watch**))
-    (setf **stop-watch** (make-guarded-thread #'watch-stoppable-work :name "tuatara stoppable work" :secret nil
+    (setf **stop-watch** (make-guarded-thread #'watch-stoppable-work :name "tuatara stoppable work" :kept t
                                                                       :niceness 0))))
 
 (defun enter-stoppable-work (cancel slow)

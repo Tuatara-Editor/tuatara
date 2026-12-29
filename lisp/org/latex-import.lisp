@@ -196,6 +196,10 @@ ends. The ends of all of TEXT's groups are found once (LATEX-GROUP-ENDS)."
           (incf i))
     i))
 
+(defun blank-between-p (text start end)
+  "True when TEXT from START below END holds nothing but blanks (BLANK-CHAR-P), or nothing."
+  (not (position-if-not #'blank-char-p text :start start :end end)))
+
 (defun latex-command-at (text i)
   "The command TEXT has at I (a backslash): its name (letters, a * after
 kept; else the one character) and where it ends."
@@ -259,9 +263,11 @@ START below END, as two values: its start and its name; NIL when it has none."
 
 (defun latex-org-leave-out (kind &optional (name "") (count 1))
   "Count COUNT more of what the note made of the LaTeX document being read has not:
-KIND :COMMENTS, :COMMANDS, those called NAME, left out with their words, :LOOKS,
-commands that hold none, :BRACKETS, what a command called NAME has in square ones,
-or :FORMULAS, those kept as words."
+KIND :COMMENTS, :COMMANDS, those called NAME, left out with their words, :OWN-WORDS,
+commands and environments called NAME of which the note has the words given to them and
+not what they write themselves, :LOOKS, commands that hold none, :BRACKETS, what a
+command called NAME has in square ones, :COLUMNS, what a table
+or a cell called NAME sets between its columns, or :FORMULAS, those kept as words."
   (when *latex-org-left-out*
     (incf (gethash (cons kind name) *latex-org-left-out* 0) count)))
 
@@ -296,12 +302,17 @@ or :FORMULAS, those kept as words."
                                     collect (org-safe-line (tuatara.display:shorten-string name 40)) collect count)
                               (and (plusp more) more))))))
     (let ((comments (count-of :comments)) (looks (count-of :looks)) (formulas (count-of :formulas))
-          (commands (named :commands)) (brackets (named :brackets)))
+          (commands (named :commands)) (brackets (named :brackets))
+          (columns (named :columns)) (own-words (named :own-words)))
       (remove nil (list (and (plusp comments) (format nil "~d comment~:p left out of the note" comments))
                         (and commands (format nil "commands left out of the note with their words: ~a" commands))
+                        (and own-words
+                             (format nil "commands and environments the note has only the words given to: ~a"
+                                     own-words))
                         (and (plusp looks) (format nil "~d command~:p of looks and places left out of the note" looks))
                         (and brackets (format nil "what stands in square brackets after these left out of the note: ~a"
                                               brackets))
+                        (and columns (format nil "what these set between the columns left out of the note: ~a" columns))
                         (and (plusp formulas)
                              (format nil "~d formula~:p kept as words: each holds what Org reads as a link or a mark ~
                                           of its own"
@@ -393,7 +404,11 @@ date in it, which an agenda may find in any text."
          "noindent" "centering" "raggedright" "raggedleft" "small" "footnotesize" "scriptsize" "tiny" "large" "Large"
          "LARGE" "huge" "Huge" "normalsize" "bfseries" "itshape" "ttfamily" "sffamily" "rmfamily" "normalfont"
          "hline" "endhead" "endfirsthead" "endfoot" "endlastfoot" "medskip" "bigskip" "smallskip" "hfill" "vfill"
-         "null" "relax" "protect" "phantomsection")
+         "dotfill" "hrulefill"
+         "null" "relax" "protect" "phantomsection" "em" "it" "bf" "tt" "sc" "sf" "rm" "sl" "scshape" "upshape" "slshape"
+         "mdseries" "selectfont" "indent" "leavevmode" "strut" "sloppy" "fussy" "allowbreak" "nobreak" "newblock"
+         "ignorespaces" "unskip" "xspace" "bigbreak" "medbreak" "smallbreak" "singlespacing" "onehalfspacing"
+         "doublespacing" "frontmatter" "mainmatter" "backmatter")
     (0 "toprule" "midrule" "bottomrule" "addlinespace" "pagebreak" "nopagebreak" "linebreak")
     (1 "selectlanguage" "pagestyle" "thispagestyle" "label" "vspace" "vspace*" "hspace" "hspace*" "cline" "cmidrule"
        "color" "index")
@@ -403,13 +418,33 @@ date in it, which an agenda may find in any text."
 which go with it and an optional [..] before them; NIL for those that take
 neither, where a group that follows is the document's own text.")
 
+(defparameter *latex-org-lengths*
+  '("itemsep" "parskip" "parsep" "topsep" "partopsep" "parindent" "baselineskip" "leftskip" "rightskip" "leftmargin"
+    "itemindent" "labelsep" "tabcolsep" "vskip" "hskip" "kern")
+  "The commands of looks that take a length with no braces around it, \\itemsep0pt.")
+
+(defparameter *latex-length-scanner*
+  (let ((length (concatenate 'string "(?:-(?>[ \\t]*))?(?:(?=[\\d.])[\\d.]+|(?=\\\\))(?>[ \\t]*)(?:true)?"
+                             "(?:pt|em|ex|cm|mm|in|pc|sp|bp|fil+|\\\\[A-Za-z]+)")))
+    (cl-ppcre:create-scanner
+     (format nil "\\A(?>\\s*)=?(?>[ \\t]*)~a(?:(?>[ \\t]+)(?:plus|minus)(?>[ \\t]*)~:*~a){0,2}" length)))
+  "Matches a length with no braces around it, after the command it is given to.")
+
+(defparameter *latex-org-transparent*
+  '("mbox" "hbox" "vbox" "fbox" "text" "textrm" "textsf" "textsc" "textmd" "textup" "textnormal" "centerline" "leftline"
+    "rightline" "ensuremath" "shortstack")
+  "Commands that write what their one group holds and nothing of their own.")
+
 (defun latex-org-past-dropped (name after end)
   "Where the command NAME of the LaTeX document being read, its name ending at
 AFTER, ends with its own groups, below END, when an Org note does not keep it
 \(*LATEX-ORG-DROPPED*), which is counted (LATEX-ORG-LEAVE-OUT); NIL for another
 command."
   (let ((row (find-if (lambda (row) (member name (rest row) :test #'string=)) *latex-org-dropped*)))
-    (cond ((null row) nil)
+    (cond ((member name *latex-org-lengths* :test #'string=)
+           (latex-org-leave-out :looks)
+           (or (nth-value 1 (cl-ppcre:scan *latex-length-scanner* *latex-org-text* :start after :end end)) after))
+          ((null row) nil)
           ((null (first row)) (latex-org-leave-out :looks) after)
           (t (let* ((text *latex-org-text*)
                     ;; the trimming of a \cmidrule(lr){2-3}
@@ -428,6 +463,11 @@ command."
   "The LaTeX environments that take groups of their own after \\begin{NAME}, by
 how many {..} ones; an optional [..] before them goes with them.")
 
+(defparameter *latex-org-plain-environments*
+  '("center" "flushleft" "flushright" "raggedright" "titlepage" "landscape" "sloppypar" "document" "small"
+    "footnotesize" "scriptsize" "tiny" "large" "threeparttable" "appendices" "tabbing")
+  "Environments that write what they hold and nothing of their own.")
+
 (defparameter *latex-org-markup*
   '(("textbf" "*" "*") ("textit" "/" "/") ("emph" "/" "/") ("textsl" "/" "/") ("underline" "_" "_") ("uline" "_" "_")
     ("texttt" "~" "~") ("sout" "+" "+") ("st" "+" "+"))
@@ -443,8 +483,182 @@ how many {..} ones; an optional [..] before them goes with them.")
   '(("'" . #x301) ("`" . #x300) ("^" . #x302)
     ("\"" . #x308) ("~" . #x303) ("c" . #x327)
     ("=" . #x304) ("." . #x307) ("u" . #x306)
-    ("v" . #x30C) ("H" . #x30B) ("r" . #x30A))
+    ("v" . #x30C) ("H" . #x30B) ("r" . #x30A)
+    ("k" . #x328) ("d" . #x323) ("b" . #x331)
+    ("t" . #x361) ("h" . #x309) ("G" . #x30F)
+    ("U" . #x30E) ("f" . #x311) ("textcommabelow" . #x326))
   "Accent commands and the codes of the combining characters they stand for.")
+
+(defparameter *latex-letter-commands*
+  '(("ss" . "ß") ("SS" . "ẞ") ("aa" . "å") ("AA" . "Å") ("o" . "ø") ("O" . "Ø") ("ae" . "æ") ("AE" . "Æ") ("oe" . "œ")
+    ("OE" . "Œ") ("l" . "ł") ("L" . "Ł") ("i" . "ı") ("j" . "ȷ") ("dh" . "ð") ("DH" . "Ð") ("dj" . "đ") ("DJ" . "Đ")
+    ("ng" . "ŋ") ("NG" . "Ŋ") ("th" . "þ") ("TH" . "Þ"))
+  "The LaTeX commands that write a letter of their own, by name, and the letter.")
+
+(defparameter *latex-symbol-commands*
+  (let ((table (make-hash-table :test 'equal)))
+    (loop for (name . text) in '(("textbackslash" . "\\") ("textbar" . "|") ("textbraceleft" . "{")
+                                 ("textbraceright" . "}")
+                                 ("textdollar" . "$") ("textunderscore" . "_") ("textasteriskcentered" . "*")
+                                 ("textendash" . "–") ("textemdash" . "—") ("textellipsis" . "…") ("ldots" . "…")
+                                 ("textquotesingle" . "'") ("textasciigrave" . "`") ("textexclamdown" . "¡")
+                                 ("textquestiondown" . "¿") ("copyright" . "©") ("euro" . "€") ("EUR" . "€")
+                                 ("degree" . "°") ("textdegree" . "°") ("textnumero" . "№") ("textsection" . "§")
+                                 ("textparagraph" . "¶")
+                                 ("textsterling" . "£") ("textminus" . "−") ("slash" . "/") ("textvisiblespace" . "␣")
+                                 ("textasciicircum" . "^") ("textperiodcentered" . "·") ("guillemetleft" . "«")
+                                 ("guillemetright" . "»") ("space" . " ") ("quad" . " ") ("qquad" . " ")
+                                 ("enspace" . " ") ("enskip" . " ") ("thinspace" . " ") ("nobreakspace" . " "))
+          do (setf (gethash name table) text))
+    ;; the rest are those Org's entities are exported as
+    (loop for entity being the hash-keys of *org-entities-latex* using (hash-value (latex))
+          for name = (cl-ppcre:register-groups-bind (name) ("^\\\\([A-Za-z]+)(?:\\{\\})?$" latex) name)
+          when (and name (not (gethash name table)) (not (assoc name *latex-org-accents* :test #'string=)))
+            do (setf (gethash name table) (gethash entity *org-entities*)))
+    table)
+  "The LaTeX commands that stand for a character other than a letter, or for a space,
+each name with it as a string: \\textbackslash, \\S, \\rightarrow.")
+
+(defun latex-past-blanks (text i)
+  "Where the blanks that end a command's name at I of TEXT end, one line's end among them
+at most: I itself before an empty line, which ends the paragraph."
+  (let ((end (latex-skip-space text i)))
+    (if (and (< end (length text)) (char= (char text end) #\Newline)) i end)))
+
+(defparameter *latex-letter-most* 60
+  "How many characters the group of one accented letter is looked through for its end.")
+
+(defun latex-character-at (latex i &optional (depth 3))
+  "When the command whose backslash is at I of LATEX writes one letter, an
+accented one (\\\"o, \\'{e}, \\c c) or one of its own (\\ss, \\AA, \\o), two
+values: that letter, composed where Unicode has it as one character, and
+where the command ends, after the blanks or the empty group that end a
+command's name; NIL otherwise. A letter has DEPTH accents at most."
+  (let ((n (length latex)))
+    (when (and (< (1+ i) n) (char= (char latex i) #\\))
+      (let* ((wordp (alpha-char-p (char latex (1+ i))))
+             (j (if wordp (or (position-if-not #'alpha-char-p latex :start (1+ i)) n) (+ i 2)))
+             (name (subseq latex (1+ i) j))
+             (accent (cdr (assoc name *latex-org-accents* :test #'string=))))
+        (cond ((and accent (plusp depth))
+               (let ((k (if wordp (latex-past-blanks latex j) j)) (base nil) (end nil))
+                 (cond ((>= k n))
+                       ((char= (char latex k) #\{)
+                        (let ((close (position #\} latex :start k :end (min n (+ k *latex-letter-most*)))))
+                          (when close
+                            (let ((inner (string-trim " " (subseq latex (1+ k) close))))
+                              (setf base (if (= (length inner) 1)
+                                             (and (alpha-char-p (char inner 0)) inner)
+                                             (multiple-value-bind (letter past) (latex-character-at inner 0 (1- depth))
+                                               ;; the whole group, not the first letter of a word
+                                               (and (eql past (length inner)) letter)))
+                                    end (1+ close))))))
+                       ((alpha-char-p (char latex k)) (setf base (string (char latex k)) end (1+ k)))
+                       (t (multiple-value-setq (base end) (latex-character-at latex k (1- depth)))))
+                 (when base (values (latex-accented base accent) end))))
+              ((and wordp (assoc name *latex-letter-commands* :test #'string=))
+               (values (cdr (assoc name *latex-letter-commands* :test #'string=))
+                       ;; the name ends at blanks, which go with it, or at an empty group
+                       (if (string-at-p "{}" latex j) (+ j 2) (latex-past-blanks latex j)))))))))
+
+(defun latex-accented (letter accent)
+  "LETTER, a string, with the combining character of the code ACCENT, composed where
+Unicode has it as one character. An i or a j with no dot is the plain letter, which loses
+its dot under an accent."
+  (sb-unicode:normalize-string
+   (concatenate 'string (cond ((string= letter "ı") "i") ((string= letter "ȷ") "j") (t letter))
+                (string (code-char accent)))
+   :nfc))
+
+;;; What is set between words and between columns
+
+(defparameter *latex-org-gaps* '("hfill" "dotfill" "hrulefill" "hspace" "hspace*" "hskip")
+  "Those of the commands an Org note does not keep that part the words on both sides of them.")
+
+(defun latex-org-dropped-command (name start after end plain)
+  "Pass over the command NAME of the LaTeX document being read, its backslash at START
+and its name ending at AFTER, when an Org note does not keep it (LATEX-ORG-PAST-DROPPED),
+writing a space to PLAIN for one that parts two words with no blank between them,
+\\hfill{}, but not for one of no width or less. Returns where it ends, below END; NIL for
+another command."
+  (let ((text *latex-org-text*) (stop (latex-org-past-dropped name after end)))
+    (when (and stop (member name *latex-org-gaps* :test #'string=))
+      (when (and (<= (+ stop 2) end) (string-at-p "{}" text stop)) (incf stop 2))
+      (unless (or (zerop start) (blank-char-p (char text (1- start)))
+                  (>= stop end) (blank-char-p (char text stop))
+                  (cl-ppcre:scan "\\A[\\s{=]*(?:-|[0.]+(?![\\d.]))" text :start after :end stop))
+        (write-char #\Space plain)))
+    stop))
+
+(defvar *latex-org-tabbing* nil
+  "True while what a tabbing environment holds is read, where \\=, \\', \\` and \\> go to a
+tab stop and an accent is written \\a=.")
+
+(defun latex-org-tab-command (name after end plain)
+  "Write to PLAIN what the command NAME writes in a tabbing environment of the LaTeX
+document being read, its name ending at AFTER, below END: a space for one that goes to a
+tab stop, nothing for one that sets the margin, the letter for an accent (\\a=o). Returns
+the position after it; NIL for a command that is the same elsewhere."
+  (cond ((member name '("=" ">" "'" "`") :test #'string=) (write-char #\Space plain) after)
+        ((member name '("+" "<") :test #'string=) after)
+        ((and (string= name "a") (< after end) (find (char *latex-org-text* after) "='`"))
+         (multiple-value-bind (letter stop)
+             (latex-character-at (format nil "\\~a" (subseq *latex-org-text* after
+                                                            (min end (+ after 2 *latex-letter-most*))))
+                                 0)
+           (when letter
+             (write-string letter plain)
+             (+ after (1- stop)))))))
+
+(defparameter *latex-column-looks* '("columncolor" "cellcolor" "rowcolor" "extracolsep" "rule")
+  "Commands of looks among what a table sets between its columns, whose groups are no words.")
+
+(defun latex-column-words-p (start end)
+  "True when what a table of the LaTeX document being read sets between two columns, from
+START below END, shows a character, @{ : } or >{No.~}, and is not looks alone."
+  (let ((text *latex-org-text*) (*latex-org-left-out* nil) (i start))
+    (loop
+      (when (>= i end) (return nil))
+      (let ((c (char text i)))
+        (cond ((char= c #\\)
+               (multiple-value-bind (name after) (latex-command-at text i)
+                 (when (or (find (char name 0) "%#_&$")
+                           (latex-character-at text i)
+                           (cl-ppcre:scan "\\S" (gethash name *latex-symbol-commands* "")))
+                   (return t))
+                 (setf i (cond ((string= name "vrule") end)
+                               ((latex-org-past-dropped name after end))
+                               ((member name *latex-column-looks* :test #'string=)
+                                (nth-value 1 (latex-arguments text after 2 end)))
+                               ;; \hsize=.5\hsize
+                               ((and (< after end) (char= (char text after) #\=))
+                                (or (nth-value 1 (cl-ppcre:scan *latex-length-scanner* text :start after :end end))
+                                    (1+ after)))
+                               (t after)))))
+              ((or (blank-char-p c) (find c "{}$&~")) (incf i))
+              (t (return t)))))))
+
+(defun latex-org-columns-left-out (name columns)
+  "Count what the table or the cell NAME of the LaTeX document being read sets between its
+columns in words, COLUMNS, (START . END), being the group that says how they are, or NIL:
+what follows @, !, > or < there, and what a column D{.}{,}{2} sets in place of its numbers'
+decimal point."
+  (when columns
+    (let ((text *latex-org-text*) (i (car columns)))
+      (loop
+        (let ((mark (or (position-if (lambda (c) (find c "@!<>D")) text :start i :end (cdr columns)) (return))))
+          (flet ((group (from)
+                   ;; the group that comes next from FROM, where it begins and ends, or NIL
+                   (let ((open (latex-skip-space text from (cdr columns))))
+                     (and (< open (cdr columns)) (char= (char text open) #\{)
+                          (values open (latex-group-end text open))))))
+            (multiple-value-bind (open close) (group (1+ mark))
+              (when (and close (char= (char text mark) #\D)) (setf (values open close) (group close)))
+              (when (and close (latex-column-words-p (1+ open) (1- close)))
+                (latex-org-leave-out :columns name))
+              (setf i (or close (1+ mark))))))))))
+
+;;; Environments, words and tables
 
 (defparameter *latex-org-raw-environments*
   '("equation" "equation*" "align" "align*" "gather" "gather*" "multline" "multline*" "eqnarray" "eqnarray*"
@@ -468,16 +682,19 @@ LATEX-ORG-WORDS finds them.")
                               (lambda (match) (declare (ignore match)) (format nil "~%~a" *latex-org-indent*))
                               :simple-calls t))
 
-(defun latex-org-words (text)
+(defun latex-org-words (text &key literal)
   "Plain TEXT of a LaTeX document as an Org note's words (ORG-ESCAPED-WORDS),
 its lines after the first begun with *LATEX-ORG-INDENT*, its ligatures for
-quotes and dashes the characters they make, a tie a space."
-  (let* ((text (cl-ppcre:regex-replace-all *latex-ligatures-scanner* text
-                                           (lambda (match)
-                                             (cond ((string= match "---") "—") ((string= match "--") "–")
-                                                   ((string= match "``") "“") ((string= match "''") "”")
-                                                   (t " ")))
-                                           :simple-calls t))
+quotes and dashes the characters they make, a tie a space; with LITERAL true
+each of those characters is itself."
+  (let* ((text (if literal
+                   text
+                   (cl-ppcre:regex-replace-all *latex-ligatures-scanner* text
+                                               (lambda (match)
+                                                 (cond ((string= match "---") "—") ((string= match "--") "–")
+                                                       ((string= match "``") "“") ((string= match "''") "”")
+                                                       (t " ")))
+                                               :simple-calls t)))
          (text (org-guarded-lines (org-escaped-next-words text :line t))))
     (latex-org-indented text)))
 
@@ -491,6 +708,7 @@ quotes and dashes the characters they make, a tie a space."
 (defun latex-org-brackets-left-out (name arguments &optional (words "[^\\W\\d_]"))
   "Count what the command or environment NAME has in square brackets, of ARGUMENTS
 \(LATEX-ARGUMENTS), left out of the note when WORDS, a regular expression, matches it."
+  (tuatara.runtime:job-check-stop)
   (loop for (kind start . end) in arguments
         when (and (eq kind :optional) (cl-ppcre:scan words *latex-org-text* :start start :end end))
           do (latex-org-leave-out :brackets name)))
@@ -526,6 +744,14 @@ ending tried when it has none); else words saying what it was."
           (format nil "[[file:~a]]" file))
         (format nil "[picture ~a]" (org-safe-line name)))))
 
+(defun latex-org-past-row-height (after end)
+  "Where the height in square brackets after a line break \\\\ of the LaTeX document being
+read ends, the break ending at AFTER, below END; AFTER when it has none. What is no
+height is counted."
+  (multiple-value-bind (arguments stop) (latex-arguments *latex-org-text* after 0 end)
+    (latex-org-brackets-left-out "\\\\" arguments "^\\s*[^-+\\d.\\s\\\\]")
+    stop))
+
 (defun latex-tabular-rows (text start end)
   "The cells of the tabular inside TEXT from START below END (after its column
 spec): a list of rows, each a list of (START . END) places of a cell's text.
@@ -544,9 +770,7 @@ the first row."
                         (push (nreverse cells) rows)
                         (when (and (null (rest rows)) (rule-follows (+ i 2))) (setf rule-after-first t))
                         (setf cells '() i (+ i 2))
-                        (let ((j (latex-skip-space text i end)))
-                          (when (and (< j end) (char= (char text j) #\[))
-                            (let ((e (latex-group-end text j))) (when (and e (<= e end)) (setf i e)))))
+                        (setf i (latex-org-past-row-height i end))
                         (setf cell-start i row-start i))
                        ((char= c #\\) (incf i 2))
                        ((char= c #\{) (incf depth) (incf i))
@@ -571,6 +795,14 @@ when a rule follows it."
       (org-write-table-rows rows out :indent *latex-org-indent* :rule rule-after-first)
       (write-string *latex-org-indent* out))))
 
+(defparameter *latex-list-label*
+  ;; read once from its start to its end, whatever it holds: it may be as long as the file
+  (concatenate 'string "\\b(?:label|before|after|first|ref)\\b|"
+               "^(?!\\s*(?:nosep|noitemsep|nolistsep|wide|resume)\\s*(?:,|$))(?=(?>[^=,]*)(?:,|$))"
+               "(?>(?:[^\\w,]|[\\d_])*)[^\\W\\d_]")
+  "Matches the options of a list when they hold words the list shows: a label that stands first
+with no key, [Step 1:] or [Step, start=2], and label=, before=, after=, first= and ref=.")
+
 (defun latex-org-list (kind start end out)
   "Write the list KIND (itemize, enumerate, description) whose inside is from
 START below END to OUT as an Org list, nested lists within indented."
@@ -588,6 +820,11 @@ START below END to OUT as an Org list, nested lists within indented."
                               (nth-value 1 (latex-environment-end text after end)))
                          after)))))))
     (setf items (nreverse items))
+    ;; what stands before the first \item, all of it when the items are made by a command of the document's own
+    (multiple-value-bind (arguments from) (latex-arguments text start 0 (or (first items) end))
+      (latex-org-brackets-left-out kind arguments *latex-list-label*)
+      (let ((before (latex-org-string from (or (first items) end))))
+        (unless (string= before "") (format out "~%~a~a~%" *latex-org-indent* before))))
     (loop for (at next) on items
           for number from 1
           do (multiple-value-bind (args after) (latex-arguments text (+ at 5) 0 (or next end))
@@ -659,7 +896,7 @@ CLOSE-END. Returns CLOSE-END."
         (arguments '()))
     (when (and groups (not (member env *latex-org-raw-environments* :test #'string=)))
       (multiple-value-setq (arguments stop) (latex-arguments text stop (first groups) close))
-      (latex-org-brackets-left-out env arguments "\\b(?:caption|title)\\b"))
+      (latex-org-brackets-left-out env arguments "\\b(?:caption|title|label)\\b"))
     (cond
       ;; where Org reads no block and no environment, what holds a mark of its own is words
       ((and *latex-org-on-one-line*
@@ -681,7 +918,9 @@ CLOSE-END. Returns CLOSE-END."
                                       (org-escape-block (string-trim '(#\Newline)
                                                                      (subseq *latex-org-source* stop close)))
                                       (if language "src" "example")))))
-      ((member env *latex-org-tables* :test #'string=) (latex-org-table stop close out))
+      ((member env *latex-org-tables* :test #'string=)
+       (latex-org-columns-left-out env (latex-mandatory arguments (1- (first groups))))
+       (latex-org-table stop close out))
       ((member env '("itemize" "enumerate" "description") :test #'string=)
        (latex-org-list env stop close out))
       ((member env '("quote" "quotation") :test #'string=)
@@ -691,7 +930,10 @@ CLOSE-END. Returns CLOSE-END."
                                                    (with-output-to-string (s) (latex-org stop close s)))))))
       ((string= env "abstract")
        (format out "~%~%* Abstract~%") (latex-org stop close out))
-      (t (latex-org stop close out)))
+      (t (unless (or groups (member env *latex-org-plain-environments* :test #'string=))
+           (latex-org-leave-out :own-words env))
+         (let ((*latex-org-tabbing* (or *latex-org-tabbing* (string= env "tabbing"))))
+           (latex-org stop close out))))
     close-end))
 
 (defun latex-org-write-formula (start stop out)
@@ -714,6 +956,7 @@ another kind."
   (let ((text *latex-org-text*))
     (flet ((flush () (latex-org-flush plain out)))
       (cond
+        ((and *latex-org-tabbing* (latex-org-tab-command name after end plain)))
         ((member name '("(" "[") :test #'string=)
          (let* ((close (search (if (string= name "(") "\\)" "\\]") text :start2 after :end2 end))
                 (stop (if close (+ close 2) end)))
@@ -723,31 +966,26 @@ another kind."
         ((string= name "\\")
          (flush)
          (format out "\\\\~%~a" *latex-org-indent*)
-         (let ((j (latex-skip-space text after end)))
-           (or (and (< j end) (char= (char text j) #\[)
-                    (let ((e (latex-group-end text j))) (and e (<= e end) e)))
-               after)))
+         (latex-org-past-row-height after end))
         ((member name '("&" "%" "$" "#" "_" "{" "}") :test #'string=)
          (write-string name plain) after)
-        ((member name '(" " "," ";" ":" "!" "/" "@") :test #'string=) (write-char #\Space plain) after)
+        ((or (blank-char-p (char name 0)) (find (char name 0) ",;:>")) (write-char #\Space plain) after)
         ((string= name "-") after)
+        ;; no space, though what is on both sides makes no ligature
+        ((find (char name 0) "/!@") (flush) after)
+        ((multiple-value-bind (letter stop) (latex-character-at text start)
+           (when letter (write-string letter plain) (min stop end))))
         ((assoc name *latex-org-accents* :test #'string=)
-         (multiple-value-bind (args stop)
-             (latex-arguments text (if (alpha-char-p (char name 0)) (latex-skip-space text after end) after) 1 end)
-           (let* ((m (latex-mandatory args))
-                  (after (if (alpha-char-p (char name 0)) (latex-skip-space text after end) after))
-                  (letter (cond (m (subseq text (car m) (cdr m)))
-                                ((< after end) (prog1 (string (char text after)) (setf stop (1+ after))))
-                                (t ""))))
-             (write-string (sb-unicode:normalize-string
-                            (concatenate 'string letter (string (code-char (cdr (assoc name
-                                                                                       *latex-org-accents*
-                                                                                       :test #'string=))))) :nfc)
-                           plain)
-             stop)))
+         (flush)
+         (latex-org-accent name after end out))
+        ((gethash (string-right-trim "*" name) *latex-symbol-commands*)
+         (let ((symbol (gethash (string-right-trim "*" name) *latex-symbol-commands*)))
+           (cond ((find (char symbol 0) "~`'") (flush) (write-string (latex-org-words symbol :literal t) out))
+                 (t (write-string symbol plain)))
+           ;; a star after it is the text's
+           (if (uiop:string-suffix-p name "*") (1- after) (min end (latex-past-blanks text after)))))
         ((string= name "par") (flush) (format out "~%~%") after)
         ((string= name "newline") (flush) (format out "\\\\~%~a" *latex-org-indent*) after)
-        ((member name '("ldots" "dots") :test #'string=) (write-string "…" plain) after)
         ((string= name "today") (write-string "%date%" plain) after)
         ((member name '("LaTeX" "TeX") :test #'string=) (write-string name plain) after)
         ((string= name "appendix") (setf *latex-org-appendix* t) after)
@@ -760,21 +998,103 @@ another kind."
                                                       (1+ after) close)
                                       out)
                         (1+ close))
-                 (t end))))))))
+                 (t (latex-org-leave-out :commands name) after))))))))
 
-(defun latex-org-mark-spaces (start stop end)
-  "What goes before and after a word marked as emphasis, made of the text of the
-LaTeX document being read from START to STOP, below END, as two values: a
-zero-width space where the character beside it would keep Org from reading the
-marks (foo\\textbf{bar}), else the empty string."
+(defun latex-org-accent (name after end out)
+  "Write to OUT what the accent NAME of the LaTeX document being read, its name ending at
+AFTER below END, stands over when that is no letter alone (LATEX-CHARACTER-AT): the
+character itself over nothing, \\~{}; the first letter of a word with it; else the words
+without it, which is counted. Returns the position after it."
+  (let* ((text *latex-org-text*) (accent (cdr (assoc name *latex-org-accents* :test #'string=)))
+         (open (latex-skip-space text after end))
+         (close (and (< open end) (char= (char text open) #\{) (latex-group-end text open)))
+         (group (and close (<= close end) (cons (1+ open) (1- close)))))
+    (flet ((literal (words) (write-string (latex-org-words words :literal t) out)))
+      (cond ((null group) (latex-org-leave-out :commands name))
+            ((blank-between-p text (car group) (cdr group))
+             (literal (if (member name '("~" "^") :test #'string=)
+                          name
+                          (format nil "~c~c" #\No-break_space (code-char accent)))))
+            (t (multiple-value-bind (letter past) (if (alphanumericp (char text (car group)))
+                                                      (values (string (char text (car group))) (1+ (car group)))
+                                                      (latex-character-at text (car group)))
+                 (if (and letter (<= past (cdr group)))
+                     (literal (latex-accented letter accent))
+                     (latex-org-leave-out :commands name))
+                 (latex-org (if (and letter (<= past (cdr group))) past (car group)) (cdr group) out)))))
+    (if group (1+ (cdr group)) after)))
+
+(defun latex-org-mark-spaces (start group end)
+  "What goes before and after a word marked as emphasis, by a command of the LaTeX
+document being read at START whose GROUP, (START . END), holds it, below END, as two
+values: a zero-width space where the character beside it would keep Org from reading the
+marks (foo\\textbf{bar}), or a space when the word has one there, which is left out of
+the marks (\\textbf{Name: }Kea); else the empty string."
+  (let* ((text *latex-org-text*) (stop (1+ (cdr group))) (next (and (< stop end) (char text stop))))
+    (flet ((apart (fine-p edge)
+             (cond (fine-p "")
+                   ((and (< (car group) (cdr group)) (blank-char-p (char text edge))) " ")
+                   (t *org-zero-width-space*))))
+      (let ((after (apart (or (null next) (find next *latex-after-marks*)) (1- (cdr group)))))
+        (values (apart (or (zerop start) (find (char text (1- start)) *latex-before-marks*)) (car group))
+                ;; another word marked has the zero-width space before it
+                (if (and (eql next #\\) (string/= after " ")
+                         (assoc (latex-command-at text stop) *latex-org-markup* :test #'string=))
+                    ""
+                    after))))))
+
+(defun latex-org-link (after end out)
+  "Write to OUT the link whose \\href ends at AFTER, its groups below END; with
+no words to show, its address, which is what tells of it. Returns the position
+after it."
+  (multiple-value-bind (args stop) (latex-arguments *latex-org-text* after 2 end)
+    (let ((target (latex-mandatory args 0)) (words (latex-mandatory args 1)))
+      (when target
+        (let ((address (subseq *latex-org-source* (car target) (cdr target)))
+              (shown (if words (latex-org-string (car words) (cdr words)) "")))
+          (write-string (org-safe-link address (if (string= shown "") address shown)) out)))
+      stop)))
+
+(defparameter *latex-org-apart-scanner*
+  (cl-ppcre:create-scanner
+   (concatenate 'string "(?:^|[\\s{]|(?<!\\\\)[&~]|\\{\\}|\\\\[A-Za-z]{1,30}\\*?|\\\\\\\\\\*?(?:\\[[^\\[\\]]{0,30}\\])?"
+                "|\\\\(?:label|color|index|[hv]space\\*?)\\{[^{}]{0,40}\\})$"))
+  "Matches what ends LaTeX after which a note has a blank or a line's start: a blank, a
+cell's &, a group just begun, a line break, a command that shows nothing.")
+
+(defun latex-org-word-before-p (start)
+  "True when what stands right before START in the LaTeX document being read shows a character
+there, as Org needs before a word set above or below the line: ^{1} after a blank is only text."
+  (not (cl-ppcre:scan *latex-org-apart-scanner* (subseq *latex-org-text* (max 0 (- start 80)) start))))
+
+(defun latex-org-raised (after end out)
+  "Write to OUT the words of the \\raisebox of the LaTeX document being read whose name ends at
+AFTER, below END, the group after its height and the two lengths in square brackets it may
+have. Returns the position after it."
+  (multiple-value-bind (arguments stop)
+      (latex-arguments *latex-org-text* (nth-value 1 (latex-arguments *latex-org-text* after 1 end)) 1 end)
+    (let ((words (latex-mandatory arguments)))
+      (if words
+          (latex-org (car words) (cdr words) out)
+          (latex-org-leave-out :commands "raisebox")))
+    stop))
+
+(defun latex-org-other-command (name after end out)
+  "Write to OUT the words of the command NAME, one the import does not know, its
+name ending at AFTER: those of its group when it has one alone, below END.
+What it was, or the words of several groups, is said to be left out. Returns the
+position after it."
   (let ((text *latex-org-text*))
-    (flet ((apart (fine-p) (if fine-p "" *org-zero-width-space*)))
-      (values (apart (or (zerop start) (find (char text (1- start)) *latex-before-marks*)))
-              (apart (or (>= stop end)
-                         (find (char text stop) *latex-after-marks*)
-                         ;; another word marked, which has the space before it
-                         (and (char= (char text stop) #\\)
-                              (assoc (latex-command-at text stop) *latex-org-markup* :test #'string=))))))))
+    (multiple-value-bind (args stop) (latex-arguments text after 3 end)
+      (let* ((mandatory (remove :optional args :key #'first))
+             (only (and (null (rest mandatory)) (first mandatory)))
+             (transparent-p (member name *latex-org-transparent* :test #'string=)))
+        (latex-org-brackets-left-out name args)
+        (cond ((or (null only) (blank-between-p text (cadr only) (cddr only)))
+               (unless (and only transparent-p) (latex-org-leave-out :commands name)))
+              (t (unless transparent-p (latex-org-leave-out :own-words name))
+                 (latex-org (cadr only) (cddr only) out)))
+        stop))))
 
 (defun latex-org-command (name start after end out plain)
   "Write the command NAME of the LaTeX document being read, its backslash at
@@ -784,11 +1104,13 @@ its plain words to PLAIN for LATEX-ORG-FLUSH. Returns the position after it."
     (flet ((flush () (latex-org-flush plain out))
            (raw (from to) (subseq *latex-org-source* from to))
            (group (count index function)
-             ;; its COUNT groups read, FUNCTION called with the INDEXth mandatory one, (START . END), when it has one
+             ;; its COUNT groups read, FUNCTION called with the INDEXth mandatory one, (START . END); when it has
+             ;; fewer, those it has are left out
              (multiple-value-bind (args stop) (latex-arguments text after count end)
                (let ((m (latex-mandatory args index)))
                  (latex-org-flush plain out)
-                 (when m (funcall function m))
+                 (cond (m (funcall function m))
+                       (args (latex-org-leave-out :commands name)))
                  stop))))
       (or
        (latex-org-character-command name start after end out plain)
@@ -803,36 +1125,42 @@ its plain words to PLAIN for LATEX-ORG-FLUSH. Returns the position after it."
             (group 1 0 (lambda (m)
                          (let ((inner (latex-org-string (car m) (cdr m))))
                            (when (plusp (length inner))
-                             (multiple-value-bind (before after) (latex-org-mark-spaces start (1+ (cdr m)) end)
+                             (multiple-value-bind (before after) (latex-org-mark-spaces start m end)
                                (format out "~a~a~a~a~a" before (second marks) inner (third marks) after))))))))
          ((string= name "url")
           (group 1 0 (lambda (m)
                        (let ((target (raw (car m) (cdr m)))) (write-string (org-safe-link target target) out)))))
          ((string= name "href")
-          (multiple-value-bind (args stop) (latex-arguments text after 2 end)
-            (let ((target (latex-mandatory args 0)) (words (latex-mandatory args 1)))
-              (flush)
-              (when (and target words)
-                (write-string (org-safe-link (raw (car target) (cdr target))
-                                             (latex-org-string (car words) (cdr words))) out))
-              stop)))
+          (flush) (latex-org-link after end out))
          ((string= name "footnote")
           (group 1 0 (lambda (m)
                        (push (latex-org-string (car m) (cdr m)) *latex-org-footnotes*)
                        (format out "[fn:~d]" (length *latex-org-footnotes*)))))
          ((string= name "includegraphics")
+          (latex-org-brackets-left-out name (latex-arguments text after 1 end) "\\b(?:alt|title)\\b")
           (group 1 0 (lambda (m) (write-string (latex-org-picture (raw (car m) (cdr m))) out))))
          ((string= name "caption")
           (latex-org-brackets-left-out name (latex-arguments text after 1 end))
           (group 1 0 (lambda (m)
-                       (format out
-                               "~%~a#+caption: ~a~%~a"
-                               *latex-org-indent*
-                               (latex-org-string (car m) (cdr m))
+                       (format out "~%~a#+caption: ~a~%~a" *latex-org-indent* (latex-org-string (car m) (cdr m))
                                *latex-org-indent*))))
-         ((member name '("textcolor" "colorbox") :test #'string=)
+         ((member name '("textsuperscript" "textsubscript") :test #'string=)
+          (group 1 0 (if (latex-org-word-before-p start)
+                         (lambda (m)
+                           (write-string (org-own-next-words (if (string= name "textsuperscript") "^{" "_{")) out)
+                           (write-string (latex-org-string (car m) (cdr m)) out)
+                           (write-string (org-own-next-words "}") out))
+                         (lambda (m) (latex-org (car m) (cdr m) out)))))
+         ((member name '("enquote" "enquote*") :test #'string=)
+          (write-char #\“ plain)
+          (let ((stop (group 1 0 (lambda (m) (latex-org (car m) (cdr m) out)))))
+            (write-char #\” plain)
+            stop))
+         ((member name '("textcolor" "colorbox" "hyperlink" "parbox" "foreignlanguage") :test #'string=)
           (group 2 1 (lambda (m) (latex-org (car m) (cdr m) out))))
-         ((member name '("multicolumn" "multirow") :test #'string=)
+         ((member name '("multicolumn" "multirow" "fcolorbox") :test #'string=)
+          (when (string= name "multicolumn")
+            (latex-org-columns-left-out name (latex-mandatory (latex-arguments text after 2 end) 1)))
           (group 3 2 (lambda (m) (latex-org (car m) (cdr m) out))))
          ((string= name "begin")
           (multiple-value-bind (args stop) (latex-arguments text after 1 end)
@@ -843,18 +1171,9 @@ its plain words to PLAIN for LATEX-ORG-FLUSH. Returns the position after it."
                 (if close
                     (latex-org-environment env start stop close close-end out)
                     stop)))))
-         ((latex-org-past-dropped name after end))
-         (t
-          ;; another command: its one group's words kept, several groups left out, and said to be
-          (multiple-value-bind (args stop) (latex-arguments text after 3 end)
-            (let ((mandatory (remove :optional args :key #'first)))
-              (flush)
-              (latex-org-brackets-left-out name args)
-              (case (length mandatory)
-                (0 (latex-org-leave-out :commands name))
-                (1 (latex-org (cadr (first mandatory)) (cddr (first mandatory)) out))
-                (t (latex-org-leave-out :commands name)))
-              stop))))))))
+         ((string= name "raisebox") (flush) (latex-org-raised after end out))
+         ((latex-org-dropped-command name start after end plain))
+         (t (flush) (latex-org-other-command name after end out)))))))
 
 (defun latex-org (start end out)
   "Write the LaTeX document being read from START below END to OUT as Org;
@@ -1167,6 +1486,35 @@ unchecked."
         (template-import-note #.(concatenate 'string "no sandbox is ready here: LaTeX runs the template as it is, "
                                              "and what files it reads is unchecked"))))))
 
+(defun latex-document-end (text start)
+  "Where the \\end{document} of TEXT from START on begins, one shown as it is written, by
+\\verb or in an environment of *LATEX-VERBATIM-ENVIRONMENTS*, passed over; NIL for none."
+  (let ((end "\\end{document}") (i start))
+    (loop
+      (tuatara.runtime:job-check-stop)
+      (let ((at (position #\\ text :start i)))
+        (cond ((null at) (return (search end text :start2 start)))
+              ((string-at-p end text at) (return at))
+              ((and (string-at-p "\\verb" text at) (< (+ at 5) (length text)) (not (alpha-char-p (char text (+ at 5)))))
+               (let* ((delimiter (+ at (if (char= (char text (+ at 5)) #\*) 6 5)))
+                      (mark (if (< delimiter (length text)) (char text delimiter) #\Newline))
+                      ;; one never closed ends with its line, looked for no further than the mark that closes it
+                      (close (if (char= mark #\Newline)
+                                 delimiter
+                                 (position-if (lambda (c) (or (char= c mark) (char= c #\Newline))) text
+                                              :start (1+ delimiter)))))
+                 (setf i (cond ((null close) (length text))
+                               ((char= (char text close) #\Newline) close)
+                               (t (1+ close))))))
+              ((string-at-p "\\begin{" text at)
+               (multiple-value-bind (name after) (latex-environment-named-at text (+ at 6))
+                 (setf i (if (member name *latex-verbatim-environments* :test #'equal)
+                             ;; one never closed has the end of the document in it
+                             (or (search (format nil "\\end{~a}" name) text :start2 after)
+                                 (return (search end text :start2 start)))
+                             (or after (+ at 2))))))
+              (t (setf i (min (length text) (+ at 2)))))))))
+
 (defun latex-import (path name &key (tex (concatenate 'string (latex-templates-directory) name ".tex"))
                                  (note (concatenate 'string (note-templates-directory) name ".org")))
   "Make of the LaTeX document at PATH the template NAME, TEX, and its note
@@ -1187,7 +1535,7 @@ a newline alone, however PATH's are. Signals an error when it cannot be read; wr
          (*latex-org-drawers* nil)
          (*latex-group-ends* nil)
          (begin (search "\\begin{document}" text))
-         (finish (and begin (search "\\end{document}" text :start2 begin))))
+         (finish (and begin (latex-document-end text begin))))
     (template-import-check-free (list tex note media))
     (unless (and begin finish)
       (refuse "~a has no \\begin{document} and \\end{document}: no LaTeX document to fill in"

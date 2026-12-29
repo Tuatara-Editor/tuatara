@@ -196,8 +196,8 @@ gives up. Keeping again under the same character replaces what was there.
 4. Press ~C-u 4 C-x r n~, then ~n~. Register =n= keeps the number 4. Press
    ~C-x r +~, then ~n~. It now keeps 5. Press ~C-x r i~, then ~n~ to write =5=
    into the text.
-5. Press ~C-x r l~. The list shows each register with what it keeps. Press ~q~
-   to close it.
+5. Press ~C-x r l~. The list shows each register with what it keeps, only the
+   size for what was kept from an encrypted file. Press ~q~ to close it.
 #+end_try
 
 | Modal | Non-modal              | Command            | What it does                           |

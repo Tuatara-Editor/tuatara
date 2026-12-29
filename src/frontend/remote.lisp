@@ -17,6 +17,11 @@
   "The seconds each end of a new connection waits for the other's hello and,
 in the editor, for what the client's screen is.")
 
+(defparameter *frame-seconds* 60
+  "The seconds a client greeted by a daemon may wait for its frame (AWAIT-FRAME),
+which it is given as soon as the editor is free: one that has none by then is
+told so and let go.")
+
 (defparameter *starting-seconds* 60
   "The seconds a daemon may take to start, reading its init file and loading
 its packages: how long tuatara --daemon waits for it to say it is ready, and a
@@ -151,10 +156,11 @@ another build, or refuses the connection, saying why."
 
 (defun put-exit (box code words)
   "Add to BOX the message that tells a client to exit with CODE, from 0 to 255,
-saying WORDS."
+saying WORDS, the text of a variable marked secret left out
+\(TUATARA.RUNTIME:SECRETS-HIDDEN)."
   (let ((at (begin-message box :exit)))
     (put-number box code 1)
-    (put-text box words 1024)
+    (put-text box (tuatara.runtime:secrets-hidden words) 1024)
     (end-message box at)))
 
 (defun refuse-connection (fd words)
@@ -194,9 +200,11 @@ most +MOST-TEXT+ octets are kept in all. Two values: while MORE, the new
 GATHERED and NIL; once all came, NIL and the whole text, or NIL and how many
 octets it had when that was more than +MOST-TEXT+, nothing of it kept."
   (let* ((octets (+ (if gathered (car gathered) 0) (tuatara.text:string-octet-length piece)))
-         (pieces (and (<= octets +most-text+) (cons piece (cdr gathered)))))
+         (pieces (and (<= octets +most-text+)
+                      ;; empty ones, which no count of octets bounds, are not kept
+                      (if (string= piece "") (cdr gathered) (cons piece (cdr gathered))))))
     (cond (more (values (cons octets pieces) nil))
-          ((<= octets +most-text+) (values nil (apply #'concatenate 'string (reverse pieces))))
+          ((<= octets +most-text+) (values nil (tuatara.text:joined-text (reverse pieces) "")))
           (t (values nil octets)))))
 
 (defun gather-names (gathered names)
@@ -221,6 +229,8 @@ it, what the client sends is not read until the editor has taken some.")
           :documentation "What the client said its screen is, replaced whole when it says it again.")
    (frame :initform nil :accessor remote-frame
           :documentation "The editor's frame this frontend paints, named in its events.")
+   (early :initform '() :accessor remote-early
+          :documentation "The events come before there was a FRAME to name, newest first, under the lock (PUSH-EVENT).")
    (lock :initform (sb-thread:make-mutex :name "remote frontend") :reader remote-lock
          :documentation "Held while the messages not yet sent, the answer awaited or the connection's end change.")
    (moved :initform (sb-thread:make-waitqueue :name "remote frontend") :reader remote-moved
@@ -398,10 +408,12 @@ input with its attach, is the frontend's request's to close once taken."
           (when (integerp input) (close-descriptors (list input))))))
     (setf (inbox-deadline inbox) nil
           (remote-inbox remote) inbox
-          (remote-reader remote) (tuatara.runtime:make-guarded-thread (lambda () (read-from-client remote))
-                                                                      :name "tuatara remote reading" :niceness 0)
-          (remote-writer remote) (tuatara.runtime:make-guarded-thread (lambda () (send-to-client remote))
-                                                                      :name "tuatara remote sending" :niceness 0))
+          (remote-reader remote)
+          (tuatara.runtime:make-guarded-thread (lambda () (read-from-client remote))
+                                               :name "tuatara remote reading" :niceness 0 :kept t)
+          (remote-writer remote)
+          (tuatara.runtime:make-guarded-thread (lambda () (send-to-client remote))
+                                               :name "tuatara remote sending" :niceness 0 :kept t))
     remote))
 
 (defun end-connection (remote reason)
@@ -419,7 +431,7 @@ frame's screen went away (:DETACHED), which closes that frame alone."
         (unless (remote-closed remote) (tuatara.io:shut-socket (remote-fd remote)))
         (sb-thread:condition-broadcast (remote-moved remote)))
       (unless (remote-closing remote)
-        (queue-push (frontend-queue remote) (make-event :detached :frame (remote-frame remote)))))))
+        (push-event remote (make-event :detached))))))
 
 (defun send-to-client (remote)
   "Send REMOTE's messages as they come, until it is stopped and has sent them
@@ -429,9 +441,11 @@ all, or its connection ends; a client that takes nothing for
     (unwind-protect
          (loop
            (let ((box (sb-thread:with-mutex ((remote-lock remote))
-                        (loop until (or (plusp (outbox-fill (remote-unsent remote)))
-                                        (remote-done-p remote))
-                              do (sb-thread:condition-wait (remote-moved remote) (remote-lock remote)))
+                        (tuatara.runtime:wait-on-until (remote-moved remote) (remote-lock remote)
+                                                       (lambda ()
+                                                         (or (plusp (outbox-fill (remote-unsent remote)))
+                                                             (remote-done-p remote)))
+                                                       nil)
                         (when (and (plusp (outbox-fill (remote-unsent remote))) (not (remote-ended remote)))
                           (rotatef (remote-unsent remote) (remote-sending remote))
                           (setf (remote-frame-start remote) -1 (remote-frame-end remote) -1
@@ -444,11 +458,9 @@ all, or its connection ends; a client that takes nothing for
                ((nil) (return))
                (:stalled
                 (setf reason (format nil "the client took in nothing for ~d minutes" (round *stall-seconds* 60)))
-                (queue-push (frontend-queue remote)
-                            (make-event :said :frame (remote-frame remote)
-                                              :text (format nil
-                                                            "A client that took in nothing for ~d minutes was let go"
-                                                            (round *stall-seconds* 60))))
+                (push-event remote (make-event
+                                    :said :text (format nil "A client that took in nothing for ~d minutes was let go"
+                                                        (round *stall-seconds* 60))))
                 (return)))))
       (when reason (end-connection remote reason)))))
 
@@ -471,26 +483,25 @@ sends what it should not, which ends the connection."
 it follows in the next message (a paste, files dropped), else the event to go
 to the editor, or NIL, and the event saying what of it was left out for being
 past the most taken, or NIL."
-  (let ((frame (remote-frame remote)))
-    (flet ((said (control &rest arguments)
-             (make-event :said :frame frame :text (apply #'format nil control arguments))))
-      (cond ((stringp event)
-             (multiple-value-bind (gathered whole) (gather-text (remote-pasted remote) event more)
-               (setf (remote-pasted remote) gathered)
-               (cond (more nil)
-                     ((stringp whole) (make-event :paste :text whole :frame frame))
-                     (t (values nil (said "Paste of ~,1f MB left out: more than ~d MB"
-                                          (/ whole 1048576) (floor +most-text+ 1048576)))))))
-            ((eq (event-kind event) :drop)
-             (let ((gathered (gather-names (remote-dropped remote) (event-files event))))
-               (setf (remote-dropped remote) (and more gathered))
-               (unless more
-                 (values (make-event :drop :files (reverse (rest gathered)) :column (event-column event)
-                                           :row (event-row event) :frame frame)
-                         (and (> (first gathered) +most-dropped+)
-                              (said "~:d of the files dropped left out: more than ~:d at once"
-                                    (- (first gathered) +most-dropped+) +most-dropped+))))))
-            (t event)))))
+  (flet ((said (control &rest arguments)
+           (make-event :said :text (apply #'format nil control arguments))))
+    (cond ((stringp event)
+           (multiple-value-bind (gathered whole) (gather-text (remote-pasted remote) event more)
+             (setf (remote-pasted remote) gathered)
+             (cond (more nil)
+                   ((stringp whole) (make-event :paste :text whole))
+                   (t (values nil (said "Paste of ~,1f MB left out: more than ~d MB"
+                                        (/ whole 1048576) (floor +most-text+ 1048576)))))))
+          ((eq (event-kind event) :drop)
+           (let ((gathered (gather-names (remote-dropped remote) (event-files event))))
+             (setf (remote-dropped remote) (and more gathered))
+             (unless more
+               (values (make-event :drop :files (reverse (rest gathered)) :column (event-column event)
+                                         :row (event-row event))
+                       (and (> (first gathered) +most-dropped+)
+                            (said "~:d of the files dropped left out: more than ~:d at once"
+                                  (- (first gathered) +most-dropped+) +most-dropped+))))))
+          (t event))))
 
 (defun take-from-client (remote kind inbox)
   "Act on the message of KIND REMOTE's client sent, being read from INBOX:
@@ -499,17 +510,17 @@ the screen is now to REMOTE-FACTS. NIL when the client is going."
   (ecase kind
     (:event
      (multiple-value-bind (event left-out)
-         (multiple-value-call #'gather-event remote (take-event inbox (remote-frame remote)))
+         (multiple-value-call #'gather-event remote (take-event inbox))
        (when event
          (case (event-kind event)
            (:resize (let ((facts (copy-facts (remote-facts remote))))
                       (setf (facts-width facts) (event-width event) (facts-height facts) (event-height event)
                             (remote-facts remote) facts)))
            ;; the client's window closed: that client's frame goes, never the editor
-           (:close (setf event (make-event :detached :frame (remote-frame remote)))))
+           (:close (setf event (make-event :detached))))
          (incf (remote-received remote))
-         (push-event remote event))
-       (when left-out (push-event remote left-out))
+         (push-event remote event :wait t))
+       (when left-out (push-event remote left-out :wait t))
        t))
     (:facts
      (let ((facts (take-facts inbox)) (before (remote-facts remote)))
@@ -518,10 +529,10 @@ the screen is now to REMOTE-FACTS. NIL when the client is going."
              (facts-font-faces facts) (facts-font-faces before)
              (remote-facts remote) facts)
        ;; the desktop's style, a cell's size: the editor looks again
-       (push-event remote (make-event :tick :frame (remote-frame remote)))
+       (push-event remote (make-event :tick) :wait t)
        t))
     (:answer
-     (multiple-value-bind (request answer more) (take-answer inbox)
+     (multiple-value-bind (request answer more) (take-answer-message inbox)
        (sb-thread:with-mutex ((remote-lock remote))
          (let ((asked (find request (remote-asked remote) :key #'asked-request)))
            (when asked
@@ -551,11 +562,57 @@ the screen is now to REMOTE-FACTS. NIL when the client is going."
     (:detach (message-read inbox) nil)
     ((:hello :attach :status-asked) (malformed "a ~(~a~) message after the first" kind))))
 
-(defun push-event (remote event)
-  "Hand EVENT from REMOTE's client to the editor, first waiting while
-+MOST-WAITING-EVENTS+ of the client's wait to be taken, as long as the
-frontend is not being stopped."
-  (queue-push (frontend-queue remote) event :most +most-waiting-events+ :stop (remote-stopping remote)))
+(defun client-gone-p (remote)
+  "True when REMOTE's client has closed its end of the socket, seen without
+reading what it sent before."
+  (plusp (tuatara.io:poll-fd (remote-fd remote) 0 0)))
+
+(defun await-frame (remote seconds)
+  "Wait until REMOTE has its frame, at most SECONDS: true then, NIL when it has
+none by then or its connection ended first."
+  (sb-thread:with-mutex ((remote-lock remote))
+    (tuatara.runtime:wait-on-until (remote-moved remote) (remote-lock remote)
+                                   (lambda () (or (remote-frame remote) (remote-done-p remote))) seconds)
+    (and (remote-frame remote) t)))
+
+(defun push-event (remote event &key wait)
+  "Hand EVENT to the editor, naming the frame REMOTE paints. One that comes before
+REMOTE has a frame is kept until it is given one (PUSH-EARLY-EVENTS), so that
+nothing typed in a client is taken in another's frame; when the client goes
+first, only its going is kept. With WAIT, on the thread that reads what the
+client sends, first wait while +MOST-WAITING-EVENTS+ of the client's wait to be
+taken, until the frontend is being stopped or the client has gone: what it sent
+before, no more than its socket holds, is then read to the end, so that the
+connection ends however busy the editor is."
+  (let ((frame (sb-thread:with-mutex ((remote-lock remote))
+                 (when wait
+                   ;; nothing signals that the client has gone: looked at every half second, as QUEUE-PUSH does
+                   (loop until (tuatara.runtime:wait-on-until
+                                (remote-moved remote) (remote-lock remote)
+                                (lambda ()
+                                  (or (remote-frame remote) (remote-done-p remote)
+                                      (< (length (remote-early remote)) +most-waiting-events+)
+                                      (client-gone-p remote)))
+                                1/2)))
+                 (or (remote-frame remote)
+                     (progn (when (eq (event-kind event) :detached) (setf (remote-early remote) '()))
+                            (push event (remote-early remote))
+                            nil)))))
+    (when frame
+      (setf (event-frame event) frame)
+      (if wait
+          (queue-push (frontend-queue remote) event
+                      :most +most-waiting-events+
+                      :stop (lambda () (or (funcall (remote-stopping remote)) (client-gone-p remote))))
+          (queue-push (frontend-queue remote) event)))))
+
+(defun push-early-events (remote)
+  "Hand the editor the events that came before REMOTE had its frame, naming it, in
+the order they came (PUSH-EVENT). REMOTE-LOCK is held."
+  (dolist (event (reverse (shiftf (remote-early remote) '())))
+    (setf (event-frame event) (remote-frame remote))
+    (queue-push (frontend-queue remote) event))
+  (sb-thread:condition-broadcast (remote-moved remote)))
 
 (defun put-message (remote kind write &key (needed t))
   "Put a message of KIND for REMOTE's client among those to send, its fields
@@ -608,11 +665,9 @@ nothing holds the editor up once."
             (:measure-drawing (put-text box (renderer-word argument) +most-renderer-word+)))
           (end-message box at))
         (sb-thread:condition-broadcast (remote-moved remote))
-        (loop with deadline = (tuatara.runtime:deadline-in seconds)
-              until (or (not (eq (asked-answer asked) :none)) (remote-ended remote)
-                        (tuatara.runtime:deadline-passed-p deadline))
-              do (tuatara.runtime:wait-on (remote-moved remote) (remote-lock remote)
-                                          (max 0.001 (tuatara.runtime:seconds-left deadline))))
+        (tuatara.runtime:wait-on-until (remote-moved remote) (remote-lock remote)
+                                       (lambda () (or (not (eq (asked-answer asked) :none)) (remote-ended remote)))
+                                       seconds)
         (setf (remote-asked remote) (delete asked (remote-asked remote)))
         (let ((answer (asked-answer asked)))
           (setf (remote-missed remote) (and (eq answer :none) (get-internal-real-time)))
@@ -676,7 +731,8 @@ socket closed."
   (sb-thread:with-mutex ((remote-lock f))
     (unless (shiftf (remote-closed f) t)
       (tuatara.runtime:ignoring-errors-reported ("closing a client's socket") (sb-posix:close (remote-fd f))))
-    (setf (remote-ended f) t)
+    (setf (remote-ended f) t
+          (remote-early f) '())
     (dolist (box (list (remote-unsent f) (remote-sending f)))
       (close-descriptors (mapcar #'cdr (shiftf (outbox-descriptors box) '())))))
   nil)
@@ -686,8 +742,12 @@ socket closed."
   (remote-frame f))
 
 (defmethod (setf frontend-frame) (frame (f remote-frontend))
-  "Have the remote frontend F paint FRAME, named in its events."
-  (setf (remote-frame f) frame))
+  "Have the remote frontend F paint FRAME, named in its events, those that came
+before it had one too."
+  (sb-thread:with-mutex ((remote-lock f))
+    (setf (remote-frame f) frame)
+    (when frame (push-early-events f)))
+  frame)
 
 (defmethod frontend-size ((f remote-frontend))
   "The columns and rows of the client's screen, as two values."
@@ -736,8 +796,10 @@ values, or NIL."
     (and (facts-cell-width facts) (values (facts-cell-width facts) (facts-cell-height facts)))))
 
 (defmethod frontend-desktop-style ((f remote-frontend))
-  "The desktop's light or dark style, as the client last said it."
-  (facts-style (remote-facts f)))
+  "The desktop's light or dark style, and the words on how it is known, as the
+client last said them."
+  (let ((facts (remote-facts f)))
+    (values (facts-style facts) (facts-style-words facts))))
 
 (defmethod frontend-font-steps ((f remote-frontend))
   "How many steps larger or smaller than its own the client's window draws its
@@ -890,9 +952,7 @@ word it was not asked."
             (when entry
               (setf *windows-asked-for* (remove entry *windows-asked-for*))
               t)))
-    (queue-push (frontend-queue remote)
-                (make-event :said :frame (remote-frame remote)
-                                  :text (format nil "No other window was opened: ~a" (shown-words words))))))
+    (push-event remote (make-event :said :text (format nil "No other window was opened: ~a" (shown-words words))))))
 
 (defmethod frontend-terminal-device ((f remote-frontend))
   "The terminal the client runs in, or NIL for one in a window of its own."
@@ -947,10 +1007,8 @@ left out, with room kept for every row to say so.")
   "Say once, for REMOTE's connection, that rows of a frame were too large to send whole."
   (unless (shiftf (remote-cut-said remote) t)
     (tuatara.runtime:debug-report :remote "a frame too large for the client: rows sent without colours, or left out")
-    (queue-push (frontend-queue remote)
-                (make-event :said :frame (remote-frame remote)
-                                  :text (concatenate 'string "This screen is too large to send whole: some rows "
-                                                     "show without colours or are left out")))))
+    (push-event remote (make-event :said :text (concatenate 'string "This screen is too large to send whole: some rows "
+                                                            "show without colours or are left out")))))
 
 (defmethod frontend-put-row ((f remote-frontend) row string &key face spans scales over parts)
   "Paint ROW of the frame with STRING in FACE and SPANS, as FRONTEND-PUT-ROW
@@ -1287,8 +1345,8 @@ what came of it, and FAR forgotten here."
       (flet ((wait-until (done)
                ;; true once DONE is, NIL when stopped first
                (sb-thread:with-mutex ((remote-lock remote))
-                 (loop until (or (stop-p) (funcall done))
-                       do (tuatara.runtime:wait-on (remote-moved remote) (remote-lock remote) 1))
+                 (tuatara.runtime:wait-on-until (remote-moved remote) (remote-lock remote)
+                                                (lambda () (or (stop-p) (funcall done))) nil)
                  (not (stop-p))))
              (give-up ()
                (sb-thread:with-mutex ((remote-lock remote)) (put-picture-forget remote (far-picture-id far)))
@@ -1317,7 +1375,7 @@ what came of it, and FAR forgotten here."
             (progn
               (sb-thread:with-mutex ((remote-lock remote))
                 (setf (far-picture-state far) :ready))
-              (queue-push (frontend-queue remote) (make-event :tick :frame (remote-frame remote))))
+              (push-event remote (make-event :tick)))
             (give-up))))))
 
 ;;; The client's side: a frontend painted as the editor says
@@ -1660,9 +1718,11 @@ editor names it in a frame only once it is told it was taken, which is said
 when it is unpacked. With +MOST-PICTURES-UNPACKING+ unpacking already, waits
 for one to be done; left out when CLIENT is being closed meanwhile."
   (sb-thread:with-mutex ((remote-client-lock client))
-    (loop while (and (not (remote-client-closing client))
-                     (>= (length (remote-client-unpacking client)) +most-pictures-unpacking+))
-          do (tuatara.runtime:wait-on (remote-client-moved client) (remote-client-lock client) 1))
+    (tuatara.runtime:wait-on-until (remote-client-moved client) (remote-client-lock client)
+                                   (lambda ()
+                                     (or (remote-client-closing client)
+                                         (< (length (remote-client-unpacking client)) +most-pictures-unpacking+)))
+                                   nil)
     (unless (remote-client-closing client)
       (push arriving (remote-client-unpacking client))
       (setf (arriving-picture-thread arriving)
@@ -1742,8 +1802,9 @@ still name, past +MOST-FAR-PICTURES-KEPT+ octets of pixels. CLIENT's lock is hel
 than may (TOO-MUCH-UNPAINTED-P), so that an editor on another machine can
 keep no more memory here than that; until CLIENT is closed."
   (sb-thread:with-mutex ((remote-client-lock client))
-    (loop while (and (not (remote-client-closing client)) (too-much-unpainted-p client))
-          do (tuatara.runtime:wait-on (remote-client-moved client) (remote-client-lock client) 1))))
+    (tuatara.runtime:wait-on-until (remote-client-moved client) (remote-client-lock client)
+                                   (lambda () (or (remote-client-closing client) (not (too-much-unpainted-p client))))
+                                   nil)))
 
 (defun let-go-of-picture (client id)
   "Have CLIENT let go of the picture numbered ID, as its editor says to, for
@@ -1845,8 +1906,10 @@ numbered REQUEST; a text longer than +MOST-TEXT+ is sent as none."
 question numbered REQUEST, on a thread of its own, the window painted
 meanwhile; the figures are sent from the thread painting CLIENT
 \(PAINT-ARRIVED). One measuring at a time: asked again meanwhile, or for a
-way of drawing not known, the answer is none at once."
+way of drawing not known, the answer is none at once. So it is for an editor
+on another machine, as the measuring opens a window on CLIENT's desktop."
   (if (or (null renderer)
+          (remote-client-far client)
           (sb-thread:with-mutex ((remote-client-lock client))
             (shiftf (remote-client-measuring client) t)))
       (send-answer client request nil)

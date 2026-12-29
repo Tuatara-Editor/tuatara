@@ -805,14 +805,13 @@ END, when it holds the picture or numbers about it. True when it does."
 (defun webp-frame-chunks (octets start end)
   "Account for the chunks of a frame of the animated WebP in OCTETS, whose data lies from START below END."
   (account-for-table octets start (min end (+ start 16)) 16 "the head of a frame of its animation")
-  (loop with at = (+ start 16)
-        while (<= (+ at 8) end)
-        do (let* ((type (latin-1-text octets at (+ at 4))) (size (octets-integer octets (+ at 4) 4))
-                  (to (+ at 8 size)))
-             (unless (and (<= to end) (account-for-webp-chunk octets type (+ at 8) to)) (return))
-             (account-for at (+ at 8) :wordless "picture data and tables")
-             (setf at (+ to (mod size 2))))
-        finally (return nil)))
+  (map-riff-chunks (lambda (type data to)
+                     (cond ((account-for-webp-chunk octets type data to)
+                            (account-for (- data 8) data :wordless "picture data and tables")
+                            nil)
+                           (t)))
+                   (lambda (from to) (subseq octets from to))
+                   (+ start 16) end))
 
 (defun webp-metadata (octets)
   "The sections of the note for the WebP picture in OCTETS: its EXIF."

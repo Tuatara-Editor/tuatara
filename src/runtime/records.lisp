@@ -78,7 +78,7 @@ when it is known. A name not there yet is left out; nothing is interned."
          (conc-name (record-conc-name name options))
          (include (record-option options :include))
          (parent (and (consp include) (sb-kernel:find-defstruct-description (second include) nil)))
-         (constructors (remove :constructor options :key #'record-option-key :test-not #'eq)))
+         (constructors (remove-if-not (lambda (key) (eq key :constructor)) options :key #'record-option-key)))
     (flet ((there (&rest parts)
              (find-symbol (format nil "~{~a~}" parts)))
            (default (option prefix suffix)

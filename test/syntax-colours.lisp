@@ -1166,6 +1166,68 @@ true as a second value while work on them is under way in the background."
           (list (list 100 200 1 0 0) (list 0 16384 colours 0 1)))
     (is eq colours (third (tuatara.syntax::own-entry kept 120 150 nil)))))
 
+(defun host-showing (&rest ranges)
+  "A host whose windows show the octets RANGES, a list of (START . END), of any buffer."
+  (make-answering-host 'tuatara.syntax:host-shown-ranges (lambda (buffer) (declare (ignore buffer)) ranges)))
+
+(define-test (syntax own-colours-shown-kept-past-the-most)
+  ;; past the most colours kept, those of the last two frames drawn and those in a window stay, the rest go
+  (let ((kept (tuatara.syntax::make-injections-kept nil))
+        (tuatara.syntax::*own-colours-most* 2)
+        (tuatara.runtime:*host* (host-showing '(250 . 260))))
+    (flet ((keep (from frame)
+             (let ((tuatara.syntax::*own-frame* (list nil frame)))
+               (tuatara.syntax::keep-own kept from (+ from 100)
+                                         (tuatara.syntax::make-kept-layer nil nil nil 1 nil nil nil
+                                                                          (list (list from (1+ from) :keyword))))))
+           (starts () (sort (mapcar #'first (tuatara.syntax::injections-kept-own kept)) #'<)))
+      (loop for from in '(100 200 300 400) for frame from 1 do (keep from frame))
+      (is equal '(200 300 400) (starts))
+      (is = 3 (tuatara.syntax::injections-kept-own-size kept))
+      (keep 500 10)
+      (is equal '(200 500) (starts) "one shown and the latest"))))
+
+(define-test (syntax own-colours-of-all-buffers-held-down)
+  ;; past the most kept for all buffers together, the buffer drawn longest ago loses its own, one in a window never,
+  ;; nor the one being worked on
+  (let* ((tuatara.buffer:*buffers* '())
+         (buffers (loop for name in '("own-a" "own-b" "own-c" "own-d") collect (tuatara.buffer:make-buffer name)))
+         (tuatara.syntax::*own-colours-most-together* 3)
+         (tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-buffer-shown-p
+                                                      (lambda (buffer) (eq buffer (first buffers))))))
+    (flet ((keep (buffer frame)
+             (let ((tuatara.syntax::*own-frame* (list nil frame)))
+               (tuatara.syntax::keep-own (tuatara.syntax::buffer-injections buffer) 0 100
+                                         (tuatara.syntax::make-kept-layer nil nil nil 1 nil nil nil
+                                                                          (list (list 0 1 :keyword))))))
+           (sizes () (loop for buffer in buffers
+                           collect (tuatara.syntax::injections-kept-own-size
+                                    (tuatara.syntax::buffer-injections buffer)))))
+      (unwind-protect
+           (progn
+             (loop for buffer in buffers for frame in '(1 3 2 4) do (keep buffer frame))
+             (is equal '(1 1 0 1) (sizes))
+             (keep (third buffers) 5)
+             (is equal '(1 0 1 1) (sizes)))
+        (mapc #'tuatara.buffer:kill-buffer buffers)))))
+
+(define-test (syntax placed-colours-shown-kept-past-the-most)
+  ;; of the stretches of one text in another language, the latest few stay and those a window shows
+  (let ((placed (make-hash-table :test 'equal))
+        (tuatara.runtime:*host* (host-showing '(150 . 160))))
+    (loop for from from 100 by 100 repeat (+ 3 tuatara.syntax::*placed-kept*)
+          do (tuatara.syntax::keep-placed placed :key from (+ from 100) :colours nil))
+    (is equal (append (loop for i from (+ 2 tuatara.syntax::*placed-kept*) downto 3 collect (* 100 (1+ i))) '(100))
+        (mapcar #'first (gethash :key placed)))))
+
+(define-test (syntax work-on-what-is-shown-still-wanted)
+  ;; work asked for in a frame drawn long ago is done while a window shows its octets, and skipped when none does
+  (let ((item (list (tuatara.syntax::make-layer-work :wanted (- (tuatara.syntax::current-own-frame) 5))
+                    :colours 100 200)))
+    (true (tuatara.syntax::item-wanted-p item '((190 . 300))))
+    (false (tuatara.syntax::item-wanted-p item '((200 . 300))))
+    (false (tuatara.syntax::item-wanted-p item '()))))
+
 (define-test (syntax honest-row-among-hostile-coloured)
   ;; an honest row between rows of deep code, the frame's own time spent on
   ;; the first: it is coloured in the end, as they are

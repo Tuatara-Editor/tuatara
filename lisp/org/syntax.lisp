@@ -1693,16 +1693,11 @@ tells."
           (org-node-post-blank node) (- after end))
     node))
 
-(defun org-space-p (c)
-  "True when C is a character Org takes as white space around markup in a line,
-as before and after *bold*: a blank, a line end or a page break (BLANK-CHAR-P)."
-  (blank-char-p c))
-
 (defun org-emphasis-space-p (c)
-  "True when C is a space beside a mark of emphasis: white space (ORG-SPACE-P),
+  "True when C is a space beside a mark of emphasis: a blank (BLANK-CHAR-P),
 or a space of another width, the no-break and the zero-width one too, as Org
 takes them: with a zero-width space, emphasis stands inside a word."
-  (or (org-space-p c)
+  (or (blank-char-p c)
       (and c
            (let ((code (char-code c)))
              (or (<= #x2000 code #x200B) (member code '(#xA0 #x202F #x205F #x3000)))))))
@@ -1920,7 +1915,7 @@ looked for as far as says whether there is a word."
   "The first brace of those of TEXT from START to END that may begin a mark: a brace with a
 blank after it is words, and only the braces after it are looked at."
   (loop for at = start then after
-        for after = (and (< (1+ at) end) (org-space-p (char text (1+ at)))
+        for after = (and (< (1+ at) end) (blank-char-p (char text (1+ at)))
                          (position #\{ text :start (1+ at) :end end))
         while after finally (return at)))
 
@@ -2005,7 +2000,7 @@ space, which makes it words (*ORG-ZERO-WIDTH-SPACE*). One pass through TEXT."
                      (first (org-mark-first-brace text start open-end))
                      (braces (count #\{ text :start first :end open-end)))
                 (when (or (= first start) (>= braces 3))
-                  (unless (and (< (1+ first) n) (< (1+ first) open-end) (org-space-p (char text (1+ first))))
+                  (unless (and (< (1+ first) n) (< (1+ first) open-end) (blank-char-p (char text (1+ first))))
                     (look-at-call first end braces
                                   (or (find #\{ text :start first :end open-end :test #'char/=)
                                       (< (aref starts 2) (aref ends 2)))
@@ -2074,7 +2069,7 @@ holds its arguments, :INSIDE all that is between its parentheses as written."
 
 (defun org-script-parser (p type)
   "The subscript or superscript (TYPE) at P, after what is no space: _x, ^{...}."
-  (when (and (> p *org-object-begin*) (org-char (1- p)) (not (org-space-p (org-char (1- p)))))
+  (when (and (> p *org-object-begin*) (org-char (1- p)) (not (blank-char-p (org-char (1- p)))))
     (let* ((braced (eql (org-char (1+ p)) #\{))
            (end (if braced
                     (org-script-end (1+ p))
@@ -2342,13 +2337,12 @@ written, marks and all. Linear in TEXT's length."
          (line-end -1)
          (copied 0)
          (out nil))
-    (labels ((space-p (c) (org-space-p c))
-             (edge-p (k)
+    (labels ((edge-p (k)
                (or (< k 0) (>= k n)
                    (let ((c (char text k)))
                      (not (or (alphanumericp c) (char= c #\_) (find c marks))))))
              (closer-p (k m)
-               (and (char= (char text k) m) (not (space-p (char text (1- k)))) (edge-p (1+ k))))
+               (and (char= (char text k) m) (not (blank-char-p (char text (1- k)))) (edge-p (1+ k))))
              (closer (index m from)
                (when (< (aref closers index) from)
                  (setf (aref closers index)
@@ -2358,7 +2352,7 @@ written, marks and all. Linear in TEXT's length."
         (loop while (< i n)
               do (let* ((m (char text i))
                         (index (position m marks)))
-                   (if (and index (edge-p (1- i)) (< (1+ i) n) (not (space-p (char text (1+ i)))))
+                   (if (and index (edge-p (1- i)) (< (1+ i) n) (not (blank-char-p (char text (1+ i)))))
                        (let ((j (closer index m (+ i 2))))
                          (when (< line-end i)
                            (setf line-end (or (position #\Newline text :start i) n)))
@@ -2426,7 +2420,7 @@ or more."
             while next
             do (when (and (> p from)
                           (or (find c "/(")
-                              (not (or (org-space-p c) (find c "!\"#$%&')*+,-.:;=?@\\^_`{|}~")))))
+                              (not (or (blank-char-p c) (find c "!\"#$%&')*+,-.:;=?@\\^_`{|}~")))))
                  (setf end next))
                (setf p next)
             finally (return end)))))

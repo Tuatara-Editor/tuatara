@@ -399,7 +399,7 @@ compile's output put on that line, and the line said."
         (declare (ignore kind))
         (cond ((null file) (message "No place on this line"))
               ((show-file-line (compile-place-path run file directory-number) line :column column :other other)
-               (message "~a" (tuatara.display:shorten-string text 200 :one-line t))))))))
+               (message "~a" (tuatara.display:shorten-told text 200))))))))
 
 (defmethod step-place ((places compile-run) direction)
   "Go to the next line of the compile's output naming a place (DIRECTION 1), or
@@ -971,20 +971,25 @@ buffers, a part at a time between keys, so that a flood of it never holds
 typing up; a compile ended, once all its output is in, finished
 \(FINISH-COMPILE). The output of a compile whose buffer a waiting question
 is about stays where it is until the question is answered
-\(BUFFER-HELD-BY-QUESTION-P), and wants no tick of its own meanwhile.
-Called again soon while some has come."
+\(BUFFER-HELD-BY-QUESTION-P), as does the end of one asked for in a frame whose
+question waits, and wants no tick of its own meanwhile. Called again soon while some has come."
   (declare (ignore editor))
-  (let ((took nil))
+  (let ((took nil)
+        (ending (remove-if (lambda (job)
+                             (or (buffer-held-by-question-p (compile-job-buffer job))
+                                 (tuatara.runtime:host-job-waits-p tuatara.runtime:*host* job)))
+                           *compiles-ending*)))
     (dolist (job tuatara.runtime:*jobs*)
       (when (and (compile-job-p job) (not (buffer-held-by-question-p (compile-job-buffer job))) (take-in-output job))
         (setf took t)))
-    (dolist (job (reverse *compiles-ending*))
-      (unless (buffer-held-by-question-p (compile-job-buffer job))
-        (if (take-in-output job)
-            (setf took t)
-            (progn (setf *compiles-ending* (remove job *compiles-ending*))
-                   (finish-compile job)))))
-    (cond ((find-if-not (lambda (job) (buffer-held-by-question-p (compile-job-buffer job))) *compiles-ending*)
+    (dolist (job (reverse ending))
+      (if (take-in-output job)
+          (setf took t)
+          (progn (setf *compiles-ending* (remove job *compiles-ending*)
+                       ending (remove job ending))
+                 ;; where the compile was asked for, not in the frame worked in now
+                 (tuatara.runtime:host-take-in-job tuatara.runtime:*host* job (lambda () (finish-compile job))))))
+    (cond (ending
            0.001)
           (took 0.03))))
 
@@ -1098,7 +1103,8 @@ that two never run at once. True when it started or is to start."
           ((null (setf before (compile-under-way buffer)))
            (start-compile-now buffer command directory)
            t)
-          (t (setf (compile-job-then before) (lambda () (start-compile-now buffer command directory)))
+          (t (setf (compile-job-then before)
+                   (carrying-work (lambda () (start-compile-now buffer command directory))))
              (when (tuatara.runtime:job-running-p before)
                (tuatara.runtime:job-stop before))
              (message "Stopping the compile running; this one runs once it has ended")

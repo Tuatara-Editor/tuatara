@@ -29,9 +29,9 @@ do, written by the editor (SANDBOX-CALL-REQUEST).")
 result of its function, how far it has got, or why it failed.")
 
 (defparameter *sandbox-call-most-entries* (* 1024 1024)
-  "The most files, directories and other entries in the directory a Tuatara
-started by SANDBOX-CALL wrote in that are looked through for links once it
-has ended; past them nothing it gave is taken.")
+  "The most files, directories and other entries a Tuatara started by
+SANDBOX-CALL may leave in the directory it wrote in; with more, nothing it
+gave is taken.")
 
 (defparameter *sandbox-call-heap-room* (* 512 1024 1024)
   "Of the memory a Tuatara started by SANDBOX-CALL may take, the octets left
@@ -114,16 +114,12 @@ from where this Tuatara keeps them compiled, none for PLACE NIL (a function
 of Tuatara's own), then call FUNCTION on INPUTS, DIRECTORY and ARGUMENTS,
 printed apart to be read once the package has loaded."
   (destructuring-bind (&optional name package-directory file) place
-    (with-standard-io-syntax
-      (let ((*print-readably* t))
-        (prin1-to-string
-         (list :name name :directory package-directory :file file
-               :prelude (and name (packages-built-on name))
-               :package (package-name (symbol-package function)) :function (symbol-name function)
-               :inputs inputs :output directory
-               :arguments (let ((*package* (find-package :keyword))) (prin1-to-string arguments))
-               :cache (tuatara.io:native (tuatara.io:cache-directory)) :packages (packages-directory)
-               :identity (tuatara-identity)))))))
+    (request-text (list :name name :directory package-directory :file file
+                        :prelude (and name (packages-built-on name))
+                        :package (package-name (symbol-package function)) :function (symbol-name function)
+                        :inputs inputs :output directory :arguments (request-text arguments)
+                        :cache (tuatara.io:native (tuatara.io:cache-directory)) :packages (packages-directory)
+                        :identity (tuatara-identity)))))
 
 (defun sandbox-call-open-input (input)
   "INPUT, given to SANDBOX-CALL to read, as a descriptor open on it, where it
@@ -137,16 +133,17 @@ nor a directory, or has no name any more."
                  (tuatara.io:open-for-reading (tuatara.io:native input) t :operation "read shut in"
                                                                            :wanted "a file or a directory")
                  input)))
-    (handler-bind ((error (lambda (condition)
-                            (declare (ignore condition))
-                            (when own (tuatara.runtime:close-fd-quietly fd "~a" input)))))
-      (let ((kind (tuatara.io:fd-kind fd))
-            (path (tuatara.io:fd-real-path fd)))
-        (unless (and path (member kind '(:regular :directory)))
-          (error 'tuatara.io:file-system-error :operation "read shut in" :path (if own input (or path "a file"))
-                                               :reason (if path "it is neither a file nor a directory"
-                                                           "it has no name any more")))
-        (values fd (if (eq kind :directory) (tuatara.io:slash-ended path) path) own)))))
+    (flet ((examined ()
+             (let ((kind (tuatara.io:fd-kind fd))
+                   (path (tuatara.io:fd-real-path fd)))
+               (unless (and path (member kind '(:regular :directory)))
+                 (error 'tuatara.io:file-system-error :operation "read shut in" :path (if own input (or path "a file"))
+                                                      :reason (if path "it is neither a file nor a directory"
+                                                                  "it has no name any more")))
+               (values fd (if (eq kind :directory) (tuatara.io:slash-ended path) path) own))))
+      (if own
+          (tuatara.runtime:with-fd-closed-on-error (fd "~a" input) (examined))
+          (examined)))))
 
 (defun sandbox-call-memory-p (outcome said reported)
   "True when a function run by SANDBOX-CALL ran out of memory: its Tuatara said
@@ -178,15 +175,16 @@ wrote."
 
 (defun sandbox-call-listener (progress)
   "What reads the lines a Tuatara started by SANDBOX-CALL says, as two
-functions: one taking each piece of what it prints, a vector of octets and
-how many of them are the piece, as SANDBOX-RUN's :ON-OUTPUT does; and one
-giving what was heard once it has ended, as two values: a list of the
-function's result, or NIL, and (WHAT . VALUE) of a failure it said, WHAT
-:FAILED or :MEMORY, or NIL. Each report of how far it has got is given to
-PROGRESS as it comes. A line longer than *SANDBOX-CALL-LINE-LIMIT* octets,
-or not JSON after its first word, is let go."
+functions: one taking each piece of what it prints, a vector of octets and how
+many of them are the piece, as SANDBOX-RUN's :ON-OUTPUT does; and one giving
+what was heard once it has ended, as two values: a list of the function's
+result, or NIL, and (WHAT . VALUE) of a failure it said, WHAT :FAILED or
+:MEMORY, or NIL. Each report of how far it has got is given to PROGRESS as it
+comes, at most twenty times a second, whatever that Tuatara says (it holds
+itself to ten). A line longer than *SANDBOX-CALL-LINE-LIMIT* octets, or not
+JSON after its first word, is let go."
   (let ((line (tuatara.text:make-octets 256)) (end 0)
-        (long nil) (result nil) (reported nil))
+        (long nil) (result nil) (reported nil) (told nil))
     (labels ((take-line ()
                (let* ((text (tuatara.text:octets-string line :end end))
                       (space (position #\Space text))
@@ -194,7 +192,13 @@ or not JSON after its first word, is let go."
                       (value (and space (handler-case (tuatara.text:json-read text :start (1+ space))
                                           (tuatara.text:json-error () (setf what "") nil)))))
                  (cond ((string= what "result") (setf result (list value)))
-                       ((string= what "progress") (when progress (funcall progress value)))
+                       ((string= what "progress") (let ((now (get-internal-real-time)))
+                                                      (when (and progress
+                                                                 (or (null told)
+                                                                     (>= (- now told)
+                                                                         (floor internal-time-units-per-second 20))))
+                                                        (setf told now)
+                                                        (funcall progress value))))
                        ((string= what "failed") (setf reported (cons :failed value)))
                        ((string= what "memory") (setf reported (cons :memory value))))))
              (keep (octets start stop)
@@ -261,15 +265,16 @@ What FUNCTION gives SANDBOX-CALL-REPORT is passed to PROGRESS, a function of
 one argument, on this thread, as it comes. Whatever it wrote stays in
 DIRECTORY, however deep, once it has ended and every symbolic link and
 anything else that is neither a plain file nor a directory is taken away
-\(TUATARA.IO:REMOVE-SPECIAL-ENTRIES), *SANDBOX-CALL-MOST-ENTRIES* entries at
-most looked through; read it within limits, as any file from outside.
+\(TUATARA.IO:REMOVE-SPECIAL-ENTRIES), also when it is stopped; nothing it gave
+is taken when it wrote more than *SANDBOX-CALL-MOST-ENTRIES* entries. Read it
+within limits, as any file from outside.
 DIRECTORY is marked as come from outside before FUNCTION runs
 \(MARK-FROM-OUTSIDE), so that what is written there is untrusted
 \(UNTRUSTED-PATH-P) wherever it is.
 Four values: what FUNCTION returned, or NIL; NIL, or why it gave nothing, as
 a sentence beginning with LABEL; how it went: :DONE, :FAILED (an error, its
 words said), :MEMORY, :TIMEOUT, :CANCELLED, :FULL (the drive), :TOO-MUCH (it
-said more than it may, or wrote more entries than may be looked through),
+said more than it may, or wrote more entries than it may),
 :CHANGED (an input changed while it was read), or :UNAVAILABLE when there is
 no sandbox here or nothing to run Tuatara from; and how many entries of what
 it wrote were taken away. Refused when FUNCTION is no function of a package
@@ -330,25 +335,23 @@ them: its four values."
                 (values nil :failed (princ-to-string condition))))
           (declare (ignore output))
           (multiple-value-bind (removed whole)
-              (tuatara.io:remove-special-entries directory :cancel cancel :limit *sandbox-call-most-entries*)
+              (tuatara.io:remove-special-entries directory :limit *sandbox-call-most-entries*)
             (let ((changed (sandbox-call-inputs-changed inputs before)))
               (multiple-value-bind (result reported) (funcall heard)
                 (cond (changed
                        (values nil (format nil "~a gave nothing that may be taken: ~a changed while it was read"
                                            label (abbreviated-path changed))
                                :changed removed))
-                      ((and (not whole) (not (eq outcome :cancelled)) (not (and cancel (car cancel))))
+                      ((and (not whole) (not (eq outcome :cancelled)))
                        (values nil (format nil "~a wrote what cannot all be looked through: more than ~:d files ~
                                                 and directories, or a directory that cannot be read"
                                            label *sandbox-call-most-entries*)
                                :too-much removed))
-                      ((and (eq outcome :done) result whole)
+                      ((and (eq outcome :done) result)
                        (values (first result) nil :done removed))
                       (t
-                       (values nil (sandbox-call-words label (if whole outcome :cancelled) said reported seconds
-                                                       memory directory)
-                               (cond ((not whole) :cancelled)
-                                     ((sandbox-call-memory-p outcome said reported) :memory)
+                       (values nil (sandbox-call-words label outcome said reported seconds memory directory)
+                               (cond ((sandbox-call-memory-p outcome said reported) :memory)
                                      ((member outcome '(:done :failed)) :failed)
                                      (t outcome))
                                removed)))))))))))
@@ -392,9 +395,7 @@ files (SET-DUMPABLE)."
   (set-dumpable nil)
   (let ((*sandbox-call-output* *standard-output*))
     (handler-case
-        (let* ((request (with-standard-io-syntax
-                          (let ((*read-eval* nil))
-                            (read-from-string (tuatara.io:file-text *sandbox-call-request*)))))
+        (let* ((request (read-request-text (tuatara.io:file-text *sandbox-call-request*)))
                (*standard-output* *error-output*))
           (setf *tuatara-identity* (getf request :identity)
                 tuatara-user:*cache-directory* (getf request :cache)
@@ -415,8 +416,7 @@ files (SET-DUMPABLE)."
           (let* ((home (or (find-package (getf request :package))
                            (refuse "The package made no Lisp package ~a" (getf request :package))))
                  (function (find-symbol (getf request :function) home))
-                 (arguments (with-standard-io-syntax
-                              (let ((*read-eval* nil)) (read-from-string (getf request :arguments))))))
+                 (arguments (read-request-text (getf request :arguments))))
             (unless (and function (fboundp function))
               (refuse "The package has no function ~(~a~)" (getf request :function)))
             (sandbox-call-say "result" (apply function (getf request :inputs) (getf request :output) arguments))

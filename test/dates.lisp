@@ -465,10 +465,9 @@
          (tuatara.runtime:set-debug t)
          (false (tuatara.dates::zoneinfo-file-octets "/nonexistent-tuatara-zones/Pacific/Nowhere"))
          (false (tuatara.dates:time-zone-named "Pacific/Nowhere_Atoll"))
-         (true (sb-concurrency:queue-empty-p tuatara.runtime:*debug-reports*))
+         (is equal '() (debug-texts))
          (false (tuatara.dates::zoneinfo-file-octets 42))
-         (let ((texts (loop for report = (sb-concurrency:dequeue tuatara.runtime:*debug-reports*)
-                            while report collect (princ-to-string (fourth report)))))
+         (let ((texts (debug-texts)))
            (true (find-if (lambda (text) (search "reading the zoneinfo file 42 failed" text)) texts) "~s" texts)))
     (drain-debug-reports)))
 

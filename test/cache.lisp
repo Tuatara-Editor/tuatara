@@ -201,6 +201,12 @@ entries and their directory gone after."
                                                                  (tuatara.defaults::cache-entry-at free)))))
                                   :width 160)
                (true (search "Things of the tests" (tuatara.buffer:buffer-string (list-buffer))))
+               ;; a long name keeps its end, by which two paths are told apart
+               (true (uiop:string-suffix-p (string-right-trim " " (tuatara.defaults::list-table-column-text
+                                                                   (second tuatara.defaults::*cache-columns*)
+                                                                   (format nil "~~/~{~a/~}notes.txt"
+                                                                           (make-list 9 :initial-element "project"))))
+                                           "/notes.txt"))
                ;; a session ending lets go of what it used: the busy entry used again in the next
                (auto-save-session (list (list :until (lambda () (tuatara.defaults::use-cache-directory busy :someone)))
                                         (format nil "C-x b ~a RET" (typed-keys "*Cache*")) "r"

@@ -443,8 +443,9 @@ least a minute and at most six hours."
   "Tick function: every PRIVATE-DIRECTORIES-TOUCH-SECONDS, mark the private
 directories this session holds (*PRIVATE-DIRECTORIES-HELD*) as used now, so
 that another session's sweep of old copies (FORGET-OLD-COPIES) leaves them be,
-and the entries of the cache it uses as last used now (TOUCH-CACHE-USES); on a
-thread of its own, for a drive that does not answer never holds the editor up.
+and the entries of the cache it uses as last used now (TOUCH-CACHE-USES), and the
+auto-saved copies of its buffers (MARK-COPIES-USED); on a thread of its own, for a
+drive that does not answer never holds the editor up.
 Returns the seconds until it is next wanted."
   (declare (ignore editor))
   (let* ((every (private-directories-touch-seconds))
@@ -459,6 +460,7 @@ Returns the seconds until it is next wanted."
               '(*cache-directory*)
               (lambda ()
                 (touch-cache-uses)
+                (mark-copies-used)
                 (loop for (directory) in (locked-table-entries *private-directories-held*)
                       do (ignoring-errors-reported ("marking ~a as used" directory)
                            (tuatara.io:touch-path directory)))))
@@ -582,7 +584,7 @@ kept), is cleared once it is not in use: *CACHE-KEEP* after its last use, the
 later of ENTRY's and its STAMP's time; NIL when ENTRY is pinned."
   (unless (and entry (cache-entry-pinned entry))
     (+ (max (if entry (cache-entry-used entry) 0)
-            (if stamp (mtime-universal-time (tuatara.io:stamp-mtime stamp)) 0))
+            (if stamp (stamp-modified-time stamp) 0))
        *cache-keep*)))
 
 (defun clear-cache-path (path)
@@ -833,7 +835,7 @@ is cleared (SWEPT, true when its directory is looked through for what is old;
                     (tuatara.io:native-file-name (string-right-trim "/" path)))
           :size (if directory-p (tuatara.io:tree-size path :wanted wanted) (tuatara.io:stamp-size stamp))
           :made (if (and entry (plusp (cache-entry-made entry))) (cache-entry-made entry) nil)
-          :used (max (if entry (cache-entry-used entry) 0) (mtime-universal-time (tuatara.io:stamp-mtime stamp)))
+          :used (max (if entry (cache-entry-used entry) 0) (stamp-modified-time stamp))
           :clears (cond ((and entry (cache-entry-pinned entry)) nil)
                         ((or swept (and entry (plusp (length (cache-entry-kind entry))))) (cache-clears-at entry stamp))
                         (t :never))
@@ -872,11 +874,11 @@ thread of its own."
                      (place (concatenate 'string name (first child) (if directory-p "/" "")))
                      (entry (and directory-p (gethash place kept))))
                 (when (and stamp (member (fourth child) '(:directory :regular))
-                           (not (member (first child) (list "in-use.lock" "writing.lock" +made-mark+) :test #'string=))
+                           (not (member (first child) *own-entry-names* :test #'string=))
                            (not (leftover-name-p (first child)))
                            (or (null kind) entry
                                (and directory-p
-                                    (< (+ 60 (mtime-universal-time (tuatara.io:stamp-mtime stamp)))
+                                    (< (+ 60 (stamp-modified-time stamp))
                                        (get-universal-time)))))
                   (push (cache-item (concatenate 'string root place) title entry stamp
                                     :swept (or (and kind entry)
@@ -903,7 +905,7 @@ use; \\[list-delete-marked] deletes the marked ones or the one on the line.
   :lighter "Cache" :interactive nil)
 
 (defparameter *cache-columns*
-  '((" " :width 1) ("Name" :width 44) ("Size" :width 9 :right t :elide nil) ("Made" :width 16)
+  '((" " :width 1) ("Name" :width 44 :elide :middle) ("Size" :width 9 :right t :elide nil) ("Made" :width 16)
     ("Last used" :width 16) ("Kept" :width 22) ("Use"))
   "The columns of the list of the cache, as TABLE-HEADING-PIECES takes them: the
 mark, what an entry is, its size, when it was made and last used, pinned or when

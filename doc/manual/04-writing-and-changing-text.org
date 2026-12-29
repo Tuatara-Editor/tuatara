@@ -234,11 +234,12 @@ the thing at the mark.
 
 ** Undo, redo and repeat
 
-Every change can be undone, back to the file as you opened it. Nothing is let
-go unless you set =*undo-limit*=. Undo also covers work Tuatara does in the
-background. A replacement or a sort of a large file is one step, and it stands
-where you gave it: while it runs you can keep typing, and ~u~ (non-modal:
-~C-x u~) takes back your edits first and then the background job.
+Every change can be undone, back to the file as you opened it. Nothing is let go
+unless you set =*undo-limit*=, but for the texts between when a buffer follows a
+file that is rewritten over and over (chapter 10). Undo also covers work Tuatara
+does in the background. A replacement or a sort of a large file is one step, and
+it stands where you gave it: while it runs you can keep typing, and ~u~
+(non-modal: ~C-x u~) takes back your edits first and then the background job.
 
 When an undo or a redo leaves the text shorter, the window moves back so that
 no rows stay empty below its end while lines are hidden above: undoing a long
@@ -383,7 +384,8 @@ list of major modes each with its value.
 =(setf *tab-width-modes* '((c-mode . 8)))= makes tab stops 8 columns apart in
 C files, and =(setf *indent-with-tabs-modes* '((bash . t)))= puts tab
 characters in shell scripts. A mode counts for the modes made from it, and
-=prog-mode= stands for every programming language.
+=prog-mode= stands for every programming language. A name that is no mode's is
+said when Tuatara starts, with the modes whose names are near it.
 
 *** Settings
 
@@ -528,6 +530,14 @@ so a search for a word searches for the same word each time. The mouse is not
 recorded, and a passphrase is never recorded. A play stops where a passphrase
 was typed and leaves that question to you. While you record, the mode line shows
 =Rec=.
+
+While you record, as while keys play, Tuatara waits a little for quick work a
+command started, a save or a count, before it takes your next key, so that a
+question about the work comes at the same place in both. Work that takes longer
+goes on in the background. A question it asks later is not part of the
+recording, and is left to you each time. If the work was that slow as you
+recorded and is quick as the keys play, its question comes at once and takes the
+next recorded keys as its answer. Record again when that happens.
 
 A number before ~C-x e~ plays that many times, and 0 plays until a play fails. A
 play fails when a command in it fails, a search finds nothing or a move cannot

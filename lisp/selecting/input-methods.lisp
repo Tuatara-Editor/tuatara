@@ -181,6 +181,11 @@ now, or, in NORMAL state, once INSERT state is entered."
         (tuatara.buffer:buffer-local buffer 'input-method-last) name
         (tuatara.buffer:buffer-local buffer 'input-method-pending) nil))
 
+(defun turn-on-and-say (name buffer &optional (words name))
+  "Turn on the input method NAME in BUFFER, and say that WORDS is on."
+  (activate-input-method name buffer)
+  (message "~a on~a" words (input-method-state-words)))
+
 (defun input-method-turn-off (&optional (buffer (current-buffer)))
   "Turn off BUFFER's input method; the keys waiting stay as they are shown."
   (setf (tuatara.buffer:buffer-local buffer :input-method) nil
@@ -204,9 +209,8 @@ NIL when none was chosen."
   "Make NAME the default input method and turn it on in the current buffer,
 saying so (by LABEL, when given), as \\[set-input-method] does. An init file
 puts a method of its own on a key with a command calling this."
-  (activate-input-method name)
-  (setf *default-input-method* name)
-  (message "~a on~a" (if label (format nil "~a (~a)" label name) name) (input-method-state-words)))
+  (turn-on-and-say name (current-buffer) (if label (format nil "~a (~a)" label name) name))
+  (setf *default-input-method* name))
 
 (define-command set-input-method (:cursors :once)
   "Choose an input method and turn it on in this buffer. The keys typed then go
@@ -226,8 +230,7 @@ had last, else the default (*DEFAULT-INPUT-METHOD*), else one asked for
         (let ((name (find-if #'find-input-method
                              (list (tuatara.buffer:buffer-local buffer 'input-method-last) *default-input-method*))))
           (if name
-              (progn (activate-input-method name buffer)
-                     (message "~a on~a" name (input-method-state-words)))
+              (turn-on-and-say name buffer)
               (set-input-method))))))
 
 (define-command deactivate-input-method (:cursors :once)

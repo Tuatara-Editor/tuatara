@@ -4,8 +4,8 @@
 (defpackage #:tuatara.bench
   (:use #:cl)
   (:documentation "The benchmark harness: measures wall time and bytes consed and compares against their budgets.")
-  (:export #:measuring #:measures #:noting-measures #:bytes-consed #:monotonic-seconds #:define-benchmark
-           #:run-benchmarks #:*benchmarks*))
+  (:export #:measuring #:measures #:noting-measures #:bytes-consed #:monotonic-seconds #:time-in-step-p
+           #:define-benchmark #:run-benchmarks #:*benchmarks*))
 
 (defpackage #:tuatara.tests
   (:use #:cl #:parachute #:tuatara.bench)

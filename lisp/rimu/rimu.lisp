@@ -509,12 +509,20 @@ each entry, for its text."
     (declare (ignore directory buffer))
     (map 'simple-vector function entries)))
 
-(rimu-set-column :inode (rimu-cells-by-entry (lambda (entry)
-                                               (let ((stamp (tuatara.io:listed-stamp entry)))
-                                                 (cond ((null stamp) "?")
-                                                       ;; none: a directory as a commit left it, not on the disk
-                                                       ((zerop (tuatara.io:stamp-ino stamp)) "-")
-                                                       (t (princ-to-string (tuatara.io:stamp-ino stamp)))))))
+(defun rimu-cells-by-stamp (function)
+  "A function giving a column's texts (RIMU-SET-COLUMN) by calling FUNCTION on
+each entry's stamp and the entry, for its text; ? for one that could not be
+examined."
+  (rimu-cells-by-entry (lambda (entry)
+                         (let ((stamp (tuatara.io:listed-stamp entry)))
+                           (if stamp (funcall function stamp entry) "?")))))
+
+(rimu-set-column :inode (rimu-cells-by-stamp (lambda (stamp entry)
+                                               (declare (ignore entry))
+                                               ;; none: a directory as a commit left it, not on the disk
+                                               (if (zerop (tuatara.io:stamp-ino stamp))
+                                                   "-"
+                                                   (princ-to-string (tuatara.io:stamp-ino stamp)))))
                  :align :right
                  :documentation (concatenate 'string "The inode number of each entry, as ls -i writes it: which file "
                                              "on its file system it is; - for an entry of a directory as a commit "
@@ -523,30 +531,28 @@ each entry, for its text."
 (rimu-set-column :permissions (rimu-cells-by-entry 'rimu-permissions-cell)
                  :documentation "The permissions of each entry, as ls -l writes them: drwxr-xr-x.")
 
-(rimu-set-column :links (rimu-cells-by-entry (lambda (entry)
-                                               (let ((stamp (tuatara.io:listed-stamp entry)))
-                                                 (if stamp (princ-to-string (tuatara.io:stamp-nlink stamp)) "?"))))
+(rimu-set-column :links (rimu-cells-by-stamp (lambda (stamp entry)
+                                               (declare (ignore entry))
+                                               (princ-to-string (tuatara.io:stamp-nlink stamp))))
                  :align :right :documentation "How many names each entry has, its links.")
 
-(rimu-set-column :owner (rimu-cells-by-entry (lambda (entry)
-                                               (let ((stamp (tuatara.io:listed-stamp entry)))
-                                                 (if stamp (or (tuatara.io:owner-name (tuatara.io:stamp-uid stamp))
-                                                               (princ-to-string (tuatara.io:stamp-uid stamp))) "?"))))
+(rimu-set-column :owner (rimu-cells-by-stamp (lambda (stamp entry)
+                                               (declare (ignore entry))
+                                               (let ((uid (tuatara.io:stamp-uid stamp)))
+                                                 (or (tuatara.io:owner-name uid) (princ-to-string uid)))))
                  :documentation "The account that owns each entry.")
 
-(rimu-set-column :group (rimu-cells-by-entry (lambda (entry)
-                                               (let ((stamp (tuatara.io:listed-stamp entry)))
-                                                 (if stamp
-                                                     (or (tuatara.io:owner-group-name (tuatara.io:stamp-gid stamp))
-                                                         (princ-to-string (tuatara.io:stamp-gid stamp))) "?"))))
+(rimu-set-column :group (rimu-cells-by-stamp (lambda (stamp entry)
+                                               (declare (ignore entry))
+                                               (let ((gid (tuatara.io:stamp-gid stamp)))
+                                                 (or (tuatara.io:owner-group-name gid) (princ-to-string gid)))))
                  :documentation "The group each entry belongs to.")
 
-(rimu-set-column :size (rimu-cells-by-entry (lambda (entry)
-                                              (let ((stamp (tuatara.io:listed-stamp entry))
-                                                    (device (tuatara.io:listed-device entry)))
-                                                (cond ((null stamp) "?")
-                                                      (device (format nil "~d, ~d" (car device) (cdr device)))
-                                                      (t (rimu-size-words (tuatara.io:stamp-size stamp)))))))
+(rimu-set-column :size (rimu-cells-by-stamp (lambda (stamp entry)
+                                              (let ((device (tuatara.io:listed-device entry)))
+                                                (if device
+                                                    (format nil "~d, ~d" (car device) (cdr device))
+                                                    (rimu-size-words (tuatara.io:stamp-size stamp))))))
                  :align :right
                  :documentation "The size of each entry as ls -h writes it, 4.1K or 12M; a device's numbers.")
 
@@ -1024,7 +1030,8 @@ one it refuses (RIMU-SOURCE-REFUSAL)."))
 
 (defvar *rimu-disk-commands*
   '(rimu-quick-edit rimu-goto-file rimu-home rimu-last-directory rimu-toggle-picture rimu-diff rimu-archive-list
-    gpg-verify-file show-file-metadata open-externally rimu-find rimu-find-text rimu-duplicates diff-files)
+    gpg-verify-file show-file-metadata open-externally rimu-find rimu-find-text rimu-duplicates diff-files
+    sha256-sum)
   "The commands refused in a rimu list of a directory as something other than
 the disk keeps it (RIMU-SOURCE), as they work on the files as the disk has
 them, unless its source does them itself, as it does the commands that change

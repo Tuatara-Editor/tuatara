@@ -41,41 +41,79 @@ alist from items to the states an edit about to be made gives them."
   "The checkbox STATE, OFF, TRANS or ON, as written: [ ], [-] or [X]."
   (ecase state (off "[ ]") (trans "[-]") (on "[X]")))
 
-(defun org-checkbox-counts (node &optional states)
-  "How many of the items right under NODE have a checkbox, and how many of
-those are ticked, as two values; the states of STATES (ORG-CHECKBOX-STATE)
-counted in place of those read."
-  (let ((boxes 0) (ticked 0))
-    (dolist (item (org-child-items node))
-      (let ((state (org-checkbox-state item states)))
-        (when state
-          (incf boxes)
-          (when (eq state 'on) (incf ticked)))))
-    (values boxes ticked)))
+(defun org-checkbox-counts (node &key (state #'org-checkbox-state) (under #'org-child-items) recursive)
+  "How many of the items right under NODE have a checkbox, how many of those are ticked, and how
+many half done, as three values; with RECURSIVE, of all the items under it, however deep. STATE, a
+function of an item, gives the state of its checkbox (ORG-CHECKBOX-STATE), and UNDER, a function of
+a node, the items right under it, for counting as things stand after an edit."
+  (let ((boxes 0) (ticked 0) (half 0))
+    (labels ((count-under (node)
+               (dolist (item (funcall under node))
+                 (let ((state (funcall state item)))
+                   (when state (incf boxes))
+                   (case state (on (incf ticked)) (trans (incf half))))
+                 (when recursive (count-under item)))))
+      (count-under node))
+    (values boxes ticked half)))
 
-(defun org-headline-todo-counts (headline)
+(defun org-headline-todo-counts (headline &key recursive)
   "How many of the headlines right under HEADLINE have a TODO keyword, and how
-many of those are done, as two values."
+many of those are done, as two values; with RECURSIVE, of all under it."
   (let ((total 0) (done 0))
-    (dolist (child (org-node-children headline))
-      (when (and (eq (org-node-type child) 'headline) (org-property child :todo-keyword))
-        (incf total)
-        (when (eq (org-property child :todo-type) 'done) (incf done))))
+    (labels ((count-under (headline)
+               (dolist (child (org-node-children headline))
+                 (when (eq (org-node-type child) 'headline)
+                   (when (org-property child :todo-keyword)
+                     (incf total)
+                     (when (eq (org-property child :todo-type) 'done) (incf done)))
+                   (when recursive (count-under child))))))
+      (count-under headline))
     (values total done)))
 
-(defun org-cookie-counts (node &optional (added 0) states)
+(defun org-cookie-data (headline &key inherit)
+  "What the property COOKIE_DATA of HEADLINE says its statistics cookies and those of its items
+count, a list of the words of it in small letters: \"todo\", \"checkbox\", \"recursive\". With
+INHERIT, that of the nearest headline above when it has none itself, else the file's
+\(#+PROPERTY:); the headline it stands under is a second value."
+  (loop for node = headline then (org-node-parent node)
+        for above = node then (or node above)
+        for value = (and node (eq (org-node-type node) 'headline) (org-headline-property node "COOKIE_DATA"))
+        when (or value (null node) (not inherit))
+          return (values (cl-ppcre:all-matches-as-strings
+                          "\\w+" (string-downcase (or value (and (null node) above
+                                                                 (org-file-properties above "COOKIE_DATA"))
+                                                      "")))
+                         (and value node))))
+
+(defun org-counted-todos (headline)
+  "How many TODO headlines the statistics cookies of HEADLINE count, and how many of those are done,
+as two values: those right under it, or all under it when COOKIE_DATA, its own or inherited, says
+recursive; none when its own says checkbox."
+  (if (member "checkbox" (org-cookie-data headline) :test #'string=)
+      (values 0 0)
+      (org-headline-todo-counts
+       headline :recursive (member "recursive" (org-cookie-data headline :inherit t) :test #'string=))))
+
+(defun org-cookie-counts (node &key (added 0) (state #'org-checkbox-state) (under #'org-child-items))
   "What the statistics cookies of NODE, an item or a headline, count, as two
-values, all and done: a headline's TODO sub-headlines, or with none, the
-checkboxes right under it; an item's checkboxes right under it. ADDED
-checkboxes, not ticked, are counted beside those, for an item being put in,
-and the checkboxes of STATES as it gives them (ORG-CHECKBOX-STATE)."
-  (multiple-value-bind (total done) (if (eq (org-node-type node) 'headline)
-                                        (org-headline-todo-counts node)
-                                        (values 0 0))
-    (if (plusp total)
-        (values total done)
-        (multiple-value-bind (boxes ticked) (org-checkbox-counts node states)
-          (values (+ boxes added) ticked)))))
+values, all and done: a headline's TODO sub-headlines (ORG-COUNTED-TODOS), or with
+none, the checkboxes right under it; an item's checkboxes right under it. The
+property COOKIE_DATA of the headline NODE is, or is under, says otherwise as in
+Org: checkbox, boxes though there are TODO sub-headlines; recursive, all under
+NODE; todo, sub-headlines alone, so that NIL is returned, the cookies being left
+as they are, for an item and for a headline with none. ADDED checkboxes, not
+ticked, are counted beside those there, for an item being put in; STATE and
+UNDER are as in ORG-CHECKBOX-COUNTS."
+  (let* ((headline (loop for above = node then (org-node-parent above)
+                         while above when (eq (org-node-type above) 'headline) return above))
+         (words (and headline (org-cookie-data headline))))
+    (flet ((says-p (word) (member word words :test #'string=)))
+      (multiple-value-bind (total done) (if (eq node headline) (org-counted-todos node) (values 0 0))
+        (cond ((plusp total) (values total done))
+              ((says-p "todo") nil)
+              (t (multiple-value-bind (boxes ticked)
+                     (org-checkbox-counts node :state state :under under :recursive (says-p "recursive"))
+                   (values (+ boxes added) ticked))))))))
 
 (defun org-cookie-text (value done total)
   "A statistics cookie written as VALUE is, a share ([66%]) or a count
@@ -105,6 +143,30 @@ NODE, of TEXT, say DONE of TOTAL, leaving out those that already do."
         unless (string= new value)
           collect (list (org-node-begin cookie) (+ (org-node-begin cookie) (length value)) new)))
 
+(defun org-state-by-boxes (boxes ticked half)
+  "The state of an item's checkbox by the BOXES checkboxes right under it, TICKED of them ticked and
+HALF half done, as Org gives it: ON when all are ticked, OFF when all are clear, else TRANS; NIL,
+the state being its own, when BOXES is 0."
+  (cond ((zerop boxes) nil)
+        ((= ticked boxes) 'on)
+        ((and (zerop ticked) (zerop half)) 'off)
+        (t 'trans)))
+
+(defun org-count-edits (node text &key (added 0) (state #'org-checkbox-state) (under #'org-child-items))
+  "The edits, (FROM TO NEW) of TEXT, that make the cookies of NODE, an item or a
+headline, say what they count (ORG-COOKIE-COUNTS with ADDED, STATE and UNDER), and an
+item's own checkbox, if it has one, follow those right under it
+\(ORG-STATE-BY-BOXES); and the state they give that checkbox, or NIL."
+  (let ((edits (multiple-value-bind (total done) (org-cookie-counts node :added added :state state :under under)
+                 (and total (org-cookie-edits node text done total))))
+        (at (and (eq (org-node-type node) 'item) (funcall state node) (org-checkbox-position node text))))
+    (multiple-value-bind (boxes ticked half)
+        (if at (org-checkbox-counts node :state state :under under) (values 0 0 0))
+      (let ((new (org-state-by-boxes (if at (+ boxes added) 0) ticked half)))
+        (if new
+            (values (cons (list at (+ at 3) (org-checkbox-text new)) edits) new)
+            edits)))))
+
 (defun org-statistics-edits (text start &key (added 0) states)
   "The edits that bring up to date the cookies and checkbox of START, a node
 of TEXT, and of each item and the headline above it, as a list of (FROM TO
@@ -117,15 +179,10 @@ are the second value. The parse is left as it was read."
     (loop for node = start then (org-node-parent node)
           while node
           when (member (org-node-type node) '(item headline))
-            do (multiple-value-bind (boxes ticked) (org-cookie-counts node added states)
-                 (setf added 0)
-                 (setf edits (append (org-cookie-edits node text ticked boxes) edits))
-                 (when (and (plusp boxes) (eq (org-node-type node) 'item) (org-checkbox-state node states))
-                   (let ((at (org-checkbox-position node text)))
-                     (when at
-                       (let ((state (cond ((= ticked boxes) 'on) ((zerop ticked) 'off) (t 'trans))))
-                         (push (cons node state) states)
-                         (push (list at (+ at 3) (org-checkbox-text state)) edits))))))
+            do (multiple-value-bind (more state)
+                   (org-count-edits node text :added added :state (lambda (item) (org-checkbox-state item states)))
+                 (setf added 0 edits (append more edits))
+                 (when state (push (cons node state) states)))
           when (eq (org-node-type node) 'headline) do (loop-finish))
     (values edits states)))
 
@@ -160,15 +217,28 @@ carriage return and a newline, each newline put in goes in as both."
   "Set ITEM's checkbox, of PARSE (an ORG-PARSE, POSITION point as a character
 of it), to STATE, OFF, TRANS or ON, written [ ], [-] or [X], and bring up to
 date what depends on it: the counts above, the boxes of the items around and
-the task's keyword. The parse is left as it was read, the edit refused or not."
-  (let* ((text (org-parse-text parse))
+the task's keyword. The parse is left as it was read, the edit refused or not.
+What depends on it is told from this parse, so that nothing is parsed again
+unless the keyword changes, or PARSE is of a part of a large note and the
+headline there counts headlines under it."
+  (let* ((text (org-parse-text parse)) (buffer (org-parse-buffer parse))
          (at (org-checkbox-position item text))
-         (old (org-property item :checkbox)))
-    (org-apply-edits parse (append (list (list at (+ at 3) (org-checkbox-text state)))
-                                   (org-statistics-edits text (org-node-parent item) :states (list (cons item state)))
-                                   (org-checkbox-state-edits item text old state))
-                     :point position)
-    (org-summary-todo (org-parse-buffer parse) (org-parse-octet parse (org-node-begin item)))))
+         (headline (org-current-headline (org-parse-tree parse) (org-node-begin item)))
+         (begin (and headline (org-parse-octet parse (org-node-begin headline))))
+         (part (and headline (org-parse-view parse) (org-cookies-of headline text)
+                    (org-sub-headlines-p buffer begin))))
+    (multiple-value-bind (edits states)
+        (org-statistics-edits text (org-node-parent item) :states (list (cons item state)))
+      (let ((keyword (and headline (not part) (org-property headline :todo-keyword)
+                          (multiple-value-bind (total done)
+                              (org-cookie-counts headline :state (lambda (item) (org-checkbox-state item states)))
+                            (org-keyword-by-counts parse headline total done)))))
+        (org-apply-edits parse (append (list (list at (+ at 3) (org-checkbox-text state)))
+                                       edits
+                                       (org-checkbox-state-edits item text (org-property item :checkbox) state))
+                         :point position)
+        (cond (part (org-summary-todo buffer begin))
+              (keyword (org-headline-follows buffer begin keyword)))))))
 
 (defun org-toggle-checkbox (parse position item)
   "Tick ITEM's checkbox, of PARSE (POSITION point as a character of it), or
@@ -290,19 +360,19 @@ move."
   (let ((old (make-hash-table :test 'eq))
         (new (make-hash-table :test 'eq))
         (children (make-hash-table :test 'eq))
-        (left '()))
+        ;; the item last met under each parent that is not moved, and the parents an item is set out of
+        (still (make-hash-table :test 'eq))
+        (left (make-hash-table :test 'eq)))
     (loop for (item . parent) in entries
           do (setf (gethash item old) parent (gethash item new) parent)
              (push item (gethash (or parent :top) children)))
     (maphash (lambda (parent items) (setf (gethash parent children) (nreverse items))) children)
     (loop for (item . parent) in entries
+          unless (gethash item targets)
+            do (setf (gethash (or parent :top) still) item)
           when (and (gethash item targets) (not (and parent (gethash parent targets))))
             do (if (plusp by)
-                   (let ((before (loop with found = nil
-                                       for sibling in (gethash (or parent :top) children)
-                                       until (eq sibling item)
-                                       unless (gethash sibling targets) do (setf found sibling)
-                                       finally (return found))))
+                   (let ((before (gethash (or parent :top) still)))
                      (unless before
                        (return-from org-list-new-parents "Cannot indent the first item of a list"))
                      (setf (gethash item new) before)
@@ -314,13 +384,13 @@ move."
                      (unless parent
                        (return-from org-list-new-parents "Cannot outdent top-level items"))
                      (setf (gethash item new) (gethash parent old))
-                     (pushnew parent left))))
+                     (setf (gethash parent left) t))))
     ;; the siblings after an item set out go under it
-    (dolist (parent left)
-      (let ((out nil))
-        (dolist (sibling (gethash parent children))
-          (cond ((not (eq (gethash sibling new) parent)) (setf out sibling))
-                (out (setf (gethash sibling new) out))))))
+    (loop for parent being the hash-keys of left
+          do (let ((out nil))
+               (dolist (sibling (gethash parent children))
+                 (cond ((not (eq (gethash sibling new) parent)) (setf out sibling))
+                       (out (setf (gethash sibling new) out))))))
     new))
 
 (defun org-list-new-bullets (entries parents)
@@ -406,13 +476,55 @@ becomes -."
                                            (list line after (spaces (max 0 (+ blanks by))))))
                            (loop for lines in blocks append (org-lines-moved-edits text lines by))))))
 
+(defun org-list-statistics-edits (text entries parents)
+  "The edits, (FROM TO NEW) of TEXT, that bring up to date the cookies and
+checkboxes of the items of a whole list, ENTRIES (ORG-LIST-ENTRIES), and the
+cookies of the headline above it, when each item stands under the one PARENTS, a
+hash table, gives (ORG-LIST-NEW-PARENTS): those of the items another item left or
+came under, and of the items above them."
+  (let ((under (make-hash-table :test 'eq)) (changed (make-hash-table :test 'eq))
+        (headline (loop for node = (org-node-parent (car (first entries))) then (org-node-parent node)
+                        while node
+                        when (eq (org-node-type node) 'headline) return node))
+        (states (make-hash-table :test 'eq)) (edits '()))
+    (loop for (item . old) in entries
+          for new = (gethash item parents)
+          do (push item (gethash new under))
+             (unless (eq new old)
+               (dolist (parent (list old new))
+                 (loop for node = parent then (gethash node parents)
+                       do (setf (gethash node changed) t)
+                       while node))))
+    (let ((beside (and headline (org-child-items headline))))
+      (flet ((more-edits (node)
+               (org-count-edits
+                node text
+                :state (lambda (item) (or (gethash item states) (org-checkbox-state item)))
+                :under (lambda (node)
+                         (cond ((eq node headline)
+                                ;; and the items of the other lists under the headline
+                                (append (gethash nil under)
+                                        (remove-if (lambda (item) (nth-value 1 (gethash item parents))) beside)))
+                               ((nth-value 1 (gethash node parents)) (gethash node under))
+                               (t (org-child-items node)))))))
+        ;; an item stands after the one it is under: the last first, each box is known before the one above it
+        (loop for (item) in (reverse entries)
+              when (gethash item changed)
+                do (multiple-value-bind (more state) (more-edits item)
+                     (setf edits (append more edits))
+                     (when state (setf (gethash item states) state))))
+        (when (and (gethash nil changed) (member (car (first entries)) beside))
+          (setf edits (append (more-edits headline) edits)))))
+    edits))
+
 (defun org-list-shift-edits (text entries targets by)
   "The edits, (FROM TO NEW) of TEXT, setting the items TARGETS holds (a hash
 table) of the whole list whose items are ENTRIES (ORG-LIST-ENTRIES) in a
 level, BY 1, or out, BY -1. Each item that
 moves, and each whose place changed with it, goes to the column of the item
 before it in its new list, or, the first there, where the text of the item it
-stands under begins. A string saying why when they cannot move."
+stands under begins; the counts and checkboxes that depend on them are brought
+up to date (ORG-LIST-STATISTICS-EDITS). A string saying why when they cannot move."
   (let ((parents (org-list-new-parents entries targets by)))
     (if (stringp parents)
         parents
@@ -436,7 +548,8 @@ stands under begins. A string saying why when they cannot move."
                    (unless (and (= column old-column) (= (length (gethash item bullets))
                                                          (length (org-item-bullet item))))
                      (setf (gethash item moved) t)))
-          (org-list-edits entries text columns bullets)))))
+          (append (org-list-edits entries text columns bullets)
+                  (org-list-statistics-edits text entries parents))))))
 
 (defun org-list-moved-whole-edits (text entries by)
   "The edits, (FROM TO NEW) of TEXT, moving the whole list whose items are
@@ -485,8 +598,8 @@ NIL elsewhere, for a headline's command to run."
         (let ((text (org-parse-text parse))
               (targets (make-hash-table :test 'eq))
               (edits '()))
-          (dolist (entry (org-list-entries items))
-            (when (or subtree (member (car entry) items)) (setf (gethash (car entry) targets) t)))
+          (dolist (item (if subtree (mapcar #'car (org-list-entries items)) items))
+            (setf (gethash item targets) t))
           (dolist (list (remove-duplicates (mapcar #'org-outermost-list items)))
             (let* ((entries (org-list-entries (org-children-of list 'item)))
                    (first-p (and (not selected) (eq (first items) (car (first entries)))))
@@ -609,10 +722,12 @@ headline it is on counts (ORG-COOKIE-COUNTS), point left at POSITION."
                      when (member (org-node-type node) '(item headline)) return node)))
     (when owner
       (multiple-value-bind (total done) (org-cookie-counts owner)
-        (let ((value (org-property cookie :value)))
-          (org-apply-edits parse (list (list (org-node-begin cookie) (+ (org-node-begin cookie) (length value))
-                                             (org-cookie-text value done total)))
-                           :point position))))))
+        (if total
+            (let ((value (org-property cookie :value)))
+              (org-apply-edits parse (list (list (org-node-begin cookie) (+ (org-node-begin cookie) (length value))
+                                                 (org-cookie-text value done total)))
+                               :point position))
+            (message "COOKIE_DATA says to count TODO headlines, and there are none under this"))))))
 
 (define-command org-act-here ()
   "Do what Org's C-c C-c does where point is: on a dynamic block's #+BEGIN:

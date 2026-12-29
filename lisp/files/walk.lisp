@@ -1,5 +1,4 @@
-;;;; lisp/files/walk.lisp --- Walking the files under a directory as git leaves them out, and finding the directory a
-;;;; project is in.
+;;;; lisp/files/walk.lisp --- The files under a directory, those git leaves out left out, and a project's directory.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; FILES-UNDER walks a directory on the thread calling it, leaving out what
@@ -11,6 +10,13 @@
 ;;;; use them.
 
 (in-package #:tuatara.defaults)
+
+(defun paths-common-directory (paths)
+  "The deepest directory all of PATHS (full native names) are in, ending in /."
+  (let ((common (tuatara.io:parent-path (first paths))))
+    (dolist (path (rest paths) common)
+      (loop until (or (string= common "/") (tuatara.io:path-within-p path common))
+            do (setf common (tuatara.io:parent-path common))))))
 
 ;;; Files on disk
 
@@ -199,3 +205,18 @@ read and those .gitignore files leave out."
     (dolist (row rows sums)
       (when (uiop:string-prefix-p inside (first row))
         (setf sums (mapcar #'+ sums (rest row)))))))
+
+(define-setting *project-root-markers* '(".git" ".project")
+  "The names of the files or directories that mark the root of a project.
+\\[search-in-files] searches all of the project a buffer's file is in, from
+the nearest directory above the file holding one of them. Your home
+directory, and those above it, are never a project's root.
+- a list of names: the markers; (\".git\" \".project\") as standard."
+  :values (list-of string))
+
+(defun project-root (directory)
+  "The root of the project DIRECTORY is in: the nearest directory from it up
+holding one of *PROJECT-ROOT-MARKERS* (MARKED-DIRECTORY, as REPOSITORY-TOP
+finds a repository), below the home directory (by any of its names); NIL when
+there is none."
+  (marked-directory directory *project-root-markers* :below-home t))

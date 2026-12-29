@@ -531,8 +531,9 @@ a larger one is left out, and said to be.")
 (defun org-open-text (buffer)
   "BUFFER's text for a thread of its own to read while BUFFER goes on being
 edited: its rope, which never changes; for a file mapped from disk, whose
-mapping may go with its buffer, a copy when BUFFER has changes not saved, made
-once while its text stays the same and something uses it. NIL when its file is
+mapping may go with its buffer (one larger than *MEMORY-READ-LIMIT*), a copy
+when BUFFER has changes not saved, made once while its text stays the same and
+something uses it. NIL when its file is
 to be read from disk instead: a file mapped from disk with no changes, or
 BUFFER holding more than *ORG-FILE-READ-LIMIT* octets (refused as too large
 there)."
@@ -596,8 +597,11 @@ agenda is worked out elsewhere, as *ORG-AGENDA-SNAPSHOT* has it."
 and what tells whether it changed (the file's time and size); NIL when it is
 no regular file there (a pipe or a device is never waited on)."
   (let ((stamp (tuatara.io:path-stamp path :failure nil)))
-    (and stamp (eq (tuatara.io:stamp-kind stamp) :regular)
-         (values :disk (list :file (tuatara.io:stamp-mtime stamp) (tuatara.io:stamp-size stamp))))))
+    (and stamp (eq (tuatara.io:stamp-kind stamp) :regular) (values :disk (org-agenda-stamp-key stamp)))))
+
+(defun org-agenda-stamp-key (stamp)
+  "What tells whether an agenda file read from disk changed, by its STAMP: its time and size."
+  (list :file (tuatara.io:stamp-mtime stamp) (tuatara.io:stamp-size stamp)))
 
 (defun org-agenda-file-read (path)
   "What the agenda keeps of the agenda file at PATH (native), read again only
@@ -1068,26 +1072,35 @@ is after TODAY; else DATE."
 at TIME elsewhere, or NIL (ORG-MOVED-FROM-P)."
   (org-moved-from-p (getf (agenda-entry-facts entry) :moved) day time))
 
+(defun org-agenda-date-lines (entries kind line)
+  "The lines LINE makes of ENTRIES with a date of KIND, :DEADLINE or :SCHEDULED: a function of the
+entry, the entries after it, the day of the date, the days of its warning or its delay and its repeats
+\(AGENDA-ENTRY-FACTS), giving the line or NIL."
+  (loop for (entry . following) on entries
+        for facts = (getf (agenda-entry-facts entry) kind)
+        for made = (and facts (apply line entry following facts))
+        when made collect made))
+
 (defun org-agenda-deadlines (entries current today)
   "The deadline lines of ENTRIES on the day CURRENT, today being TODAY."
-  (loop for entry in entries
-        for facts = (getf (agenda-entry-facts entry) :deadline)
-        when facts
-          append (destructuring-bind (deadline own-warning repeats) facts
-                   (let* ((text (agenda-entry-deadline entry))
-                          (repeat (org-agenda-repeat-day deadline repeats current today))
-                          (diff (- deadline current))
-                          (warning (or own-warning *org-deadline-warning-days*))
-                          (today-p (= current today)))
-                     (unless (or (and (/= current deadline) (/= current repeat)
-                                      (or (not today-p) (and (> deadline current) (> diff warning))))
-                                 (and (org-done-p entry) (/= deadline current))
-                                 ;; its time moved: listed where it went (ORG-AGENDA-NOTED-LINES)
-                                 (and today-p (/= deadline current)
-                                      (org-agenda-moved-from-p entry deadline (org-agenda-stamp-time text))))
-                       (list (org-agenda-deadline-item entry current (if today-p diff 0)
-                                                       (if (and (/= current deadline) (/= current repeat)) nil text)
-                                                       (+ (if today-p (- diff) 0) (agenda-entry-priority entry)))))))))
+  (org-agenda-date-lines
+   entries :deadline
+   (lambda (entry following deadline own-warning repeats)
+     (declare (ignore following))
+     (let* ((text (agenda-entry-deadline entry))
+            (repeat (org-agenda-repeat-day deadline repeats current today))
+            (diff (- deadline current))
+            (warning (or own-warning *org-deadline-warning-days*))
+            (today-p (= current today)))
+       (unless (or (and (/= current deadline) (/= current repeat)
+                        (or (not today-p) (and (> deadline current) (> diff warning))))
+                   (and (org-done-p entry) (/= deadline current))
+                   ;; its time moved: listed where it went (ORG-AGENDA-NOTED-LINES)
+                   (and today-p (/= deadline current)
+                        (org-agenda-moved-from-p entry deadline (org-agenda-stamp-time text))))
+         (org-agenda-deadline-item entry current (if today-p diff 0)
+                                   (if (and (/= current deadline) (/= current repeat)) nil text)
+                                   (+ (if today-p (- diff) 0) (agenda-entry-priority entry))))))))
 
 (defun org-log-on-day-p (stamp day)
   "True when STAMP, the timestamp of a note or clock line ([2026-10-01 Thu
@@ -1111,34 +1124,32 @@ entries after it."
              never (eq (agenda-entry-todo-type next) 'todo))))
 
 (defun org-agenda-scheduled (entries current today &optional log)
-  "The scheduled lines of ENTRIES on the day CURRENT, today being TODAY.  With
+  "The scheduled lines of ENTRIES on the day CURRENT, today being TODAY. With
 LOG true, a done task's closing line stands for its scheduled line
 \(ORG-CLOSING-REPLACES-SCHEDULED-P)."
-  (loop for tail on entries
-        for entry = (car tail)
-        for facts = (getf (agenda-entry-facts entry) :scheduled)
-        when facts
-          append (destructuring-bind (schedule delay repeats) facts
-                   (let* ((text (agenda-entry-scheduled entry))
-                          (repeat (if (and (= current today) (org-reminder-entry-p entry)
-                                           (org-scheduled-on-p entry today))
-                                      today    ; a reminder on a day it repeats on: at its time
-                                      (org-agenda-repeat-day schedule repeats current today)))
-                          (diff (- current schedule))
-                          (delay (or delay 0))
-                          (past (< schedule today)))
-                     (unless (or (and (> delay 0) (< diff delay))
-                                 (> schedule current)
-                                 (and (/= current schedule) (/= current today) (/= current repeat))
-                                 (and (org-done-p entry) (/= schedule current))
-                                 (and log (org-closing-replaces-scheduled-p entry (cdr tail) current))
-                                 ;; its time moved: listed where it went (ORG-AGENDA-NOTED-LINES)
-                                 (and (= current today) past
-                                      (org-agenda-moved-from-p entry schedule (org-agenda-stamp-time text))))
-                       (list (org-agenda-item entry current (if past "past-scheduled" "scheduled")
-                                              (org-scheduled-extra (if (= current today) diff 0))
-                                              (if (and (/= current schedule) (/= current repeat)) nil text)
-                                              (+ 99 diff (agenda-entry-priority entry)))))))))
+  (org-agenda-date-lines
+   entries :scheduled
+   (lambda (entry following schedule delay repeats)
+     (let* ((text (agenda-entry-scheduled entry))
+            (repeat (if (and (= current today) (org-reminder-entry-p entry)
+                             (org-scheduled-on-p entry today))
+                        today    ; a reminder on a day it repeats on: at its time
+                        (org-agenda-repeat-day schedule repeats current today)))
+            (diff (- current schedule))
+            (delay (or delay 0))
+            (past (< schedule today)))
+       (unless (or (and (> delay 0) (< diff delay))
+                   (> schedule current)
+                   (and (/= current schedule) (/= current today) (/= current repeat))
+                   (and (org-done-p entry) (/= schedule current))
+                   (and log (org-closing-replaces-scheduled-p entry following current))
+                   ;; its time moved: listed where it went (ORG-AGENDA-NOTED-LINES)
+                   (and (= current today) past
+                        (org-agenda-moved-from-p entry schedule (org-agenda-stamp-time text))))
+         (org-agenda-item entry current (if past "past-scheduled" "scheduled")
+                          (org-scheduled-extra (if (= current today) diff 0))
+                          (if (and (/= current schedule) (/= current repeat)) nil text)
+                          (+ 99 diff (agenda-entry-priority entry))))))))
 
 (defun org-agenda-blocks (entries current)
   "The lines of the ranges of days of ENTRIES on the day CURRENT."
@@ -1403,9 +1414,14 @@ when it has no time of day or the same as that line's."
                          items))))
     (if (find-if #'twice-p items) (remove-if #'twice-p items) items)))
 
+(defun org-reminder-tags-p (tags)
+  "True when TAGS, those of an entry, its own and inherited, make it a reminder:
+*ORG-REMINDER-TAG* is among them."
+  (and *org-reminder-tag* (member *org-reminder-tag* tags :test #'string=) t))
+
 (defun org-reminder-entry-p (entry)
-  "True when ENTRY carries the tag *ORG-REMINDER-TAG*, its own or inherited."
-  (and *org-reminder-tag* (member *org-reminder-tag* (agenda-entry-tags entry) :test #'string=) t))
+  "True when ENTRY, an agenda entry, is a reminder (ORG-REMINDER-TAGS-P)."
+  (org-reminder-tags-p (agenda-entry-tags entry)))
 
 (defun org-headline-tags-in-force (headline text &optional (file-tags (org-file-tags text)))
   "HEADLINE's tags with those it takes from the headlines above it and from
@@ -1420,7 +1436,7 @@ TEXT's #+FILETAGS:, FILE-TAGS, each once."
 (defun org-reminder-headline-p (headline text)
   "True when HEADLINE of TEXT is a reminder: it carries *ORG-REMINDER-TAG*, its
 own or taken from above."
-  (and *org-reminder-tag* (member *org-reminder-tag* (org-headline-tags-in-force headline text) :test #'string=) t))
+  (org-reminder-tags-p (org-headline-tags-in-force headline text)))
 
 (defun org-scheduled-on-p (entry day)
   "True when what ENTRY is scheduled for comes on DAY, a day number: its date,
@@ -1578,7 +1594,7 @@ when any of GROUP is not a term, or a {regex} cannot be used."
              (multiple-value-bind (scanner why)
                  (tuatara.syntax:compile-pattern-or-why regex :case-fold t :untrusted untrusted)
                (cond ((null scanner)
-                      (refuse "The match's {~a} is not run: ~a" (tuatara.display:shorten-string regex 40) why))
+                      (refuse "The match's {~a} is not run: ~a" (tuatara.display:shorten-told regex 40) why))
                      (untrusted (tuatara.syntax:file-pattern-test scanner regex))
                      (t (lambda (text) (cl-ppcre:scan scanner text)))))))
       (cl-ppcre:do-scans (s e starts ends *org-match-term-scanner* group)
@@ -1596,7 +1612,7 @@ when any of GROUP is not a term, or a {regex} cannot be used."
         (setf at e))
       (unless (= at (length group))
         (refuse "The match cannot be read from “~a”"
-                (tuatara.display:shorten-string (subseq group at) 40)))
+                (tuatara.display:shorten-told (subseq group at) 40)))
       (nreverse terms))))
 
 (defun org-match-term-p (term entry)

@@ -59,10 +59,12 @@ is said and reported in debug mode with the calls under way, and counts as
 wanting nothing, so that work taken in from the background cannot take the
 editor down. An edit of a buffer a waiting question is about, refused
 \(BUFFER-HELD-BY-QUESTION), is put off: said nothing of, it wants another
-call soon, as the question will be answered."
+call soon, as the question will be answered. What it does is the work of no
+client (*WORK-OF-NO-ONE*)."
   (flet ((call ()
-           (handler-case (funcall function editor)
-             (buffer-held-by-question () t))))
+           (let ((*work-of-no-one* t))
+             (handler-case (funcall function editor)
+               (buffer-held-by-question () t)))))
     (declare (dynamic-extent #'call))
     (call-with-guard #'call function 'call-tick-function :quit nil)))
 
@@ -185,7 +187,7 @@ kind of failure is said. A frame closed is not drawn."
         (make-room e)
         (let ((tuatara.runtime:*secret-at-hand* (or tuatara.runtime:*secret-at-hand* secret-then)))
           (tuatara.runtime:debug-report :redisplay "the screen could not be drawn: ~a~{~%    ~a~}"
-                                        (tuatara.runtime:failure-words e) trace)
+                                        (tuatara.runtime:failure-words e) (tuatara.runtime:safe-to-report trace))
           (paint-trouble editor e))))))
 
 (defvar *dropped* nil
@@ -218,17 +220,23 @@ terminal, which hands it to the program in it), that function takes it."
 
 (defun take-in-background (editor &key (woken t))
   "Take in, on EDITOR's thread, what work in the background has for it: what
-other threads said and handed on (TAKE-IN-THREAD-MESSAGES), then what the
-tick functions take in (RUN-TICK-FUNCTIONS, WOKEN unless it comes after a
-key), moving the display generation on when anything may show differently.
-The seconds until a tick function wants another call, or NIL."
-  (when (take-in-thread-messages editor)
-    (incf *display-generation*))
-  (let ((working *background-work*))
-    (prog1 (run-tick-functions editor :woken woken)
+other threads said and handed on (TAKE-IN-THREAD-MESSAGES) or woke the editor
+to show (SHOW-WORK-DONE), then what the tick functions take in
+\(RUN-TICK-FUNCTIONS, WOKEN unless it comes after a key), moving the display
+generation on when anything may show differently in any frame. The seconds
+until a tick function wants another call, or NIL, and as a second value true
+when another thread woke the editor to show something. A question of that work
+is not answered by keys typed before it is shown (*TYPED-AHEAD-ANSWERS*)."
+  (let ((shown (show-work-done editor))
+        (*typed-ahead-answers* nil))
+    (when (take-in-thread-messages editor)
+      (incf *display-generation*))
+    (let* ((working *background-work*)
+           (wait (run-tick-functions editor :woken woken)))
       ;; work going on in the background, or just ended: what it brought may show anywhere
       (when (or working *background-work*)
-        (incf *display-generation*)))))
+        (incf *display-generation*))
+      (values wait shown))))
 
 (defun command-loop (editor)
   "Run EDITOR until it stops: take in background work (TAKE-IN-BACKGROUND),
@@ -300,29 +308,35 @@ followed by the one with no screen of an editor running in the background."
   (if (functionp event)
       ;; work handed on to run as a command of its own (DEFER-ACTION): it may ask
       (funcall event)
-      (case (tuatara.frontend:event-kind event)
-        (:quit (setf (editor-running editor) nil))
-        ;; a window's close button: closing its frame, or for the last, as C-x C-c, asking about what is unsaved
-        (:close (let ((command (command-symbol (if (rest (editor-frames editor))
-                                                   "delete-frame"
-                                                   "save-buffers-kill-editor"))))
-                  (if command
-                      (run-command editor command)
-                      (setf (editor-running editor) nil))))
-        ;; files dropped on the window: opened by the command for it
-        (:drop (let ((command (command-symbol "open-dropped-files")))
-                 (when command
-                   (let ((*dropped* event)) (run-command editor command)))))
-        ;; text pasted into the terminal: put in as text, never as keys
-        (:paste (let ((*pasted* event)) (run-command editor 'insert-pasted-text)))
-        (:said (message "~a" (escape-controls (tuatara.frontend:event-text event))))
-        ;; a client gone: its frame closed, and nothing else
-        (:detached (let ((frame (or (tuatara.frontend:event-frame event) (editor-frame editor))))
-                     (if (and (or (rest (editor-frames editor)) (editor-idle-frontend editor))
-                              (member frame (editor-frames editor)))
-                         (close-screen-gone editor frame)
-                         (tuatara.runtime:debug-report :remote "the last frame's screen went away; the frame stays"))))
-        (:key (handle-key editor (tuatara.frontend:event-key event))))))
+      (let ((*typed-ahead-answers* (tuatara.runtime:waited-microseconds)))
+        (handle-input-event editor event))))
+
+(defun handle-input-event (editor event)
+  "Do what EVENT, something typed or done on a screen, asks of EDITOR
+\(HANDLE-EVENT)."
+  (case (tuatara.frontend:event-kind event)
+    (:quit (setf (editor-running editor) nil))
+    ;; a window's close button: closing its frame, or for the last, as C-x C-c, asking about what is unsaved
+    (:close (let ((command (command-symbol (if (rest (editor-frames editor))
+                                               "delete-frame"
+                                               "save-buffers-kill-editor"))))
+              (if command
+                  (run-command editor command)
+                  (setf (editor-running editor) nil))))
+    ;; files dropped on the window: opened by the command for it
+    (:drop (let ((command (command-symbol "open-dropped-files")))
+             (when command
+               (let ((*dropped* event)) (run-command editor command)))))
+    ;; text pasted into the terminal: put in as text, never as keys
+    (:paste (let ((*pasted* event)) (run-command editor 'insert-pasted-text)))
+    (:said (message "~a" (escape-controls (tuatara.frontend:event-text event))))
+    ;; a client gone: its frame closed, and nothing else
+    (:detached (let ((frame (or (tuatara.frontend:event-frame event) (editor-frame editor))))
+                 (if (and (or (rest (editor-frames editor)) (editor-idle-frontend editor))
+                          (member frame (editor-frames editor)))
+                     (close-screen-gone editor frame)
+                     (tuatara.runtime:debug-report :remote "the last frame's screen went away; the frame stays"))))
+    (:key (handle-key editor (tuatara.frontend:event-key event)))))
 
 (defun running-editor ()
   "The editor whose session runs, or NIL; for work on another thread to wake or reach."
@@ -350,21 +364,36 @@ return it; NIL when there is none."
       (setf (editor-deferred editor) (remove action (editor-deferred editor) :count 1))
       action)))
 
+(defun mark-unseen-action (editor frame action)
+  "ACTION, work handed on in FRAME (DEFER-ACTION), returned: when it goes on in no
+frame of EDITOR (FRAME-IN-PLACE-OF), marked to run though no client shows the
+editor, as nobody is to answer what it asks (CALL-UNSEEN)."
+  (when (and frame (null (frame-in-place-of editor frame)))
+    (setf (gethash action *actions-without-screen*) t))
+  action)
+
 (defun defer-action (function &key without-screen)
   "Have FUNCTION run as the editor's next command, before the next key: work
 taken in from the background (on a tick) that asks a question, which it may
 then, as a command does. Given on another thread, FUNCTION is handed to the
-editor's thread, which is woken for it (TAKE-IN-THREAD-MESSAGES). In an
+editor's thread, which is woken for it (TAKE-IN-THREAD-MESSAGES). It stays part
+of the work it is handed on in (CARRYING-WORK), done in that work's frame. In an
 editor running in the background, it waits for a client to be shown in,
-unless WITHOUT-SCREEN says it asks nothing (*ACTIONS-WITHOUT-SCREEN*)."
-  (when without-screen
-    (setf (gethash function *actions-without-screen*) t))
-  (if (away-from-editor-p)
-      (hand-to-editor-thread function *actions-from-threads*)
-      (let ((editor (or *editor* (running-editor))))
-        (when editor
-          (setf (editor-deferred editor) (append (editor-deferred editor) (list function)))
-          (wake-editor editor)))))
+unless WITHOUT-SCREEN says it asks nothing (*ACTIONS-WITHOUT-SCREEN*).
+What it asks takes keys typed ahead as a question asked here would
+\(*TYPED-AHEAD-ANSWERS*), and none when it is given on another thread."
+  (let* ((ahead (and (not (away-from-editor-p)) *typed-ahead-answers*))
+         (action (carrying-work (lambda ()
+                                  (let ((*typed-ahead-answers* ahead))
+                                    (funcall function))))))
+    (when without-screen
+      (setf (gethash action *actions-without-screen*) t))
+    (if (away-from-editor-p)
+        (hand-to-editor-thread action *actions-from-threads*)
+        (let ((editor (or *editor* (running-editor))))
+          (when editor
+            (defer-event editor action)
+            (wake-editor editor))))))
 
 (define-record (editor-hold (:constructor make-editor-hold (editor words stop)) (:copier nil))
   "The running EDITOR's thread asked to wait between two commands for work on
@@ -478,7 +507,8 @@ once. An error when the editor stops before it waits."
   "Functions called with the editor once its command loop has stopped, however
 it stopped (\\[save-buffers-kill-editor], the window closed), before the frontend
 goes: what is kept between sessions is written then. An error in one is said
-in the debug log and the others still run.")
+in the debug log and the others still run. None can ask anything: a question put
+in one is given up at once, as \\`C-g' gives it up, and ends that function alone.")
 
 (defgeneric host-startup-buffer (host)
   (:documentation "The buffer to show when the editor starts without files and without a BUFFER
@@ -493,7 +523,7 @@ condition the editor can catch, rather than end the process as it does when
 started with --script (which implies --lose-on-corruption): code evaluated
 in the editor may recurse without end, and must not take the editor with
 it."
-  (tuatara.runtime:ignoring-errors-reported ("having running out of stack reported as a condition")
+  (tuatara.runtime:ignoring-errors-reported ("having stack exhaustion reported as a condition")
     (setf (sb-alien:extern-alien "lose_on_corruption_p" sb-alien:int) 0)))
 
 (defgeneric host-visit-file (host path &key safe hex)
@@ -608,7 +638,8 @@ Returns the editor."
                  (dolist (client (append (rest clients) (list (first clients))))
                    (call-guarded 'end-client #'end-client editor client))
                  (setf *exit-code* (client-exit-code (first clients))))
-               (dolist (f *exit-functions*) (call-guarded f f editor))))
+               (let ((*ending-under-way* t))
+                 (dolist (f *exit-functions*) (call-guarded f f editor)))))
         (when (and *running-editor* (eq (car *running-editor*) editor))
           (setf *running-editor* nil))
         (take-in-thread-messages editor)

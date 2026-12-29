@@ -3,11 +3,11 @@
 ;;;;
 ;;;; The pages are written by hand in data/man/*.in, in man's own macros, with
 ;;;; a line "@NAME@" where a part goes that the program knows better than a
-;;;; person writing it down: the ways of starting it and the options (the table
-;;;; --help is made from), the environment variables, the settings of the init
-;;;; file with the first paragraph of each one's documentation, and the files
-;;;; that are kept (test/api/kept-files.sexp). tools/build-image.lisp writes
-;;;; them to build/man/.
+;;;; person writing it down: the ways of starting it and the options (the
+;;;; table --help is made from), the environment variables, the settings of
+;;;; the init file with the first paragraph of each one's documentation, and
+;;;; the files that are kept (data/kept-files.sexp). tools/build-image.lisp
+;;;; writes them to build/man/.
 
 (in-package #:tuatara.program)
 
@@ -221,33 +221,31 @@ sub-heading, then each setting with the first paragraph of its documentation."
     ("grammar-store/" . "the grammars Tuatara compiled")
     ("packages/" . "the packages fetched, compiled")
     ("" . "everything made again when it is gone: compiled packages, previews, copies of files opened outside"))
-  "What each file of the kept-files pin is, by its name (a list's name or a
-path in its directory).")
+  "What each file Tuatara keeps is (KEPT-FILE-ROWS), by its name (a list's
+name or a path in its directory).")
 
 (defparameter *kept-file-directories*
   '(("config" . "~/.config/tuatara/") ("state" . "~/.local/state/tuatara/")
     ("data" . "~/.local/share/tuatara/") ("cache" . "~/.cache/tuatara/"))
-  "The directories of the kept-files pin, by the name the pin gives them, with
-where each is when the XDG directories are not set.")
+  "The directories of the kept files, by the name data/kept-files.sexp gives
+them, with where each is when the XDG directories are not set.")
 
 (defun kept-file-rows ()
-  "The rows of test/api/kept-files.sexp, the pin of the kept files, after the line
-that says the version. Building the manual pages reads it, so the directory
-test/ has to be there."
-  (with-open-file (in (asdf:system-relative-pathname :tuatara "test/api/kept-files.sexp"))
-    (read in)
+  "The rows of data/kept-files.sexp, the files Tuatara keeps in your
+directories, in order, each as that file says."
+  (with-open-file (in (asdf:system-relative-pathname :tuatara "data/kept-files.sexp"))
     (loop for row = (read in nil in) until (eq row in) collect row)))
 
 (defun kept-file-place (row)
-  "ROW of the pin as two values: the directory it is in, as the pin names it, and
-its name there."
+  "ROW of the kept files (KEPT-FILE-ROWS) as two values: the directory it is
+in, as the row names it, and its name there."
   (if (eq (first row) :state)
       (values "state" (second row))
       (values (second row) (third row))))
 
 (defun kept-files-roff ()
-  "The files of the pin as paragraphs, by their class: kept, remembered and
-rebuilt, each with where it is and what it is."
+  "The files Tuatara keeps (KEPT-FILE-ROWS) as paragraphs, by their class:
+kept, remembered and rebuilt, each with where it is and what it is."
   (with-output-to-string (out)
     (loop with rows = (kept-file-rows)
           for class in '(:kept :remembered :rebuilt)
@@ -286,7 +284,7 @@ a line of a page's source, with the function that makes each.")
 (defun write-man-pages (directory)
   "Write the pages tuatara.1 and tuatara-init.5 into DIRECTORY (made when it is
 not there), over those there. The names of the files."
-  (ensure-directories-exist directory)
+  (tuatara.io:ensure-directories (merge-pathnames (uiop:ensure-directory-pathname directory)))
   (loop for (source . target) in '(("tuatara.1.in" . "tuatara.1") ("tuatara-init.5.in" . "tuatara-init.5"))
         for file = (merge-pathnames target (uiop:ensure-directory-pathname directory))
         do (alexandria:write-string-into-file (page-text source) file :if-exists :supersede :external-format :utf-8)
@@ -378,7 +376,7 @@ of an option that has them, and files after -- or for a plain argument."
   "Write the completion of tuatara's options for bash, the file tuatara, into
 DIRECTORY (made when it is not there), over the one there. The name of the
 file."
-  (ensure-directories-exist directory)
+  (tuatara.io:ensure-directories (merge-pathnames (uiop:ensure-directory-pathname directory)))
   (let ((file (merge-pathnames "tuatara" (uiop:ensure-directory-pathname directory))))
     (alexandria:write-string-into-file (completion-script) file :if-exists :supersede :external-format :utf-8)
     (namestring file)))

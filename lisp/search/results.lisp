@@ -129,7 +129,7 @@ is said in the echo area."
          (buffer (tuatara.buffer:make-buffer
                   (tuatara.buffer:unique-buffer-name
                    (format nil "*Found: ~a*"
-                           (tuatara.display:shorten-string (escape-controls words) 40 :one-line t))))))
+                           (tuatara.display:shorten-told (escape-controls words) 40))))))
     (set-major-mode buffer 'search-results-mode)
     (setf (tuatara.buffer:buffer-local buffer 'results-all) entries
           (tuatara.buffer:buffer-local buffer 'results-cut) cut)
@@ -406,7 +406,9 @@ answered (BUFFER-HELD-BY-QUESTION-P), the job with it."
         (when request
           ;; a job stopped meanwhile writes nothing more: its thread is left waiting no longer
           (unwind-protect (unless (car (tuatara.runtime:job-cancel job))
-                            (apply #'write-back-file job request))
+                            ;; in the work of the frame the job was begun in: the buffer it opens is that client's
+                            (tuatara.runtime:host-take-in-job tuatara.runtime:*host* job
+                                                              (lambda () (apply #'write-back-file job request))))
             (sb-thread:signal-semaphore (write-back-job-answered job))))))))
 
 (defun buffer-write-refusal (buffer existing)

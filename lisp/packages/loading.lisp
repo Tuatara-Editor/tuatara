@@ -152,7 +152,7 @@ followed, in which [, *, ? and \\ are only characters."
   "Why compiling a file failed, on one line, from REPORT, what the compiler
 wrote, the error it caught (a reader error, an unclosed parenthesis, and the
 line its form starts on); NIL when it names none."
-  (let ((at (search "caught ERROR:" report)))
+  (let* ((report (tuatara.runtime:secrets-hidden report)) (at (search "caught ERROR:" report)))
     (when at
       (let* ((text (subseq report (+ at (length "caught ERROR:"))
                            (or (search "compilation unit" report :start2 at) (length report))))
@@ -806,7 +806,7 @@ already a setting of Tuatara or of another package."
           (import symbol owner))
         symbol))))
 
-(defmacro define-package-setting (name value documentation &key values)
+(defmacro define-package-setting (name value documentation &key values secret)
   "Define NAME, a setting of the package being loaded, with VALUE unless an
 init file set it first, and DOCUMENTATION: in TUATARA-USER, where an init file
 sets it by that name, and NAME in the package's own code
@@ -815,6 +815,9 @@ VALUES describes the values it takes, as Tuatara's own settings do
 \(DEFINE-SETTING): boolean, (member :left :right), (integer 0 *), string,
 directory, (list-of string), (or (member nil) string) or words. Help and the
 manual show them, and \\[self-check] says when the setting holds another.
+SECRET T marks a setting holding a password, a token or a key: help and
+messages then say only whether it is set. For a variable of the package that
+is no setting, see MARK-SECRET.
 It comes before the package's code that reads it, at the top of its file: a
 name read before it is defined is the package's own, not the setting."
   (let ((owner (package-name *package*)))
@@ -822,7 +825,7 @@ name read before it is defined is the package's own, not the setting."
        (eval-when (:compile-toplevel :load-toplevel :execute)
          (claim-package-setting ,(symbol-name name) (find-package ,owner)))
        (define-setting ,(claim-package-setting (symbol-name name) *package*) ,value ,documentation
-                       :values ,values))))
+                       :values ,values :secret ,secret))))
 
 (defun package-entry (directory name file)
   "The file a package called NAME in DIRECTORY is loaded by: FILE when given,
@@ -941,8 +944,8 @@ answer and asks again. THEN at once with *PACKAGE-ASK-BEFORE-LOADING* NIL."
                                                      "leaves it, asked about again at the next start"))
                                          ("v" . "shows its source, opened safely"))
                                        :fresh t :fold-case t
-                                       :details (format nil "The package ~a, from ~a~@[, ~a~]."
-                                                        name (abbreviated-path where) signer))
+                                       :details (list (format nil "The package ~a, from ~a~@[, ~a~]."
+                                                              name (abbreviated-path where) signer)))
                       0)
               (quit () nil))
         (#\y (funcall then))

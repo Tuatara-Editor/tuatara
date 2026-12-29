@@ -148,7 +148,9 @@ and say so; name the others left open, in *Notifications* too, so that none
 is forgotten with only its start. The clock running, or NIL."
   (let* ((last (first open))
          (running (or *org-clock*
-                      (and last (progn (setf *org-clock* last) (and (org-clock-live-buffer last) last)))))
+                      (when last
+                        (setf *org-clock* last)
+                        (when (org-clock-live-buffer last) last))))
          (others (remove-if (lambda (clock) (and running (equal (org-clock-path clock) (org-clock-path running))
                                                  (eql (org-clock-started clock) (org-clock-started running))))
                             open)))

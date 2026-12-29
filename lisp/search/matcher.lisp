@@ -364,9 +364,8 @@ asked now and then whether to give way, and :STOPPED is the end then."
 
 (defun symbol-char-p (char &optional (buffer (current-buffer)))
   "True for the characters of a symbol in BUFFER: letters, digits, the marks
-joined to them, _ and -, and
-in Lisp every character a Lisp name may hold (LISP-NAME-PART-P: *foo*, 1+,
-pkg:name)."
+joined to them, _ and -, and in Lisp every character a Lisp name may hold
+\(LISP-NAME-PART-P: *foo*, 1+, pkg:name)."
   (and char
        (or (word-goes-on-p char t)
            (find char "_-")

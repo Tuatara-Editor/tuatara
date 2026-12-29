@@ -153,7 +153,7 @@ called meanwhile on a thread other than this one, or :NEVER when it was not."
   ;; summed by the program bound here
   (let ((tuatara.defaults::*hash-library* nil) (tuatara.defaults::*hash-program* "false"))
     (let ((f (run-keys "M-x s h a 2 5 6 - s u m RET" :text "abc" :width 140)))
-      (true (tuatara.frontend.fake:fake-frame-showing f "Could not sum *scratch*'s text (3 octets): false failed")))))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Could not sum *scratch*'s text (3 octets), not of a file: false failed")))))
 
 (define-test (carried-settings counts-carried)
   ;; counted in the pieces bound here, on the count's own thread

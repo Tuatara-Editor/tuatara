@@ -68,12 +68,20 @@
      "Tablo"    "Şekil"   "İçindekiler")
     ("ca"    "Catalan"               "catalan"      "catalan"      "ca"      "hyphen-catalan"
      "Taula"    "Figura"  "Taula de continguts"))
-  "The languages a note's #+LANGUAGE: may name, each (CODE NAME POLYGLOSSIA
-BABEL PATTERNS PACKAGE TABLE FIGURE CONTENTS). CODE is the ISO code, the
-language's name, its name for polyglossia and for babel, the ending of the
-hyphenation patterns' file \(loadhyph-PATTERNS.tex) and the TeX Live package
-holding it, and the words Word's export prints for a table, a picture and the
-contents.")
+  "The languages a note's #+LANGUAGE: may name, a row each of what
+*EXPORT-LANGUAGE-COLUMNS* says, read with EXPORT-LANGUAGE-FACT.")
+
+(defparameter *export-language-columns*
+  '(:code :name :polyglossia :babel :patterns :package :table :figure :contents)
+  "What each row of *EXPORT-LANGUAGES* holds, in order: the ISO code, the language's
+name, its name for polyglossia and for babel, the ending of the hyphenation
+patterns' file \(loadhyph-PATTERNS.tex) and the TeX Live package holding it,
+and the words Word's export prints for a table, a picture and the contents.")
+
+(defun export-language-fact (row fact)
+  "What ROW of *EXPORT-LANGUAGES* has as FACT, one of *EXPORT-LANGUAGE-COLUMNS*; NIL
+when ROW is NIL."
+  (nth (or (position fact *export-language-columns*) (error "No ~s in *EXPORT-LANGUAGES*" fact)) row))
 
 (defun language-code-row (code rows)
   "The one of ROWS, each a list whose first is a language's code, for CODE, a
@@ -124,10 +132,11 @@ set a language themselves; a code not in *EXPORT-LANGUAGES* is said so once
            ((null row)
             (export-note "#+language: ~a is not a language the export knows; ~
 the document keeps LaTeX's own (~{~a~^, ~})"
-                         code (mapcar #'first *export-languages*))
+                         code (mapcar (lambda (row) (export-language-fact row :code)) *export-languages*))
             "")
-           (modern (format nil "\\usepackage{polyglossia}~%\\setmainlanguage{~a}~%" (third row)))
-           (t (format nil "\\usepackage[~a]{babel}~%" (fourth row)))))))))
+           (modern (format nil "\\usepackage{polyglossia}~%\\setmainlanguage{~a}~%"
+                           (export-language-fact row :polyglossia)))
+           (t (format nil "\\usepackage[~a]{babel}~%" (export-language-fact row :babel)))))))))
 
 (defun org-latex-language-row ()
   "The row of *EXPORT-LANGUAGES* for the note being written when it
@@ -139,11 +148,7 @@ names a language the export knows; else NIL."
   "The word the Word export prints for WHICH, :TABLE, :FIGURE or :CONTENTS, in
 the language the note being written says it is in; English when it says none or
 one the export does not know."
-  (let ((row (or (org-latex-language-row) (export-language "en"))))
-    (ecase which
-      (:table (seventh row))
-      (:figure (eighth row))
-      (:contents (ninth row)))))
+  (export-language-fact (or (org-latex-language-row) (export-language "en")) which))
 
 (defparameter *english-quote-marks* '("“" "”" "‘" "’")
   "The quotation marks of English: opening and closing double, opening and

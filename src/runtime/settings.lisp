@@ -311,12 +311,18 @@ NIL when its definition does not say."
   (let ((description (setting-values setting)))
     (and description (values-words description))))
 
-(defun shown-value (value)
-  "VALUE as Lisp writes it, as an init file would, cut short past 60 characters."
-  (let* ((*print-case* :downcase) (*print-pretty* nil) (*print-length* 8) (*print-level* 3)
-         (*package* (find-package '#:tuatara-user))
-         (text (prin1-to-string value)))
-    (if (> (length text) 60) (format nil "~a..." (subseq text 0 60)) text)))
+(defun shown-value (setting &optional (value (symbol-value setting)))
+  "VALUE, the one SETTING, a symbol, holds unless another is given, as Lisp
+writes it, as an init file would, cut short past 60 characters; of a secret
+setting only whether it is set (VARIABLE-VALUE-WORDS)."
+  (variable-value-words
+   setting
+   (lambda (value)
+     (let* ((*print-case* :downcase) (*print-pretty* nil) (*print-length* 8) (*print-level* 3)
+            (*package* (find-package '#:tuatara-user))
+            (text (prin1-to-string value)))
+       (if (> (length text) 60) (format nil "~a..." (subseq text 0 60)) text)))
+   value))
 
 (defun entry-description (description)
   "The (SUCH WORDS PREDICATE) that each entry of a list must be by
@@ -341,12 +347,14 @@ Makes nothing when every entry is right."
 (defparameter *wrong-entries-named* 5
   "The most entries of a list setting named in one message; the rest are counted.")
 
-(defun entries-words (entries)
-  "ENTRIES, of a list setting, in words: \"the entry 42\", or \"the entries
-(a), \"b\" and 3 more\"."
+(defun entries-words (setting entries)
+  "ENTRIES, of the list SETTING, a symbol, holds or would, in words: \"the
+entry 42\", or \"the entries (a), \"b\" and 3 more\"; those of a secret
+setting as SHOWN-VALUE shows them."
   (let ((named (subseq entries 0 (min (length entries) *wrong-entries-named*))))
     (format nil "~:[the entries~;the entry~] ~{~a~^, ~}~[~:;~:* and ~d more~]"
-            (null (rest entries)) (mapcar #'shown-value named) (- (length entries) (length named)))))
+            (null (rest entries)) (mapcar (lambda (entry) (shown-value setting entry)) named)
+            (- (length entries) (length named)))))
 
 (defun leave-out-wrong-entries (setting)
   "Take out of the list SETTING, a symbol, holds each entry that is not what
@@ -358,7 +366,7 @@ of the value)."
       (when wrong
         (setf (symbol-value setting) (remove-if-not (third each) value))
         (format nil "~(~a~): ~a ~:[are~;is~] left out, as each entry is to be ~a"
-                (symbol-name setting) (entries-words wrong) (null (rest wrong)) (values-words each))))))
+                (symbol-name setting) (entries-words setting wrong) (null (rest wrong)) (values-words each))))))
 
 (defun setting-value-fault (setting &optional (value (setting-value-now setting)))
   "What is wrong with VALUE, the value SETTING, a symbol, holds unless another
@@ -370,9 +378,9 @@ in words, which are not checked."
       (multiple-value-bind (wrong each) (wrong-entries setting value)
         (if wrong
             (format nil "~(~a~) holds ~a, but each entry is to be ~a"
-                    (symbol-name setting) (entries-words wrong) (values-words each))
+                    (symbol-name setting) (entries-words setting wrong) (values-words each))
             (format nil "~(~a~) is ~a, but it takes ~a"
-                    (symbol-name setting) (shown-value value) (values-words description)))))))
+                    (symbol-name setting) (shown-value setting value) (values-words description)))))))
 
 (defun setting-obsolete (setting)
   "The version until which SETTING, a symbol, is kept though no longer used,
@@ -405,7 +413,7 @@ VALUE, or the number it gives when it is a size or a time in words
          (fault (setting-value-fault setting value)))
     (when fault
       (if (boundp setting)
-          (refuse "~a: it keeps ~a" fault (shown-value (symbol-value setting)))
+          (refuse "~a: it keeps ~a" fault (shown-value setting))
           (refuse "~a: it has no value, and is given none" fault)))
     (publish (symbol-value setting) value)))
 
@@ -430,10 +438,10 @@ are left out and said, and the others kept (LEAVE-OUT-WRONG-ENTRIES)."
     (let ((fault (setting-value-fault name)))
       (when fault
         (setf (symbol-value name) (funcall standard))
-        (say (format nil "~a: it is given its standard value, ~a" fault (shown-value (symbol-value name)))))))
+        (say (format nil "~a: it is given its standard value, ~a" fault (shown-value name))))))
   name)
 
-(defmacro define-setting (name value documentation &key values obsolete)
+(defmacro define-setting (name value documentation &key values obsolete secret)
   "Define NAME, a setting an init file sets, with VALUE unless it has a value
 already, DOCUMENTATION saying what it changes and what each of its values does,
 and VALUES the values it takes, a description in words for people
@@ -473,11 +481,14 @@ so that the rest of it is checked, and better still given a PREDICATE. A setting
 alone, takes any value. Its name is exported from TUATARA-USER, where an init
 file names it. OBSOLETE, a version string as \"1.0\", marks a setting no
 longer used, kept until that version so that an init file setting it still
-loads; \\[self-check] names it when it is set (SETTING-OBSOLETE)."
+loads; \\[self-check] names it when it is set (SETTING-OBSOLETE). SECRET T
+marks a setting holding a password, a token or a key, whose value is never
+shown, only whether it is set (MARK-SECRET)."
   (unless (stringp documentation)
     (error "The setting ~s has no documentation" name))
   (when values (check-values-description values))
   `(progn
+     ,@(and secret `((mark-secret ',name)))
      (defvar ,name ,value ,documentation)
      (setf (get ',name 'setting-values) ',values
            (get ',name 'setting-obsolete) ,obsolete)
@@ -551,6 +562,6 @@ looked at. Complexity: O(settings)."
                      (if (eq was **no-value**) (makunbound setting) (setf (symbol-value setting) was))
                      (push (if (eq was **no-value**)
                                (format nil "~a: it is left with no value" fault)
-                               (format nil "~a: it keeps ~a" fault (shown-value was)))
+                               (format nil "~a: it keeps ~a" fault (shown-value setting was)))
                            said)))))
     (nreverse said)))

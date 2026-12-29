@@ -136,7 +136,7 @@ buffer to a major mode."
 (defun value-words (symbol)
   "The default value of the setting SYMBOL, short enough for a table."
   (let* ((*print-case* :downcase) (*print-pretty* nil) (*package* (find-package :tuatara-user))
-         (words (prin1-to-string (symbol-value symbol))))
+         (words (tuatara.runtime:variable-value-words symbol #'prin1-to-string)))
     (cell (if (> (length words) 40) (format nil "~a..." (subseq words 0 40)) words))))
 
 (defun setting-rows ()
@@ -186,6 +186,10 @@ table."
   (with-open-file (out path :direction :output :if-exists :supersede :external-format :utf-8)
     (write-table out heads rows)))
 
+(defun without-tuatara-prefix (name)
+  "NAME, a package repository's, without the \"tuatara-\" such a name begins with."
+  (if (uiop:string-prefix-p "tuatara-" name) (subseq name 8) name))
+
 (defun package-main-file (directory)
   "The main file of the package whose repository is DIRECTORY, and the version of Tuatara it needs. It is the Lisp
 file at the top of DIRECTORY whose first ten lines say what Tuatara it needs (;;;; Needs: Tuatara 0.90.35), that
@@ -197,7 +201,7 @@ named like the directory without \"tuatara-\" when several do; NIL when none doe
                                                                   while line collect line))))
                       when needs collect (cons file needs)))
          (name (car (last (pathname-directory directory))))
-         (own (if (uiop:string-prefix-p "tuatara-" name) (subseq name 8) name))
+         (own (without-tuatara-prefix name))
          (main (or (find own found :key (lambda (entry) (pathname-name (car entry))) :test #'string=)
                    (first (sort found #'string< :key (lambda (entry) (pathname-name (car entry))))))))
     (values (car main) (cdr main))))
@@ -208,9 +212,7 @@ palimpsest is the name of tuatara-palimpsest/ and of a checkout of one of its br
 else the directory's name without \"tuatara-\"."
   (let ((main (package-main-file directory))
         (name (car (last (pathname-directory directory)))))
-    (cond (main (pathname-name main))
-          ((uiop:string-prefix-p "tuatara-" name) (subseq name 8))
-          (t name))))
+    (if main (pathname-name main) (without-tuatara-prefix name))))
 
 (defparameter *kinds*
   '(("commands" "commands" ("Modal" "Non-modal" "Command" "What it does") :keys-first)

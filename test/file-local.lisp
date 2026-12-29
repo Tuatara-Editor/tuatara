@@ -136,7 +136,7 @@ tab width, whether tabs indent, fill column, and what the echo area said."
              (unwind-protect
                   (progn
                     (tuatara.defaults::set-major-mode b (tuatara.defaults::mode-named 'tuatara.defaults::org-mode))
-                    (when crlf (setf (tuatara.buffer:buffer-local b :line-ending) :crlf))
+                    (when crlf (setf (tuatara.buffer:buffer-line-ending b) :crlf))
                     (tuatara.defaults::set-file-local-setting b name value)
                     (tuatara.buffer:buffer-string b))
                (tuatara.buffer:kill-buffer b))))

@@ -922,6 +922,7 @@ the background, its colours then drawn (SESSION-AWAITED)."
   (let ((buffer (tuatara.buffer:make-buffer "large.org"
                                             :text (with-output-to-string (out)
                                                     (dotimes (i 20000) (format out "* Headline ~d~%text~%" i)))))
+        (tuatara.command:*editor* (nth-value 1 (run-keys "")))
         (changed nil))
     (unwind-protect
          (progn
@@ -935,8 +936,7 @@ the background, its colours then drawn (SESSION-AWAITED)."
                                           (tuatara.buffer:buffer-insert buffer 0 (format nil "* First~%")))
                                         (loop repeat 2000 until (funcall ready) do (sleep 0.01))
                                         t)))
-             (let ((parse (let ((tuatara.command:*editor* (or tuatara.command:*editor* :none))
-                                (tuatara.defaults::*org-parse-at-once* 0))
+             (let ((parse (let ((tuatara.defaults::*org-parse-at-once* 0))
                             (tuatara.defaults::org-parse-now buffer))))
                (true changed)
                (is string= (tuatara.buffer:buffer-string buffer) (tuatara.defaults::org-parse-text parse)))))

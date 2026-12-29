@@ -83,7 +83,7 @@ on one with many."
   "A set of TASKS (thunks) being run: RESULTS and ERRORS by task index, NEXT
 the index the next worker takes, REMAINING the tasks not yet finished, and
 DONE, signalled when REMAINING reaches zero."
-  (tasks #() :type simple-vector :read-only t :documentation "The thunks of the batch.")
+  (tasks #() :type simple-vector :documentation "The thunks of the batch; none once all have run.")
   (results #() :type simple-vector :documentation "The results of the batch's tasks, by index.")
   (errors #() :type simple-vector :documentation "The errors the batch's tasks signalled, by index, or NIL.")
   (next (list 0) :read-only t :documentation "A cons whose car is the index of the next task to take.")
@@ -108,7 +108,9 @@ DONE, signalled when REMAINING reaches zero."
 
 (defun work-on (batch)
   "Take tasks from BATCH until none are left, recording results and errors;
-signal DONE when the last task of the batch finishes."
+signal DONE when the last task of the batch finishes. The tasks are let go of
+first: a worker with nothing more to do keeps its last batch in reach, and so
+what the tasks were given."
   (let* ((tasks (batch-tasks batch)) (n (length tasks)))
     ;; ATOMIC-INCF returns the value before the increment: the index this worker takes
     (loop for i = (sb-ext:atomic-incf (car (batch-next batch)))
@@ -121,11 +123,16 @@ signal DONE when the last task of the batch finishes."
                       (setf (aref (batch-errors batch) i) e)))
                ;; ATOMIC-DECF also returns the value before: 1 means this was the last task
                (when (= 1 (sb-ext:atomic-decf (car (batch-remaining batch))))
+                 (setf (batch-tasks batch) #())
                  (sb-thread:signal-semaphore (batch-done batch)))))))
 
 (defun worker-loop (pool)
-  "What a pool thread does: wait for a batch, help with it, repeat."
-  (loop (work-on (sb-concurrency:receive-message (pool-mailbox pool)))))
+  "What a pool thread does: wait for a batch, help with it, repeat. What a task
+left on the thread's stack is wiped before the wait, or the garbage collector
+would take it to be in use until a later task wrote over it."
+  (loop
+    (work-on (sb-concurrency:receive-message (pool-mailbox pool)))
+    (sb-sys:scrub-control-stack)))
 
 (defun ensure-pool ()
   "The worker pool, made with WORKER-COUNT threads the first time it is needed."
@@ -136,7 +143,7 @@ signal DONE when the last task of the batch finishes."
               (setf (pool-threads pool)
                     (loop for i below (pool-size pool)
                           collect (make-guarded-thread #'worker-loop :name (format nil "tuatara worker ~a" i)
-                                                                     :arguments (list pool) :secret nil)))
+                                                                     :arguments (list pool) :kept t)))
               (setf *pool* pool))))))
 
 (defvar *task-wrappers* '()
@@ -147,14 +154,20 @@ way on that thread carry it to the tasks so.")
 
 (defun wrap-tasks (tasks cut)
   "TASKS, a simple-vector of thunks, made ready to run for the work this
-thread does (TASKS itself when nothing wraps them): each holds the secret at hand here
-\(*SECRET-AT-HAND*), is passed over once that work is stopped (*STOP-CELLS*,
-CUT's car then set), and runs as *TASK-WRAPPERS* make it, they outermost, so
-that each wrapper runs for every task, one passed over too."
+thread does (TASKS itself when nothing wraps them): each holds the secret at
+hand here (*SECRET-AT-HAND*), is part of the same work (HOST-WORK-HERE), is
+passed over once that work is stopped (*STOP-CELLS*, CUT's car then set), and
+runs as *TASK-WRAPPERS* make it, they outermost, so that each wrapper runs for
+every task, one passed over too."
   (let* ((cells *stop-cells*)
-         (tasks (if *secret-at-hand*
-                    ;; the workers hold the secret too
-                    (map 'simple-vector (lambda (task) (lambda () (let ((*secret-at-hand* t)) (funcall task)))) tasks)
+         (secret *secret-at-hand*)
+         (work (host-work-here *host*))
+         (tasks (if (or secret work)
+                    (map 'simple-vector
+                         (lambda (task)
+                           (lambda ()
+                             (let ((*secret-at-hand* secret) (*work-carried* work)) (funcall task))))
+                         tasks)
                     tasks))
          (tasks (if cells
                     (map 'simple-vector

@@ -26,7 +26,11 @@ answered ANSWER and kept in *FORGET-ASKED*."
                                (lambda (function prompt &key details fresh)
                                  (declare (ignore function))
                                  (true fresh "keys typed before do not answer")
-                                 (push (list prompt details) *forget-asked*)
+                                 ;; the lines as one text, a warning's words without its face
+                                 (push (list prompt (format nil "~{~a~^~%~}"
+                                                            (mapcar (lambda (line) (if (consp line) (first line) line))
+                                                                    details)))
+                                       *forget-asked*)
                                  ,answer))
            (unwind-protect (progn ,@body)
              (sb-int:unencapsulate 'tuatara.command:yes-or-no-p* 'answered)))))))
@@ -160,6 +164,16 @@ entries go by themselves when their directories are not there."
                (is equal "closed" (alexandria:read-file-into-string closed)))
           (tuatara.buffer:buffer-mark-saved buffer)
           (tuatara.buffer:kill-buffer buffer))))))
+
+(define-test (forget losses-are-warnings)
+  ;; that the copies may be all there is, and that it is for good, are warnings, always in view; a list is no such copy
+  (flet ((warnings (section)
+           (let ((thing (tuatara.defaults::make-kept-thing section "kea.txt" 10)))
+             (loop for line in (tuatara.defaults::kept-things-details (list thing))
+                   when (and (consp line) (eq (rest line) :warning)) collect (first line)))))
+    (is = 2 (length (warnings :auto-saves)))
+    (true (search "changes not saved" (first (warnings :auto-saves))))
+    (is equal '("This cannot be undone.") (warnings "the lists"))))
 
 (define-test (forget auto-save-changed-again-stays)
   ;; a buffer undone to its saved text as the copies are looked at, its change made again before the yes: its copy
@@ -918,6 +932,23 @@ entries go by themselves when their directories are not there."
       (false (find-if #'tuatara.defaults::leftover-name-p
                       (tuatara.io:directory-entries (tuatara.defaults::private-cache-directory "appimages/"))
                       :key #'first)))))
+
+(define-test (forget appimages-unpacked-by-name-alone-forgotten)
+  ;; what an AppImage was unpacked into before each had a directory of its own goes with its older versions
+  (with-forget-answer (t)
+    (with-test-directory (dir)
+      (let* ((program (concatenate 'string (tuatara.io:native dir) "kea"))
+             (top (tuatara.defaults::private-cache-directory "appimages/"))
+             (before (concatenate 'string top "kea/")) (now (tuatara.defaults::appimage-directory program)))
+        (dolist (version (list (concatenate 'string before "12-34/") (concatenate 'string before "56-78/")
+                               (concatenate 'string now "12-34/") (concatenate 'string now "56-78/")
+                               (concatenate 'string top "kaka/12-34/")))
+          (tuatara.io:ensure-private-directory (concatenate 'string version "squashfs-root/"))
+          (put-file (concatenate 'string version "unpacked") ""))
+        (tuatara.defaults::forget-older-appimages program "56-78")
+        (false (tuatara.io:path-kind before))
+        (is equal '("56-78") (directory-names now))
+        (is equal '("12-34") (directory-names (concatenate 'string top "kaka/")))))))
 
 (define-test (forget known-without-birth-times)
   ;; where no birth times are kept, what Tuatara made is known by a mark in it, and one of yours put there is not

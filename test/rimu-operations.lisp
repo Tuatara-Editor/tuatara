@@ -562,7 +562,7 @@ that follow: typed ahead, they would find the list as it was."
                           (declare (ignore function arguments))
                           (push (format nil "~a~%~a" question details) asked)
                           nil))
-    (unwind-protect (tuatara.defaults::trash-restore-question (list thing) '())
+    (unwind-protect (tuatara.defaults::trash-ask-restore (list thing) '())
       (sb-int:unencapsulate 'tuatara.defaults::y-or-n-p* 'noted))
     (is = 1 (length asked))
     (false (search (format nil "a~%b") (first asked)))
@@ -823,13 +823,13 @@ the .trashinfo's path. A .trashinfo there already is left as it is."
     (let ((paths (loop for name in '("a.txt" "b.txt" "c.txt")
                        collect (tuatara.io:native (put-file (namestring (here dir name)) name))))
           (listings 0) (told '()) (this-thread sb-thread:*current-thread*))
-      (sb-int:encapsulate 'tuatara.io:directory-names 'counted
+      (sb-int:encapsulate 'tuatara.defaults::identifiers-taken 'counted
                           (lambda (function &rest arguments)
                             (when (eq sb-thread:*current-thread* this-thread) (incf listings))
                             (apply function arguments)))
       (unwind-protect (tuatara.defaults::rename-paths-formatted paths (lambda (path) (declare (ignore path))
                                                                          (values "same" nil)))
-        (sb-int:unencapsulate 'tuatara.io:directory-names 'counted))
+        (sb-int:unencapsulate 'tuatara.defaults::identifiers-taken 'counted))
       (is = 1 listings)
       (is = 3 (count-if (lambda (name) (search "--same" name)) (mapcar #'file-namestring (uiop:directory-files dir))))
       (let ((more (loop for name in '("d.txt" "e.txt")
@@ -1511,9 +1511,11 @@ or with NIL as they are."
 
 (defun bsdtar-make (archive format &rest arguments)
   "Make ARCHIVE in bsdtar's FORMAT (zip, 7zip, iso9660, newc, pax) with
-ARGUMENTS as bsdtar -c takes them; what it said, as text, an error or not."
+ARGUMENTS as bsdtar -c takes them; what it said, as text, an error or not. It
+runs in the root directory: names an mtree list holds are compared with what
+the directory it runs in holds under them."
   (nth-value 1 (uiop:run-program (list* "bsdtar" "-c" "-f" (namestring archive) "--format" format arguments)
-                                 :error-output :string :ignore-error-status t)))
+                                 :directory "/" :error-output :string :ignore-error-status t)))
 
 (defun rar5-octets (entries)
   "A RAR 5 archive holding ENTRIES, each (NAME . TEXT), stored as they are, laid
@@ -1676,6 +1678,22 @@ installed. Work in the background sees 7-Zip as installed either way."
              (is eq :symlink (tuatara.io:path-kind (namestring (here dir "out/ln")) :follow nil))
              (is string= "private.txt" (tuatara.io:symlink-target (namestring (here dir "out/ln")))))
         (sb-posix:setenv "HOME" old 1)))))
+
+(define-test (rimu-operations archive-of-private-keys)
+  ;; the directory of your private keys, shown to no other program shut in, is packed and unpacked as any is
+  (with-operations-tree (dir)
+    (let ((home (namestring (here dir "home/"))) (keys (namestring (here dir "home/.ssh/"))))
+      (ensure-directories-exist keys)
+      (alexandria:write-string-into-file "a key" (concatenate 'string keys "id_test"))
+      (with-environment-variable ("HOME" home)
+        (false (tuatara.io:shown-place-p keys))
+        (tuatara.defaults::write-archive (list (concatenate 'string keys "id_test"))
+                                         (concatenate 'string keys "one.tar"))
+        (tuatara.defaults::write-archive (list keys) (namestring (here dir "keys.tar")))
+        (true (search "id_test" (tuatara.defaults::archive-listing (namestring (here dir "keys.tar")))))
+        (tuatara.defaults::extract-archive (namestring (here dir "keys.tar")) (concatenate 'string keys "again/"))
+        (is string= "a key" (uiop:read-file-string (concatenate 'string keys "again/.ssh/id_test")))
+        (false (tuatara.io:shown-place-p keys))))))
 
 (define-test (rimu-operations archive-of-a-link-keeps-its-own-time)
   ;; a link in an ordinary directory is packed as it lies there, with its own time, not the time of packing
@@ -2032,6 +2050,13 @@ to the locked zipcrypt one.")
       (false (tuatara.frontend.fake:fake-frame-showing f "secret"))
       (true (tuatara.frontend.fake:fake-frame-showing f "Extracted 1 archive to")))
     (is string= "alpha" (alexandria:read-file-into-string (here dir "locked-aes256/a.txt")))
+    ;; C-g at the password extracts nothing, and the archive is named
+    (uiop:delete-directory-tree (pathname (here dir "locked-aes256/")) :validate t)
+    (let ((f (ops-session dir (list "g f l o c k e d - a e s 2 5 6 . z i p RET Z C-j"
+                                    #'wait-for-rimu-operations :tick "s e c C-g")
+                          :width 300)))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Not extracted, as locked: locked-aes256.zip")))
+    (false (probe-file (here dir "locked-aes256/a.txt")))
     ;; whether one is locked is never looked into on the editor's thread
     (let ((threads '()) (editor sb-thread:*current-thread*))
       (sb-int:encapsulate 'tuatara.defaults::archive-locked-p 'thread-seen
@@ -2628,6 +2653,54 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
       (true made)
       (true (search "#+title: My note" (alexandria:read-file-into-string (here dir made)))))))
 
+(define-test (rimu-operations made-and-touched-away-from-the-editor)
+  ;; a file touched or made and a directory made are operations: done on a thread of their own, going on in the
+  ;; background when slow, what could not be done said
+  (with-operations-tree (dir)
+    (let ((threads '()) (editor-thread sb-thread:*current-thread*)
+          (functions '(tuatara.io:touch-path tuatara.io:write-new-file)))
+      (dolist (function functions)
+        (sb-int:encapsulate function 'noted
+                            (lambda (function &rest arguments)
+                              (push sb-thread:*current-thread* threads)
+                              (apply function arguments))))
+      (unwind-protect
+           (let ((f (ops-session dir "a a . t x t RET a n e w RET" :width 300)))
+             (true (tuatara.frontend.fake:fake-frame-showing f "opens it")))
+        (dolist (function functions) (sb-int:unencapsulate function 'noted)))
+      (is = 2 (length threads))
+      (false (member editor-thread threads)))
+    ;; slow: said to go on, and done once it is
+    (let ((release (sb-thread:make-semaphore)) (tuatara.defaults::*save-wait* 0) (going nil))
+      (sb-int:encapsulate 'tuatara.io:write-new-file 'held
+                          (lambda (function &rest arguments)
+                            (sb-thread:wait-on-semaphore release :timeout 10)
+                            (apply function arguments)))
+      (unwind-protect
+           (let ((f (rimu-session dir (list "a s l o w RET"
+                                            (lambda ()
+                                              (setf going (tuatara.command:editor-message tuatara.command:*editor*))
+                                              (sb-thread:signal-semaphore release))
+                                            (session-awaited (lambda (f)
+                                                               (tuatara.frontend.fake:fake-frame-showing f "Made"))))
+                                  :width 300)))
+             (true (search "Making 1" going))
+             (true (tuatara.frontend.fake:fake-frame-showing f "slow"))
+             (true (probe-file (here dir "slow"))))
+        (sb-int:unencapsulate 'tuatara.io:write-new-file 'held)))
+    ;; a directory, those above it made too; one there already is said
+    (let ((f (ops-session dir "+ o n e / t w o RET" :width 300)))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Made "))
+      (true (uiop:directory-exists-p (here dir "one/two/"))))
+    (let ((f (ops-session dir "+ s u b C-j" :width 300)))
+      (true (tuatara.frontend.fake:fake-frame-showing f "sub is there already")))
+    ;; what cannot be done says why
+    (sb-posix:chmod (namestring dir) #o500)
+    (unwind-protect
+         (let ((f (ops-session dir "a r e f u s e d RET" :width 300)))
+           (true (tuatara.frontend.fake:fake-frame-showing f "Not made: refused: ")))
+      (sb-posix:chmod (namestring dir) #o700))))
+
 (define-test (rimu-operations tests-see-no-real-trash)
   ;; the tests' trashes are their own: neither the home one nor a drive's (a USB stick's)
   (with-operations-tree (dir)
@@ -3216,7 +3289,9 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
     (let* ((downloads (ensure-directories-exist (here dir "downloads/")))
            (tuatara-user:*untrusted-directories* (list (namestring downloads))))
       (flet ((work (verb from to)
-               (tuatara.defaults::rimu-work verb (cons (namestring from) (namestring to)) (list nil)))
+               (if (eq verb :archive-of-two)
+                   (tuatara.defaults::write-archive (mapcar #'namestring from) (namestring to))
+                   (tuatara.defaults::rimu-work verb (cons (namestring from) (namestring to)) (list nil))))
              (untrusted (path) (tuatara.defaults::untrusted-path-p (namestring path)))
              (trusted-project (path) (tuatara.defaults::project-trusted-p (namestring path))))
         (ensure-directories-exist (here downloads "repo/.git/"))
@@ -3248,6 +3323,11 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
         (alexandria:write-string-into-file "words" (here downloads "note.txt"))
         (work :move (here downloads "note.txt") (here dir "note.txt"))
         (true (untrusted (here dir "note.txt")))
+        ;; packed with something of your own, and unpacked again
+        (work :archive-of-two (list (here dir "sub/c.txt") (here dir "copied/.gitattributes")) (here dir "both.zip"))
+        (true (untrusted (here dir "both.zip")))
+        (work :extract (here dir "both.zip") (here dir "again/"))
+        (true (untrusted (here dir "again/")))
         ;; a copy of what is trusted stays trusted
         (ensure-directories-exist (here dir "plain/"))
         (work :copy (here dir "sub") (here dir "plain/sub"))
@@ -3532,7 +3612,7 @@ in. Returns the operation and what was said."
 (define-test (rimu-operations evidence-looked-at-in-the-background)
   ;; whether an operation would write in an evidence directory is found on the job's thread, not the editor's
   (let ((job nil))
-    (let ((thread (thread-of-call 'tuatara.defaults::evidence-refusal
+    (let ((thread (thread-of-call 'tuatara.defaults::evidence-writing-refused
                                   (lambda ()
                                     (setf job (tuatara.defaults::rimu-start-operation
                                                :copy (list (cons "/nonexistent/a" "/nonexistent/b")) nil))))))

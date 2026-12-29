@@ -1,12 +1,13 @@
-;;;; lisp/modes/more-languages-programming.lisp --- Modes for the programming languages Helix knows.
+;;;; lisp/modes/more-languages-programming.lisp --- Modes for the programming languages.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; Each language is parsed with the grammar and coloured, indented and
-;;;; selected by the rules Helix uses for it (syntax/), in a major mode named as
-;;;; the one Emacs or its best-known package edits it with. A file type or a
-;;;; #! program another mode already claims stays that mode's.
+;;;; selected by its rules in syntax/, taken from Helix, in a major mode of
+;;;; the name it is usually edited under. A file type or a #! program another
+;;;; mode already claims stays that mode's.
 ;;;;
-;;;; Written by tools/languages/generate.py: change that, not this file.
+;;;; Written by tools/languages/generate.py from tools/languages/languages.toml:
+;;;; change that, not this file.
 
 (in-package #:tuatara.defaults)
 

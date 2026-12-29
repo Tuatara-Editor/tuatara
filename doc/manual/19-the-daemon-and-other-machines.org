@@ -49,7 +49,9 @@ reads what you type in a terminal.
 - =tuatara --client --gui= shows the daemon in a window of its own instead of
   in the terminal. The client draws that window itself, with the graphics card
   as =*gui-renderer*= says, just as plain =tuatara --gui= does. ~M-x
-  self-check~ in it measures each way of drawing on the client's machine.
+  self-check~ in it measures each way of drawing. A client of a daemon on
+  another machine measures none, since each measuring opens a window on your
+  desktop.
 - =tuatara --stop= stops the daemon. It asks nothing; it writes the changes
   you have not saved as auto-saved copies first, as described under
   "Stopping the daemon" below. It ends by saying =tuatara: The daemon NAME
@@ -75,7 +77,9 @@ A /client/ is one screen showing the daemon, with a frame of its own and
 buffers of its own. When you close a client, its buffers stay in the daemon.
 Another client can take them up. A client started while the daemon is still
 starting waits for it and says so. One that is greeted while the daemon stops
-is told =The daemon is stopping=.
+is told =The daemon is stopping=. One that a busy daemon gives no window within
+a minute is let go: it says so and ends with exit code 1, and nothing it asked
+for is opened. Start it again once the daemon is free.
 
 *** Names for several daemons
 
@@ -157,12 +161,30 @@ belong to nobody, such as =*Messages*=. ~C-x C-b~ shows the list of chapter 8
 with a section for each client in place of the sections for projects, so you
 can see what each screen has open.
 
-A buffer you open or make in a client is that client's. The buffers the daemon
-had before its first client came, such as its =*lisp-scratch*= and
-=*org-scratch*=, are every client's and stay so. You can show them in any
-client, and they stay in the group =Every client's=. Each client starts on a
-scratch buffer of its own instead, numbered when the name is taken
-(=*lisp-scratch*<2>=), and ~M-x org-scratch~ in a client shows its own
+A buffer you open or make in a client is that client's. So is one a command
+makes for you, such as a report that comes when work in the background is done,
+in whichever window it shows, or in none. A buffer of another client's that you
+show in yours is then both's, but one you only pass over, in a list with a
+preview beside it or while choosing with ~C-x b~, stays whose it was. When a
+client closes before its work is done, what the work makes goes to that
+client's group, and to whoever takes the group up. It opens in no other
+client's window. Text it decrypts is closed at once.
+
+A question such work has left to ask is never asked in another client. Once
+somebody has taken the group up, it is asked there. Until then it is given up at
+once, as ~C-g~ would do, so nothing is written over, signed or extracted that
+you did not agree to. A line in the client worked in says so, and =*Messages*=
+keeps it. The ended group has it too, in =*Not done for client 1*=, with what
+was left undone. The question itself is left out of the line when a password was
+being asked for. A block you decrypt in place (~M-x gpg-decrypt-region~) stays
+encrypted when the client closes before gpg is done, and your other changes to
+the buffer stay as they are.
+
+The buffers the daemon had before its first client came, such as its
+=*lisp-scratch*= and =*org-scratch*=, are every client's and stay so. You can
+show them in any client, and they stay in the group =Every client's=. Each
+client starts on a scratch buffer of its own instead, numbered when the name is
+taken (=*lisp-scratch*<2>=), and ~M-x org-scratch~ in a client shows its own
 =*org-scratch*=, made for it the first time.
 
 Figure 19.1 shows the list in a client that was started at two o'clock, with
@@ -240,6 +262,11 @@ who opened them. One with changes not saved is asked about first:
 save is refused, the client stays; when it goes on in the background, the
 client closes once it is done.
 
+What Tuatara says to every client, in =*Messages*=, in the debug log and in the
+words of =tuatara --stop=, counts encrypted files where it tells of several, as
+in "notes.txt and 2 encrypted files", and does not name them. A message about
+one file at a time, such as =Saving diary.gpg=, does name it.
+
 *** Commands and settings for clients
 
 #+table: commands buffers-keep-client
@@ -286,23 +313,33 @@ changes not saved as auto-saved copies, as the auto-save setting of chapter 8
 allows, and then stops the daemon. When some change has no copy, as in a new
 buffer, an encrypted file or a file opened safely, or because a copy could not
 be written, the daemon goes on. The terminal says which buffers hold such
-changes. Stop the daemon from a client with ~C-x C-d~ then.
-When the system itself asks the daemon to end, as at logout, there is also no
-one to ask. It writes its auto-saved copies first, then waits for saves already
-begun, up to thirty seconds for both, or a little longer when the copies are
-slow to write.
+changes. Stop the daemon from a client with ~C-x C-d~ then. When the system
+itself asks the daemon to end, as at logout, there is also no one to ask. It
+writes its auto-saved copies first, then waits for the saves you asked for, one
+that still waits for its text to be laid out made with the text as it stands,
+and for files on their way to other machines, up to 22 seconds in all. A save
+that would ask something is not made.
 
 A command still waiting for something, such as a look for evidence (chapter 13),
 is given up in both cases: what it was to write is not written.
 
-A daemon told to stop always ends. If the system asked it and it is too busy to
-hear that, the auto-saved copies are written without waiting for it, as chapter
-8 tells. If it has not ended in 60 seconds, the daemon is ended all the same, so
-that a new daemon of that name can start. Before it goes, it writes in its log
-(=~/.cache/tuatara/daemon-NAME.log=) which threads were running and the calls
-its editor was waiting in. The log names functions only, never what they were
-given. Read it when a daemon seems to have stopped late. What Tuatara writes
-there begins with the time, as in =*Messages*=.
+A daemon can be too busy to answer =tuatara --stop=. After a minute the terminal
+then says that the daemon still runs and stops once it is free, and the exit
+code is 1. The stop stands from the moment the daemon has it, also when you
+close that terminal before, and is done with the same care for changes not
+saved. When some change has no copy by then, the daemon goes on and the stop is
+dropped. The client you used last and =*Messages*= say which buffers hold such
+changes. Ask again with =tuatara --stop=, or press ~C-x C-d~ in a client.
+
+A daemon that has begun to stop always ends, and so does one the system asked to
+end. If the system asked it and it is too busy to hear that, the auto-saved
+copies are written without waiting for it, as chapter 8 tells. Within 40 seconds
+the daemon is ended all the same, so that a new daemon of that name can start.
+Before it goes, it writes in its log (=~/.cache/tuatara/daemon-NAME.log=) what
+was not done, which threads were running and the calls its editor was waiting
+in. The log names functions only, never what they were given. Read it when a
+daemon seems to have stopped late. What Tuatara writes there begins with the
+time, as in =*Messages*=.
 
 ** Sessions for each client
 

@@ -223,12 +223,22 @@ and for the client's reading thread to end.")
   "True when round number ROUND goes over a real socket (OVER-A-SOCKET), one round in fifty."
   (zerop (mod round 50)))
 
-(defun over-a-socket (octets side descriptor with-hello)
+(defun ended-of-itself-p (remote)
+  "True when the connection of REMOTE, a remote frontend, ends within
+*SOCKET-WAIT* seconds with nothing taken from it, and its two threads with it."
+  (tuatara.runtime:wait-until (lambda ()
+                                (and (tuatara.frontend::remote-ended remote)
+                                     (not (sb-thread:thread-alive-p (tuatara.frontend::remote-reader remote)))
+                                     (not (sb-thread:thread-alive-p (tuatara.frontend::remote-writer remote)))))
+                              *socket-wait*))
+
+(defun over-a-socket (octets side descriptor with-hello framed)
   "Send OCTETS, spoilt, after a good hello, to a remote frontend (SIDE
 :EDITOR) or a client (:CLIENT) with its threads, DESCRIPTOR (an open pipe's
 end, or NIL) passed with them, or WITH-HELLO with the hello; true when its
 connection ended, or the hello was refused, within *SOCKET-WAIT* seconds of
-each of its steps."
+each of its steps. A frontend FRAMED has a frame, and the editor must then be
+told that the client went; one without is a client the editor has not come to."
   (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
     (let ((box (tuatara.frontend:make-outbox)) (vector (coerce octets 'tuatara.text:octets)))
       (when (and descriptor with-hello)
@@ -248,11 +258,14 @@ each of its steps."
                                    (tuatara.frontend:remote-refused () (sb-posix:close mine) nil))))
                      (or (null remote)
                          (progn
+                           (when framed (setf (tuatara.frontend:frontend-frame remote) :a-frame))
                            (send)
-                           (prog1 (loop for event = (tuatara.frontend:queue-pop
-                                                     (tuatara.frontend:frontend-queue remote) *socket-wait*)
-                                        while event
-                                        thereis (eq (tuatara.frontend:event-kind event) :detached))
+                           (prog1 (and (ended-of-itself-p remote)
+                                       (or (not framed)
+                                           (loop for event = (tuatara.frontend:queue-pop
+                                                              (tuatara.frontend:frontend-queue remote) 0)
+                                                 while event
+                                                 thereis (eq (tuatara.frontend:event-kind event) :detached))))
                              (tuatara.frontend:frontend-stop remote))))))
                  (let* ((local (tuatara.frontend.fake:make-fake-frontend))
                         (maker (sb-thread:make-thread (lambda ()
@@ -282,16 +295,19 @@ each of its steps."
   "How many descriptors this process has open."
   (length (directory "/proc/self/fd/*" :resolve-symlinks nil)))
 
-(defun peer-editor-frontend (&key (width 80) (height 24))
-  "A remote frontend and the client's end of its socket, the client's hello
-and screen said by hand: two values."
+(defun peer-editor-frontend (&key (width 80) (height 24) (frame :a-frame))
+  "A remote frontend painting FRAME, by default a keyword standing for one, and
+the client's end of its socket, the client's hello and screen said by hand: two
+values. With FRAME NIL it is a client the editor has not come to."
   (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
     (let ((box (tuatara.frontend:make-outbox)))
       (tuatara.frontend::put-hello box)
       (tuatara.frontend::put-facts-message
        box (tuatara.frontend.fake:make-fake-frontend :width width :height height :cell-pixels '(8 16)) :attach)
       (tuatara.frontend:send-outbox theirs box 5)
-      (values (tuatara.frontend:make-remote-frontend mine) theirs))))
+      (let ((remote (tuatara.frontend:make-remote-frontend mine)))
+        (setf (tuatara.frontend:frontend-frame remote) frame)
+        (values remote theirs)))))
 
 (defun send-events (fd events)
   "Send EVENTS over FD as a client does, a paste in pieces; true when all were sent."
@@ -352,6 +368,19 @@ connected and keeps at most +MOST-PICTURES+, else what went wrong."
         (cond ((> read (1+ tuatara.frontend::+most-waiting-events+)) (format nil "~d events read ahead" read))
               ((> (tuatara.runtime:seconds-since began) 5) "the frontend took more than 5 s to stop"))))))
 
+(defun gone-in-a-flood ()
+  "A client that sends more events than are read ahead and goes, first one the
+editor has given no frame, then one it takes nothing from: NIL when the
+connection ends each time, else what went wrong."
+  (loop for frame in '(nil :a-frame)
+        thereis (multiple-value-bind (remote theirs) (peer-editor-frontend :frame frame)
+                  (let ((key (tuatara.frontend:make-event :key :key (tuatara.frontend:make-key #\g))))
+                    (send-events theirs (make-list (+ 1100 (pick 1500)) :initial-element key))
+                    (sb-posix:close theirs)
+                    (prog1 (unless (ended-of-itself-p remote)
+                             (format nil "a client gone in a flood, its frame ~s, kept its connection" frame))
+                      (tuatara.frontend:frontend-stop remote))))))
+
 (defun editor-busy ()
   "An editor that takes no event for over two seconds while a client types:
 NIL when the connection survives and every event comes once it takes them,
@@ -375,7 +404,7 @@ else what went wrong."
   "An editor session whose one screen is a client's, given sizes, mouse
 places and closings at their bounds, then left: NIL when it ends so, else
 what went wrong."
-  (multiple-value-bind (remote theirs) (peer-editor-frontend)
+  (multiple-value-bind (remote theirs) (peer-editor-frontend :frame nil)
     (let ((draining (sb-thread:make-thread
                      (lambda ()
                        (let ((octets (tuatara.text:make-octets 65536)))
@@ -541,8 +570,8 @@ refused as it should be and leaves no descriptor open, else what went wrong."
   (loop for (outcome . keys) in *hostile-attaches*
         thereis (hostile-attach outcome keys)))
 
-(defparameter *hostile-rounds* (list #'paste-past-the-most #'more-pictures-than-kept #'flood #'editor-busy
-                                     #'editor-at-the-bounds #'hostile-attaches)
+(defparameter *hostile-rounds* (list #'paste-past-the-most #'more-pictures-than-kept #'flood #'gone-in-a-flood
+                                     #'editor-busy #'editor-at-the-bounds #'hostile-attaches)
   "The hostile but well-made rounds, run in turn.")
 
 ;;; The run
@@ -559,7 +588,7 @@ refused as it should be and leaves no descriptor open, else what went wrong."
          (multiple-value-bind (in out) (if (zerop (pick 3)) (sb-posix:pipe) (values nil nil))
            (incf sockets)
            (unwind-protect
-                (unless (over-a-socket octets side out (and out (zerop (pick 2))))
+                (unless (over-a-socket octets side out (and out (zerop (pick 2))) (evenp sockets))
                   (error "its connection did not end"))
              (when in (sb-posix:close in) (sb-posix:close out))))
          (read-as octets side)))

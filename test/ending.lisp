@@ -196,11 +196,30 @@ after a buffer of it has changes not saved."
           (try "with work in the background" sb-unix:sigterm "" #'kept
                (changes-shown-form '(tuatara.defaults::work-later nil "sleeping" (lambda () (sleep 100)) #'identity
                                      :at-exit :stop)))
+          (try "with a report to file" sb-unix:sigterm ""
+               (lambda (words code copy text)
+                 (kept words code copy text)
+                 (let ((report (merge-pathnames (format nil "e~d/report" count) dir)))
+                   (is equal "filed" (and (probe-file report) (file-text report)) "~a" words)))
+               (changes-shown-form
+                `(progn
+                   (defmethod tuatara.runtime:job-at-exit ((job tuatara.defaults::later-job)) :finish)
+                   (tuatara.defaults::work-later
+                    nil "filing"
+                    (lambda ()
+                      ;; only when it is told to stop, not when its thread is ended with the program
+                      (handler-case (loop (tuatara.runtime:job-check-stop) (sleep 1/20))
+                        (tuatara.runtime:job-stopped ()
+                          (sleep 1)
+                          (alexandria:write-string-into-file
+                           "filed" ,(namestring (merge-pathnames (format nil "e~d/report" (1+ count)) dir))))))
+                    #'identity))))
           (try "stuck" sb-unix:sigterm ""
                (lambda (words code copy text)
                  (is eql 1 code "~a" words)
                  (is equal "text kept" copy "~a" words)
-                 (true (search "could not be heard: 1 buffer with changes auto-saved" text) "~a: said ~s" words text))
+                 (true (search "could not be heard: 1 buffer with changes auto-saved" text) "~a: said ~s" words text)
+                 (true (search "ran out of time and is ended" text) "~a: said ~s" words text))
                '(setf tuatara.defaults::*unheard-seconds* 1 tuatara.defaults::*leaving-seconds* 6)
                (changes-shown-form '(sb-thread:wait-on-semaphore (sb-thread:make-semaphore))))
           (try "not copied" sb-unix:sigterm ""
@@ -724,13 +743,14 @@ its terminal lent to a pinentry, ends well by SIGTERM."
     (with-environment-variable ("GNUPGHOME" gnupg)
       (unwind-protect
            (progn
-             (uiop:run-program (list (tuatara.defaults::gpg-path) "--batch" "--pinentry-mode" "loopback"
+             (uiop:run-program (list (tuatara.defaults::gpg-path) "--homedir" gnupg "--batch" "--pinentry-mode" "loopback"
                                      "--passphrase" "kea" "--output" secret
                                      "-c" (put-file (concatenate 'string place "s") "secret"))
                                :ignore-error-status t :error-output nil)
              (true (probe-file secret) "~a: encrypted" words)
              ;; the passphrase just given is not kept
-             (uiop:run-program (list (tuatara.defaults::gpgconf-path) "--kill" "all") :ignore-error-status t)
+             (uiop:run-program (list (tuatara.defaults::gpgconf-path) "--homedir" gnupg "--kill" "all")
+                               :ignore-error-status t)
              (let ((editor (start-client-in-terminal
                             image place options
                             `((setf tuatara-user:*gpg-passphrase-from* :terminal)
@@ -756,7 +776,8 @@ its terminal lent to a pinentry, ends well by SIGTERM."
                    (true (< (/ (- (get-internal-real-time) began) internal-time-units-per-second) 10)
                          "~a: at once" words)))))
         (dolist (what '("--kill" "--remove-socketdir"))
-          (uiop:run-program (list* (tuatara.defaults::gpgconf-path) what (when (string= what "--kill") '("all")))
+          (uiop:run-program (list* (tuatara.defaults::gpgconf-path) "--homedir" gnupg what
+                                   (when (string= what "--kill") '("all")))
                             :ignore-error-status t))))))
 
 (defun terminal-closed (editor)
@@ -809,6 +830,97 @@ of its auto-saved copy, and the errors of its log."
     (is equal '(1 t) (ended "/dev/full" 0))
     (is equal '(3 t) (ended "/dev/full" 3))
     (is equal '(0 nil) (ended "/dev/null" 0))))
+
+(define-test (ending every-question-is-given-up-as-the-editor-ends)
+  ;; whatever asks: given up at once with the keys that would answer it typed already; asked as ever before
+  (flet ((asked (ending)
+           (let ((answers '()))
+             (loop for (ask . keys) in `((,(lambda () (tuatara.command:read-string "Name: ")) . "a RET")
+                                         (,(lambda () (tuatara.command:read-password "Passphrase: ")) . "a RET")
+                                         (,(lambda () (tuatara.command:yes-or-no-p* "Write it?")) . "y e s RET")
+                                         (,(lambda () (tuatara.command:y-or-n-p* "Stop it?")) . "y")
+                                         (,(lambda () (tuatara.command:read-key "A key: ")) . "y"))
+                   do (auto-save-session
+                       (list (let ((ask ask))
+                               (lambda ()
+                                 (push (handler-case (let ((tuatara.command:*ending-under-way* ending))
+                                                       (and (funcall ask) t))
+                                         (tuatara.runtime:quit () :given-up))
+                                       answers)))
+                             keys)))
+             answers)))
+    (is equal '(t t t t t) (asked nil))
+    (is equal '(:given-up :given-up :given-up :given-up :given-up) (asked t))))
+
+(define-test (ending copies-leave-time-for-the-saves)
+  ;; at a closed terminal the copies get half of the time for copies and saves at most, less when little is left of
+  ;; the whole; as long as ever while there is no time to end by
+  (let ((given '()) (tuatara.defaults::*changes-answered-for* nil))
+    (flet ((given-with (left)
+             (let ((tuatara.defaults::*editor-end* (and left (tuatara.defaults::make-editor-end))))
+               (with-functions-replaced ((tuatara.defaults::guard-leaving
+                                          (lambda (end &rest rest)
+                                            (declare (ignore rest))
+                                            (setf (tuatara.defaults::editor-end-until end)
+                                                  (tuatara.runtime:deadline-in left))))
+                                         (tuatara.defaults::auto-save-at-exit
+                                          (lambda (editor &key seconds)
+                                            (declare (ignore editor))
+                                            (push seconds given)
+                                            '()))
+                                         (tuatara.defaults::end-saves-unasked (constantly nil))
+                                         (tuatara.defaults::say-changes-lost (constantly nil)))
+                 (tuatara.defaults::changes-at-exit nil)
+                 (first given)))))
+      (is = 11 (given-with 35))
+      (true (<= 1 (given-with 10) 2))
+      (is = 1/2 (given-with 3))
+      (is eql tuatara.defaults::*auto-save-wait* (given-with nil)))))
+
+(define-test (ending nothing-asked-from-a-thread-is-waited-for-as-the-editor-ends)
+  ;; what ssh asks, or any thread, gives NIL at once: no one will answer
+  (with-functions-replaced ((tuatara.command:defer-action (constantly nil)))
+    (let* ((end (tuatara.defaults::make-editor-end)) (before tuatara.defaults::*editor-end*)
+           (thread nil))
+      (setf (tuatara.defaults::editor-end-begun end) t)
+      (unwind-protect
+           (progn
+             ;; for every thread
+             (setf (sb-ext:symbol-global-value 'tuatara.defaults::*editor-end*) end
+                   thread (sb-thread:make-thread
+                           (lambda ()
+                             (let ((tuatara.command::*running-editor* (cons nil (sb-thread:main-thread))))
+                               (list :gave (tuatara.defaults::ask-on-editor (constantly :answer)))))))
+             (is equal '(:gave nil) (sb-thread:join-thread thread :timeout 5 :default :still-waiting)))
+        (setf (sb-ext:symbol-global-value 'tuatara.defaults::*editor-end*) before)
+        (ignore-errors (sb-thread:terminate-thread thread))))))
+
+(define-test (ending an-exit-function-cannot-ask)
+  ;; its question is given up with no key read for it, and those after it run
+  (let* ((ran '())
+         (tuatara.command:*exit-functions*
+           (list (lambda (editor)
+                   (declare (ignore editor))
+                   (setf ran '())
+                   (tuatara.command:y-or-n-p* "Leave this?")
+                   (push :answered ran))
+                 (lambda (editor) (declare (ignore editor)) (push :last ran)))))
+    (sb-int:encapsulate 'tuatara.frontend:frontend-read-event 'noted
+                        (lambda (read frontend) (push :read ran) (funcall read frontend)))
+    (unwind-protect (tuatara.command:run-editor (tuatara.frontend.fake:make-fake-frontend :width 80 :height 10))
+      (sb-int:unencapsulate 'tuatara.frontend:frontend-read-event 'noted))
+    (is equal '(:last) ran)))
+
+(define-test (ending cut-short-says-what-is-not-done)
+  ;; what the editor was at, and the saves that still ran, one of another machine's file told apart
+  (let ((end (tuatara.defaults::make-editor-end)) (tuatara.defaults::*daemon* nil))
+    (is string= "Tuatara ran out of time and is ended; what follows that is not done"
+        (tuatara.defaults::time-up-words end))
+    (let ((tuatara.defaults::*editor-end* end)) (tuatara.defaults::note-ending "waiting for the saves"))
+    (with-functions-replaced ((tuatara.defaults::saves-running-words (constantly "a.txt")))
+      (is string= (format nil "Tuatara ran out of time and is ended while waiting for the saves; what follows that is ~
+                               not done. Cut short: a.txt")
+          (tuatara.defaults::time-up-words end)))))
 
 (define-test (ending terminal-refused-when-it-cannot-show)
   ;; a terminal whose type is not set, not known here, or that cannot move its cursor: exit code 2, and what to do

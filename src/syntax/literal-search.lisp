@@ -139,11 +139,6 @@ matches only a byte standing on its own, never one inside a character."
       byte
       (tuatara.text:rope-next-boundary rope (tuatara.text:rope-previous-boundary rope byte))))
 
-(defun literal-scanner (string case-fold)
-  "A scanner for STRING's text, nothing in it special, ignoring case when
-CASE-FOLD (COMPILE-REGEX)."
-  (compile-regex (cl-ppcre:quote-meta-chars string) :case-fold case-fold))
-
 (defun lazy-literal-scanner (string)
   "A function of no arguments giving the scanner for STRING's text ignoring
 case (LITERAL-SCANNER), made the first time it is asked for and kept, so that

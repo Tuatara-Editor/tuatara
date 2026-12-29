@@ -226,16 +226,6 @@ RRGGBB: the light theme's text colour (*LIGHT-THEME*); NIL when that has none."
 the PDF measures its box, holding none of what it hides."
   (office-words (make-string n :initial-element #\n) :bar t))
 
-(defun office-special-strings (string)
-  "STRING with Org's special strings as the characters they stand for: --- a
-long dash, -- a short one, ... an ellipsis, \\- a place to break a word."
-  (if (org-export-option "-")
-      (let* ((s (cl-ppcre:regex-replace-all "---" string (string (code-char #x2014))))
-             (s (cl-ppcre:regex-replace-all "--" s (string (code-char #x2013))))
-             (s (cl-ppcre:regex-replace-all "\\.\\.\\." s (string (code-char #x2026)))))
-        (cl-ppcre:regex-replace-all "\\\\-" s (string (code-char #xAD))))
-      string))
-
 (defvar *office-keep-lines* nil
   "True while the text written keeps its lines, as a verse's does.")
 
@@ -245,7 +235,7 @@ end, with the spaces around it, one space, as a paragraph's lines are joined,
 or kept with *OFFICE-KEEP-LINES*; each straight quote as the mark for it
 \(EXPORT-SMART-QUOTES)."
   (let ((text (if *office-keep-lines* text (cl-ppcre:regex-replace-all "[ \\t]*\\n[ \\t]*" text " "))))
-    (office-words (office-special-strings (export-smart-quotes text)))))
+    (office-words (org-special-strings (export-smart-quotes text)))))
 
 ;;; Objects: the text of a paragraph, a cell, a headline
 

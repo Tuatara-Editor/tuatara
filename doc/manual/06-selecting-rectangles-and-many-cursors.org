@@ -163,7 +163,7 @@ states.
 | none  | ~M-@~                      | =mark-word=            | Sets the mark at the end of the next word. Again, one word more. |
 | none  | ~M-h~                      | =mark-paragraph=       | Selects the paragraph. Again, the next one too. |
 | none  | ~C-M-SPC~, ~C-M-@~         | =mark-sexp=            | Sets the mark after the next bracketed expression. |
-| none  | ~M-x mark-end-of-sentence~ | =mark-end-of-sentence= | Sets the mark at the end of the sentence. A number sets it that many sentences on. |
+| none  | ~M-x mark-end-of-sentence~ | =mark-end-of-sentence= | Sets the mark at the end of the sentence. A number sets it that many sentences on. Again, or with text selected, it moves the mark on. |
 | none  | ~M-x mark-defun~           | =mark-defun=           | Selects the definition the cursor is in, in a file of code. |
 
 #+table: commands mark-word mark-paragraph mark-sexp mark-end-of-sentence mark-defun push-mark-command pop-to-mark-command pop-global-mark

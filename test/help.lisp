@@ -385,6 +385,19 @@
     (let ((buffer (tuatara.buffer:find-buffer "kea")))
       (when buffer (tuatara.buffer:kill-buffer buffer)))))
 
+(define-test (help key-hints-follow-what-may-run)
+  ;; the same keys typed again after something changed what may run: those whose commands cannot run now are dimmed
+  (let ((seen '()) (refused nil))
+    (flet ((look () (push (nth-value 1 (tuatara.command::key-hint-entries tuatara.command:*editor*)) seen)))
+      (let ((tuatara.defaults::*command-refusal-functions*
+              (list (lambda (command buffer) (declare (ignore command buffer)) (and refused "not now")))))
+        (run-keys (list "C-x" #'look "C-g" (lambda () (setf refused t)) "C-x" #'look #'look
+                        (lambda () (setf refused nil)) "C-g")
+                  :text "tui")))
+    (destructuring-bind (again after before) seen
+      (true (> (length after) (length before)) "~s after ~s" after before)
+      (is eq after again "kept while the keys wait"))))
+
 (define-test (help prefix-keys-leave-the-echo)
   ;; C-x C-h shows its keys in *Help*, the echo row no longer saying C-x-
   (multiple-value-bind (f editor) (run-keys "C-x C-h" :text "" :width 100 :height 30)
@@ -425,19 +438,98 @@
         (true (member "  *a-setting*        t" lines :test #'string=))
         (true (search "C-x C-f opens a file." (tuatara.buffer:buffer-string help)))))))
 
+(defvar *shown-probe* nil
+  "A variable the tests of values shown give a value.")
+
 (define-test (help variable-value-cut-short)
   ;; a variable holding a great deal is shown cut short, said so, never printed whole
-  (let ((text (tuatara.defaults::variable-value-text (loop repeat 100000 collect (make-string 100
-                                                                                              :initial-element #\x)))))
+  (let* ((*shown-probe* (loop repeat 100000 collect (make-string 100 :initial-element #\x)))
+         (text (tuatara.defaults::variable-value-text '*shown-probe*)))
     (true (<= (length text) (+ tuatara.defaults::*variable-value-shown* 20)))
     (true (search "(cut short)" text)))
-  (is string= "(1 2 3)" (tuatara.defaults::variable-value-text (list 1 2 3))))
+  (let ((*shown-probe* (list 1 2 3)))
+    (is string= "(1 2 3)" (tuatara.defaults::variable-value-text '*shown-probe*))))
+
+(define-test (help secret-variable-never-shown)
+  ;; a variable marked secret: help and the box beside completions say only whether it is set, and the
+  ;; debug log leaves out the texts it holds, a call cut short in the middle of one too
+  (let* ((tuatara.runtime::*secret-variables* '())
+         (secret "tok\"en-of-the-post")
+         (*shown-probe* (list (cons "host" secret))))
+    (flet ((described ()
+             (tuatara.defaults::pieces-text (tuatara.defaults::describe-variable-pieces '*shown-probe*)))
+           (logged (text)
+             (let ((tuatara.runtime:*debug-reports* (sb-concurrency:make-queue)) (tuatara.runtime::*debug-log-path* nil)
+                   (tuatara.runtime::*debug-log-stream* (make-string-output-stream)))
+               (tuatara.runtime::queue-debug-report :error text)
+               (list (fourth (sb-concurrency:dequeue tuatara.runtime:*debug-reports*))
+                     (get-output-stream-string tuatara.runtime::*debug-log-stream*)))))
+      (true (search "en-of-the-post" (described)))
+      (is eq '*shown-probe* (tuatara:mark-secret '*shown-probe*))
+      (true (search "Value: (secret, set)" (described)))
+      (true (search "= (secret, set)" (tuatara.defaults::lisp-name-documentation '*shown-probe*)))
+      (dolist (text (list (format nil "sent ~a off" secret) (format nil "called with ~s" secret)))
+        (dolist (kept (logged text))
+          (false (search "en-of-the-post" kept) "~s" kept)
+          (true (search "(secret)" kept) "~s" kept)))
+      (is equal "nothing to hide" (first (logged "nothing to hide")))
+      (let ((*shown-probe* (make-string 400 :initial-element #\q)))
+        (labels ((given (text) (prog1 (tuatara.runtime:backtrace-lines) (length text))))
+          (declare (notinline given))
+          (false (some (lambda (line) (search "qqqq" line)) (given *shown-probe*)))))
+      (let ((*shown-probe* nil))
+        (true (search "Value: (secret, not set)" (described)))))))
+
+(define-test (help secret-not-in-an-errors-words)
+  ;; an error that holds the value of a variable marked secret is told without it, a secret of several lines too, in
+  ;; the echo area, the debug log and the report on the init file; a text under eight characters is not looked for
+  (let ((tuatara.runtime::*secret-variables* '()))
+    (tuatara:mark-secret '*shown-probe*)
+    (flet ((told (secret &optional (control "no ~a here"))
+             (let* ((*shown-probe* secret)
+                    (failure (make-condition 'simple-error :format-control control :format-arguments (list secret))))
+               (list (tuatara.runtime:failure-words failure :said t)
+                     (tuatara.runtime:failure-words failure)
+                     (tuatara.defaults::init-form-failure-words failure)
+                     (tuatara.defaults::init-form-failure-words (princ-to-string failure))))))
+      (dolist (secret (list "sesame-open" "two  spaces  in it"
+                            (format nil "-----BEGIN KEY-----~%bGluZSBvbmU~%bGluZSB0d28~%-----END KEY-----")))
+        (dolist (words (append (told secret) (told secret "no ~s here")))
+          (true (search "(secret)" words) "~s" words)
+          (dolist (part '("sesame" "spaces" "bGlu" "KEY"))
+            (false (search part words) "~s" words))))
+      (dolist (words (told "reading"))
+        (is string= "no reading here" words))
+      ;; a value of the wrong type says itself
+      (let* ((*shown-probe* "sesame-open")
+             (failure (make-condition 'type-error :datum *shown-probe* :expected-type 'integer))
+             (words (tuatara.runtime:failure-words failure :said t)))
+        (true (search "(secret)" words) "~s" words)
+        (false (search "sesame" words) "~s" words)))
+    ;; a package the package manager looks for in the init file, its load-package failing as it is evaluated
+    (with-test-directory (dir)
+      (let* ((*shown-probe* "sesame-open")
+             (form "(load-package \"scan-probe\" :source (error \"no ~a here\" tuatara.tests::*shown-probe*))")
+             (file (namestring (put-file (merge-pathnames "init.lisp" dir) form)))
+             (outcome (fourth (first (tuatara.packages::scan-init-file-packages file)))))
+        (is string= "failed: no (secret) here" outcome)))
+    ;; a package that fails as it loads
+    (let ((*shown-probe* "sesame-open") (said '()) (kept nil))
+      (sb-int:encapsulate 'tuatara.packages::note-package-failure 'kept
+                          (lambda (function name words) (declare (ignore function name)) (setf kept words)))
+      (unwind-protect
+           (gathering-messages (said)
+             (tuatara.packages::package-load-ended "probe" "/nowhere/" 0 nil
+                                                   (make-condition 'simple-error :format-control "no sesame-open")))
+        (sb-int:unencapsulate 'tuatara.packages::note-package-failure 'kept))
+      (is string= "no (secret)" kept)
+      (is equal '("Loading package probe...failed: no (secret)") said))))
 
 (define-test (help variable-value-printed-only-as-shown)
   ;; a text of millions of characters is printed only as far as it is shown, not whole and then cut
-  (let* ((value (list (make-string (* 20 1000 1000) :initial-element #\x)))
+  (let* ((*shown-probe* (list (make-string (* 20 1000 1000) :initial-element #\x)))
          (before (bytes-consed))
-         (text (tuatara.defaults::variable-value-text value))
+         (text (tuatara.defaults::variable-value-text '*shown-probe*))
          (made (- (bytes-consed) before)))
     (true (< made (* 1024 1024)) "~:d octets made" made)
     (true (search "(cut short)" text))

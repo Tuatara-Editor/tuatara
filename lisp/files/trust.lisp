@@ -162,6 +162,57 @@ from an untrusted file (MARK-FROM-OUTSIDE). Its value says where it came from.")
 \(MARK-FROM-OUTSIDE), in a cons: what keeps an answer of whether a project is
 trusted asks again once it changes.")
 
+(defvar *outside-table* '(())
+  "The entries of *FROM-OUTSIDE* last put in a table (OUTSIDE-TABLE) and that table.")
+
+(defvar *outside-directories* '(())
+  "The entries of *FROM-OUTSIDE* whose directories were last put in a table
+\(OUTSIDE-DIRECTORIES) and that table.")
+
+(defun outside-table ()
+  "The entries of *FROM-OUTSIDE*, no / at their ends, as the keys of a table; NIL when
+there are none. Made again only when they have changed."
+  (let ((entries (state-list-entries *from-outside*)) (known *outside-table*))
+    (when entries
+      (if (eq entries (car known))
+          (cdr known)
+          (let ((table (make-hash-table :test 'equal :size (length entries))))
+            (dolist (entry entries) (setf (gethash (string-right-trim "/" entry) table) t))
+            (setf *outside-table* (cons entries table))
+            table)))))
+
+(defun outside-directories ()
+  "The directories holding the entries of *FROM-OUTSIDE*, no / at their ends, as the keys of
+a table, made again only when the entries have changed."
+  (let ((entries (state-list-entries *from-outside*)) (known *outside-directories*))
+    (if (eq entries (car known))
+        (cdr known)
+        (let ((table (make-hash-table :test 'equal)))
+          (dolist (entry entries)
+            (call-with-each-above (tuatara.io:without-end-slash (tuatara.io:parent-path (string-right-trim "/" entry)))
+                                  (lambda (above rest)
+                                    (declare (ignore rest))
+                                    (shiftf (gethash above table) t))))
+          (setf *outside-directories* (cons entries table))
+          table))))
+
+(defun kept-from-outside-p (place kept)
+  "True when PLACE, a native name with no / at its end, is itself in KEPT (OUTSIDE-TABLE).
+What the operation under way on this thread has put there of things it has not made yet
+does not count: what stands there is what stood there before (OUTSIDE-PLACE-AWAITED-P)."
+  (and (gethash place kept) (not (outside-place-awaited-p place))))
+
+(defun unfinished-place (path)
+  "The file or directory at PATH, or the directory holding it, nearest first, whose name
+is one Tuatara gives only what it is still making: a copy, an archive or another file
+\(TUATARA.IO:UNFINISHED-COPY-NAME-P), or the directory an archive is unpacked into (UNPACKING-NAME-P). NIL when none is.
+Nobody has seen to what an end in the midst of it left there."
+  (call-with-each-above path (lambda (above rest)
+                               (declare (ignore rest))
+                               (let ((name (tuatara.io:native-file-name above)))
+                                 (and (or (tuatara.io:unfinished-copy-name-p name) (unpacking-name-p name))
+                                      above)))))
+
 (defun origin-marked-place (path)
   "The file or directory at PATH, or the directory holding it nearest to it,
 that is marked as come from outside, as named from PATH: it carries
@@ -172,14 +223,17 @@ Each mark is read from what a name leads to, links followed by the system, so
 that no link is read here unless something is in *FROM-OUTSIDE*; reading the
 marks changes no time of a file."
   (let ((path (string-right-trim "/" path))
-        (kept (state-list-entries *from-outside*)))
-    (flet ((kept-p (place)
-             (let ((real (ignoring-errors-reported ("finding where ~a is" place)
-                           (tuatara.io:real-path-so-far place))))
-               (some (lambda (entry)
-                       (or (tuatara.io:path-within-p (tuatara.io:slash-ended place) entry)
-                           (and real (tuatara.io:path-within-p (tuatara.io:slash-ended real) entry))))
-                     kept))))
+        (kept (outside-table)))
+    (labels ((within-p (place)
+               (let ((clean (tuatara.io:clean-path place :strict t)))
+                 (and clean (call-with-each-above clean (lambda (above rest)
+                                                          (declare (ignore rest))
+                                                          (kept-from-outside-p above kept))))))
+             (kept-p (place)
+               (or (within-p place)
+                   (let ((real (ignoring-errors-reported ("finding where ~a is" place)
+                                 (tuatara.io:real-path-so-far place))))
+                     (and real (within-p real))))))
       (if (and kept (kept-p (tuatara.io:without-end-slash path)))
           (values path :kept)
           (loop for place = path then (string-right-trim "/" (tuatara.io:parent-path place))
@@ -221,6 +275,16 @@ evidence there."
             (and (remote-evidence-words host path) t)))
       (untrusted-path-p from)))
 
+(defun write-origin-mark (path origin)
+  "Have PATH, a native name with no / at its end, carry *ORIGIN-MARK* with ORIGIN,
+as MARK-FROM-OUTSIDE says. True when it does; NIL, nothing written, where that
+remembers PATH instead."
+  (let ((stamp (tuatara.io:path-stamp path :follow nil)))
+    (and (not (evidence-path-p path :follow t))
+         (not (and stamp (several-names-p stamp) (kept-places-now)))
+         (ignoring-errors-reported ("marking ~a as come from outside" path)
+           (tuatara.io:set-path-xattr path *origin-mark* (if (remote-name-p origin) origin (path-uri origin)))))))
+
 (defun mark-from-outside (path origin &key evidence)
   "Mark PATH, a file or directory here just made from ORIGIN, an untrusted file
 or directory here or on another machine, as come from outside. It carries
@@ -233,70 +297,627 @@ keeps no extended attributes, where PATH is a link, and where PATH is evidence
 itself, moved). While evidence directories are set that is so for every file
 with more than one name too, whatever is known of its other names: evidence is
 never written on, its times left as they are. Nothing is done for PATH on
-another machine or not there."
+another machine or not there. True when PATH carries the mark."
   (unless (or (remote-name-p path) (null (tuatara.io:path-kind path :follow nil)))
     (let* ((path (string-right-trim "/" (tuatara.io:native path)))
-           (stamp (tuatara.io:path-stamp path :follow nil)))
-      (unless (and (not evidence)
-                   (not (evidence-path-p path :follow t))
-                   (not (and stamp (several-names-p stamp) (kept-places-now)))
-                   (ignoring-errors-reported ("marking ~a as come from outside" path)
-                     (tuatara.io:set-path-xattr path *origin-mark*
-                                                (if (remote-name-p origin) origin (path-uri origin)))))
-        (state-list-put *from-outside* (list (tuatara.io:slash-ended (place-kept-from-outside path)))))
-      (sb-ext:atomic-incf (car *marks-made*)))))
+           (carried (and (not evidence) (write-origin-mark path origin))))
+      (if carried
+          (sb-ext:atomic-incf (car *marks-made*))
+          (remember-from-outside (list (place-kept-from-outside path)) :made t))
+      carried)))
 
 (defun place-kept-from-outside (path)
-  "Where PATH, a native name with no / at its end, really is, as kept in
-*FROM-OUTSIDE*: a link by its own place, its directory's real path and its
-name, never by where it leads, so that a link to a directory of your own
-leaves that directory as it was."
-  (or (ignoring-errors-reported ("finding where ~a is" path)
-        (if (eq :symlink (tuatara.io:path-kind path :follow nil))
-            (tuatara.io:path-join (tuatara.io:real-path-so-far (tuatara.io:parent-path path))
-                                  (tuatara.io:native-file-name path))
-            (tuatara.io:real-path-so-far path)))
-      path))
+  "Where PATH, a native name, really is, as kept in *FROM-OUTSIDE* but for the / at
+the end there: a link by its own place, its directory's real path and its name, never
+by where it leads, so that a link to a directory of your own leaves that directory as
+it was."
+  (let* ((path (string-right-trim "/" path)) (name (tuatara.io:native-file-name path)))
+    (string-right-trim
+     "/" (or (ignoring-errors-reported ("finding where ~a is" path)
+               (if (member name '("" "." "..") :test #'string=)
+                   (tuatara.io:real-path-so-far path)
+                   (tuatara.io:path-join (tuatara.io:real-path-so-far (tuatara.io:parent-path path)) name)))
+             path))))
 
-(defun call-keeping-untrusted (from to function)
-  "Call FUNCTION, which makes TO from FROM, as KEEPING-UNTRUSTED runs its body."
-  (let* ((origin (and (source-untrusted-p from) from))
-         (here (and origin (not (remote-name-p origin))))
-         (evidence (and here (evidence-path-p origin :follow t) (tuatara.io:path-stamp origin :follow nil)))
-         (before (and origin (not (remote-name-p to)) (tuatara.io:path-stamp to :follow nil :failure nil)))
-         (done nil))
-    (unwind-protect (multiple-value-prog1 (funcall function) (setf done t))
-      (when origin
-        (let ((after (and (not (remote-name-p to)) (tuatara.io:path-stamp to :follow nil :failure nil))))
-          ;; what was at TO before and is still there was not made from FROM
-          (when (or done (null before) (null after) (not (tuatara.io:same-stamped-file-p before after)))
-            (mark-from-outside to origin
-                               :evidence (and evidence after (tuatara.io:same-stamped-file-p evidence after)))))))))
+(defun places-remembered-for (pairs)
+  "The places to remember so that what *FROM-OUTSIDE* has at the FROM of PAIRS, each
+\(FROM . TO) of native names, or within it, is remembered at TO too. A FROM may have
+several. Complexity: O(1) while nothing is remembered, else O(PAIRS and what is)."
+  (let ((kept (state-list-entries *from-outside*)))
+    (when kept
+      (let ((moved (make-hash-table :test 'equal)) (places '()))
+        (loop for (from . to) in pairs
+              unless (or (null to) (remote-name-p from) (remote-name-p to))
+                do (push (place-kept-from-outside to) (gethash (place-kept-from-outside from) moved)))
+        (dolist (entry kept places)
+          (let ((awaited (outside-place-awaited-p (string-right-trim "/" entry))))
+            (call-with-each-above entry (lambda (above rest)
+                                          (unless awaited
+                                            (dolist (to (gethash above moved))
+                                              (push (string-right-trim "/" (concatenate 'string to rest)) places)))
+                                          nil))))))))
 
-(defmacro keeping-untrusted ((from to) &body body)
+;;; What is made from untrusted files is untrusted from the moment it has its name. The mark is put on it before that;
+;;; where it takes none, its place is remembered before that, on the disk. Things made together are remembered by one
+;;; write, all of them once the first is found to take no mark.
+;;;
+;;; Several operations, of this session and of others, may be at the same places. Each holds the list's lock of use,
+;;; shared, from before it looks at anything until it has made what it makes; one that cannot have it at once goes on,
+;;; and waits for it only when it has something to remember. SETTLE-OUTSIDE-PLACES alone takes anything out, holding
+;;; that lock alone, so that no operation counts on an entry meanwhile.
+;;;
+;;; A file could be put at a name by one while another, having seen a file of your own there, moves it away. So each
+;;; holds locks on the two names, alone, and on the directories they are in, shared, from the last look at what it is
+;;; about to give a name until that name is given. One that is stopped then, or on a drive that does not answer, is in
+;;; the way of those names alone.
+
+(define-record (outside-place (:constructor make-outside-place (name before above there)) (:copier nil))
+  "A place an operation put in *FROM-OUTSIDE*, and what was there then (NOTED-OUTSIDE-PLACE);
+or one it put a file of your own at (NOTE-OWN-FILE)."
+  (name "" :type string :read-only t :documentation "The place, as PLACE-KEPT-FROM-OUTSIDE gives it.")
+  (before nil :read-only t :documentation "The stamp of what stood there, a link itself; NIL for nothing. It is no
+file from outside that the list alone tells of.")
+  (above "" :type string :read-only t :documentation "The directory nearest above it that was there.")
+  (there nil :read-only t :documentation "The stamp of that directory."))
+
+(define-record (outside-names (:constructor make-outside-names (pairs origin-of)) (:copier nil))
+  "What is remembered in *FROM-OUTSIDE* for things made together (CALL-WITH-OUTSIDE-NAMES)."
+  (pairs '() :type list :documentation "What is to be made, each (FROM . TO); TO is NIL for what goes to the trash.")
+  (origin-of nil :type function :read-only t :documentation "A function of a FROM giving the untrusted file or directory
+what is made from it comes from, or NIL.")
+  (planned nil :documentation "The PAIRS each with its TO, the name it is to have in the trash too, once worked out, and
+a table of those TOs: (PAIRS . TABLE).")
+  (seen '() :type list :documentation "What *FROM-OUTSIDE* had when what is remembered of the FROMs, and within them,
+was last remembered of all the TOs.")
+  (all-p nil :documentation "True once every TO that is untrusted is remembered.")
+  (needed (make-hash-table :test 'equal) :type hash-table :read-only t :documentation "The places that must be in the
+list, each with its OUTSIDE-PLACE when this put it there, else T.")
+  (made (make-hash-table :test 'equal) :type hash-table :read-only t :documentation "The places of the TOs made, or
+about to have their name, while there was anything to remember.")
+  (given (make-hash-table :test 'equal) :type hash-table :read-only t :documentation "The TOs that were given their
+name, or about to be, all seen to: what comes to their FROMs later is not theirs.")
+  (above (make-hash-table :test 'equal) :type hash-table :read-only t :documentation "The directories holding the
+places in NEEDED, each with T.")
+  (use nil :documentation "The file descriptor of the lock that says the list is in use, or NIL.")
+  (whole nil :documentation "True when the list was in use so from before anything was looked at.")
+  (own '() :type list :documentation "The OUTSIDE-PLACEs in the list where this put a file of your own.")
+  (holding nil :documentation "True while the locks of names are held.")
+  (waited nil :documentation "True once a lock was waited for in vain: none is again.")
+  (late nil :documentation "True while what is remembered was not on the disk in the time it is waited for."))
+
+(defvar *outside-names* nil
+  "The OUTSIDE-NAMES of the things being made together on this thread, or NIL.")
+
+(defvar *outside-places-unsettled* (list '())
+  "In a cons, the OUTSIDE-PLACEs this session put in *FROM-OUTSIDE* and may have to take
+out, left until no operation uses the list (SETTLE-OUTSIDE-PLACES).")
+
+(defun outside-place-awaited (place)
+  "The OUTSIDE-PLACE of PLACE when the operation under way on this thread put it in
+*FROM-OUTSIDE*, and has not made it, nor what holds it, yet; else NIL."
+  (let* ((names *outside-names*) (noted (and names (gethash place (outside-names-needed names)))))
+    (and (outside-place-p noted)
+         (not (call-with-each-above place (lambda (above rest)
+                                            (declare (ignore rest))
+                                            (gethash above (outside-names-made names)))))
+         noted)))
+
+(defun outside-place-awaited-p (place)
+  "True when PLACE is in *FROM-OUTSIDE* only for what the operation under way on this
+thread is still to make there (OUTSIDE-PLACE-AWAITED): nothing stands there yet, or
+what stood there before, unchanged. Something else is another operation's, which
+found PLACE in the list and put it there from outside for all that is known."
+  (let ((noted (outside-place-awaited place)))
+    (and noted
+         (handling-errors-reported ("looking at ~a" place)
+             (let ((now (tuatara.io:path-stamp place :follow nil)) (before (outside-place-before noted)))
+               (or (null now) (and before (tuatara.io:same-state-p before now))))
+           (error () nil)))))
+
+(defvar *outside-lock-said* nil
+  "True once *Messages* has said that a lock file of *FROM-OUTSIDE* cannot be opened.")
+
+(defun open-outside-lock (kind &key shared strict places (wait 12))
+  "Take the lock of KIND, use or names, that the sessions have beside the file of
+*FROM-OUTSIDE*, SHARED, STRICT, PLACES and WAIT as TUATARA.IO:OPEN-LOCK-FILE takes them; the
+editor's own thread waits a tenth of a second at most for that of use, and not at all for
+that of names. Its file descriptor, to close when done; NIL when it could not be had, and
+then :HELD when another has it, as long as the list takes to be written perhaps
+\(FINISH-STATE-LIST), or :UNUSABLE when its file cannot be opened, said in *Messages* once."
+  (let ((path (format nil "~a.~a.lock" (state-list-path *from-outside*) kind)))
+    (handling-errors-reported ("locking the list of files from outside")
+        (let ((lock (tuatara.io:open-lock-file
+                     path :shared shared :strict strict :places places
+                          :wait (cond ((not (tuatara.runtime:host-waits-briefly-p tuatara.runtime:*host*)) wait)
+                                      ((string= kind "use") (min wait 1/10))
+                                      (t 0)))))
+          (values lock (if lock nil :held)))
+      (error (e)
+        (unless (shiftf *outside-lock-said* t)
+          (log-message (format nil "~a: files you copy or move may stay untrusted until it can be opened"
+                               (tuatara.runtime:failure-words e :said t))))
+        (values nil :unusable)))))
+
+(defun open-waited-lock (names kind &rest arguments &key (wait 12) &allow-other-keys)
+  "OPEN-OUTSIDE-LOCK of KIND with ARGUMENTS for NAMES, an OUTSIDE-NAMES, waiting at most WAIT
+seconds, and not again once that was in vain; its values."
+  (multiple-value-bind (lock why)
+      (apply #'open-outside-lock kind :wait (if (outside-names-waited names) 0 wait) arguments)
+    (when (and why (plusp wait)) (setf (outside-names-waited names) t))
+    (values lock why)))
+
+(defun use-outside-list (names &key (wait 12))
+  "Say that NAMES, an OUTSIDE-NAMES, uses *FROM-OUTSIDE*, until END-OUTSIDE-NAMES. NIL when
+that cannot be had in WAIT seconds, and then why, as OPEN-OUTSIDE-LOCK says it."
+  (or (outside-names-use names)
+      (multiple-value-bind (lock why) (open-waited-lock names "use" :wait wait :shared t)
+        (setf (outside-names-use names) lock)
+        (values lock why))))
+
+(defun refuse-outside-name (to why)
+  "Signal the FILE-SYSTEM-ERROR that a file from outside is not given the name TO now, for WHY."
+  (error 'tuatara.io:file-system-error :operation "give a file from outside the name" :path to
+                                       :reason (format nil "~a; try again" why)))
+
+(defun use-outside-list-for (names to)
+  "USE-OUTSIDE-LIST of NAMES before what must be is remembered for TO, still to be made. On the
+editor's own thread, which waits too briefly for another session to be done, a
+FILE-SYSTEM-ERROR when that one has the list: it may be taking out the very entry this
+would count on."
+  (multiple-value-bind (use why) (use-outside-list names)
+    (when (and (null use) (eq why :held) (tuatara.runtime:host-waits-briefly-p tuatara.runtime:*host*))
+      ;; the next of the things made together is to be looked through as the first
+      (setf (outside-names-seen names) (list nil))
+      (refuse-outside-name to "another session is at the list of such files"))))
+
+(defun name-lock-places (places)
+  "The places in the lock file of names (TUATARA.RUNTIME:LOCK-FD-PLACES) for PLACES, native
+names as PLACE-KEPT-FROM-OUTSIDE gives them: one for each, held alone, and one for each
+directory above them, shared. All sessions reckon them alike, by a hash of the name."
+  (let ((numbers (make-hash-table)))
+    (dolist (place places)
+      (let ((octets (tuatara.text:string-octets place)) (hash +fnv-offset+) (start 0))
+        (loop for slash = (position 47 octets :start (min (1+ start) (length octets)))
+              for end = (or slash (length octets))
+              do (setf hash (tuatara.text:octets-hash octets :start start :end end :hash hash))
+                 (let ((number (ldb (byte 62 0) hash)))
+                   (setf (gethash number numbers) (and slash (gethash number numbers t))))
+              while slash
+              do (setf start slash))))
+    (alexandria:hash-table-alist numbers)))
+
+(defun noted-outside-place (place made)
+  "The OUTSIDE-PLACE of PLACE as it is now, to be asked for before *FROM-OUTSIDE* is
+looked at. With MADE what stands there comes from outside itself, and is not noted."
+  (flet ((noted (above)
+           (let ((there (tuatara.io:path-stamp above :failure nil)))
+             (and there (make-outside-place
+                         place (and (not made) (tuatara.io:path-stamp place :follow nil :failure nil)) above there)))))
+    (or (call-with-each-above (tuatara.io:without-end-slash (tuatara.io:parent-path place))
+                              (lambda (above rest)
+                                (declare (ignore rest))
+                                (noted above)))
+        (noted "/"))))
+
+(defun remember-from-outside (places &key made to)
+  "Have PLACES, native names as PLACE-KEPT-FROM-OUTSIDE gives them, in *FROM-OUTSIDE*,
+by one write, and wait until they are on the disk (FINISH-STATE-LIST): what is
+remembered before a file has its name is so after a crash too. An operation under way
+on this thread (*OUTSIDE-NAMES*) is told which were not there before. MADE is true
+when what they are the places of is there already. With TO, the name such an
+operation is about to give, a FILE-SYSTEM-ERROR is signalled when they cannot be
+known to be there in the time that is waited for, once in the operation: no file
+from outside has a name that an end just then would leave trusted."
+  (let ((names *outside-names*))
+    (when (or places (and names (outside-names-late names)))
+      (when names
+        (if to (use-outside-list-for names to) (use-outside-list names)))
+      ;; what is there is looked at before the list: another may put a place in it, and a file there, in between
+      (let* ((places (mapcar (lambda (place) (noted-outside-place place made))
+                             (remove-duplicates places :test #'string=)))
+             (kept (outside-table))
+             (new (if kept (remove-if (lambda (place) (gethash (outside-place-name place) kept)) places) places)))
+        (when names
+          (dolist (place places)
+            (let ((name (outside-place-name place)))
+              (unless (gethash name (outside-names-needed names))
+                (setf (gethash name (outside-names-needed names)) t)
+                (call-with-each-above (tuatara.io:without-end-slash (tuatara.io:parent-path name))
+                                      (lambda (above rest)
+                                        (declare (ignore rest))
+                                        (shiftf (gethash above (outside-names-above names)) t))))
+              (when made (setf (gethash name (outside-names-made names)) t))))
+          (dolist (place new)
+            (setf (gethash (outside-place-name place) (outside-names-needed names)) place)))
+        (when new
+          (state-list-put *from-outside* (outside-place-entries new))
+          (sb-ext:atomic-incf (car *marks-made*)))
+        ;; one that was in the list may still be on its way to the disk
+        (let* ((waited (and names (outside-names-late names)))
+               (late (eq :late (nth-value 1 (finish-state-list *from-outside* :within (if waited 0 10))))))
+          (when names
+            ;; what is made together with this and asks for nothing more is told so too
+            (setf (outside-names-late names) late)
+            (when (and to late) (refuse-outside-name to "the list of such files is still to be written"))))))))
+
+(defun nothing-from-outside-there-p (place)
+  "True when it is known that nothing from outside stands at PLACE, an OUTSIDE-PLACE, that
+the list alone tells of: nothing is there, in the same directory as when it was noted
+\(a drive pulled out is another); or what stood there before still is, unchanged; or
+what is there carries the mark itself. NIL in doubt."
+  (handling-errors-reported ("looking at ~a" (outside-place-name place))
+      (let* ((name (outside-place-name place)) (now (tuatara.io:path-stamp name :follow nil))
+             (before (outside-place-before place)))
+        (cond ((null now)
+               (tuatara.io:same-stamped-file-p (outside-place-there place)
+                                               (tuatara.io:path-stamp (outside-place-above place))))
+              ((and before (tuatara.io:same-state-p before now)))
+              (t (and (tuatara.io:path-xattr-p name *origin-mark*) t))))
+    (error () nil)))
+
+(defun outside-place-entries (places)
+  "The entries *FROM-OUTSIDE* has for PLACES, OUTSIDE-PLACEs."
+  (mapcar (lambda (place) (tuatara.io:slash-ended (outside-place-name place))) places))
+
+(defun settle-outside-places (places &key later)
+  "Take PLACES out of *FROM-OUTSIDE* again: the OUTSIDE-PLACEs an operation put in it and
+has not made, and those where it put a file of your own. No other function takes an entry
+out, and this is its rule.
+
+A session takes out only what it put in itself, or what stands for a file it has itself
+put one of your own in the place of (NOTE-OWN-FILE), and only when it is known that no
+file from outside stands there (NOTHING-FROM-OUTSIDE-THERE-P). In doubt an entry stays:
+a file untrusted for too long does little harm, one trusted wrongly does much.
+
+It is done only while no operation of any session uses the list (USE-OUTSIDE-LIST), as
+one may be about to make a file at a place it found there. While one does, or with LATER,
+PLACES wait for the next call. An end of the session before that leaves them in the list. One that
+could not have the list may still have made a file there meanwhile, so each place is
+looked at again once its entry is gone, and has it again when that is so."
+  (sb-ext:atomic-update (car *outside-places-unsettled*) (lambda (others) (append places others)))
+  (when (and (not later) (car *outside-places-unsettled*))
+    (let ((use (open-outside-lock "use" :strict t :wait 0)))
+      (when use
+        (unwind-protect
+             (let* ((places (loop for all = (car *outside-places-unsettled*)
+                                  until (eq all (sb-ext:compare-and-swap (car *outside-places-unsettled*) all '()))
+                                  finally (return all)))
+                    (gone (remove-if-not #'nothing-from-outside-there-p places))
+                    (entries (outside-place-entries gone)))
+               (when entries
+                 (state-list-drop *from-outside* entries)
+                 (cond ((finish-state-list *from-outside*)
+                        (let ((back (remove-if #'nothing-from-outside-there-p gone)))
+                          (when back
+                            (state-list-put *from-outside* (outside-place-entries back))
+                            (sb-ext:atomic-incf (car *marks-made*))
+                            (finish-state-list *from-outside*))))
+                       ;; not written while the lock is held: put back, before another may count on one still on
+                       ;; the disk
+                       (t (state-list-put *from-outside* entries)
+                          (sb-ext:atomic-update (car *outside-places-unsettled*)
+                                                (lambda (others) (append gone others)))))))
+          (tuatara.runtime:close-fd-quietly use))))))
+
+(defun planned-trash-name (from planned tries)
+  "The name FROM is to have in the trash, none of the keys of PLANNED, given to others; NIL
+when it is not there. TRIES, a table, keeps for each drive and name how many tries are
+known to be taken, so that many of one name are not each tried from the first."
+  (let ((stamp (and (not (remote-name-p from)) (tuatara.io:path-stamp from :follow nil))))
+    (when stamp
+      (let ((key (cons (tuatara.io:stamp-dev stamp) (tuatara.io:native-file-name (string-right-trim "/" from)))))
+        (multiple-value-bind (to try)
+            (tuatara.io:trash-place from :from (gethash key tries 1)
+                                         :usable (lambda (to)
+                                                   (and (not (gethash to planned)) (trash-name-free-p to))))
+          (setf (gethash key tries) try)
+          to)))))
+
+(defun planned-outside-names (names first name)
+  "The PAIRS of NAMES, an OUTSIDE-NAMES, each with its TO: for what goes to the trash the
+name it is to have there (TRASH-NAME-FREE-P), left out when there is no trash for it or
+it is not there. The one made from FIRST is about to have NAME. The second value is a
+table of those TOs."
+  (let ((planned (outside-names-planned names)))
+    (unless planned
+      (let* ((table (make-hash-table :test 'equal))
+             (tries (make-hash-table :test 'equal))
+             (pairs (loop for (from . to) in (outside-names-pairs names)
+                          for place = (or to
+                                         (and (equal from first) name)
+                                         (ignoring-errors-reported ("finding the trash of ~a" from)
+                                           (planned-trash-name from table tries)))
+                          when place
+                            do (setf (gethash place table) t)
+                            and collect (cons from place))))
+        (setf planned (cons pairs table)
+              (outside-names-planned names) planned)))
+    (values (car planned) (cdr planned))))
+
+(defun trash-name-free-p (to)
+  "True when nothing is remembered as come from outside at TO, a name in the trash, or in
+it: what is was of another thing that had the name, and one of your own that took it
+would be untrusted. One this operation put there itself is no such thing."
+  (let ((kept (outside-table)))
+    (or (null kept)
+        (let* ((place (place-kept-from-outside to)) (within (tuatara.io:slash-ended place)))
+          (and (not (kept-from-outside-p place kept))
+               (or (not (gethash place (outside-directories)))
+                   (notany (lambda (entry)
+                             (and (alexandria:starts-with-subseq within entry)
+                                  (not (outside-place-awaited-p (string-right-trim "/" entry)))))
+                           (state-list-entries *from-outside*))))))))
+
+(defun remember-outside-names (names from to place)
+  "Remember what NAMES, an OUTSIDE-NAMES, has to before TO, made from FROM, has its name:
+what is remembered within FROM, and with PLACE, TO's place, which takes no mark, that
+as well. The first time, that is done for all its pairs; and what is remembered of
+what they are made from again whenever the list has changed."
+  (multiple-value-bind (pairs known) (planned-outside-names names from to)
+    (let ((places (append (let ((entries (state-list-entries *from-outside*)))
+                            (unless (eq entries (shiftf (outside-names-seen names) entries))
+                              (places-remembered-for
+                               (remove-if (lambda (pair) (gethash (cdr pair) (outside-names-given names))) pairs))))
+                          (unless (gethash to known) (places-remembered-for (list (cons from to)))))))
+      (when place
+        (push place places)
+        (unless (shiftf (outside-names-all-p names) t)
+          (loop for (from . to) in pairs
+                unless (or (remote-name-p to) (gethash to (outside-names-given names)))
+                  do (when (funcall (outside-names-origin-of names) from)
+                       (push (place-kept-from-outside to) places)))))
+      (remember-from-outside (remove-if (lambda (place) (gethash place (outside-names-needed names))) places)
+                             :to to))))
+
+(defun end-outside-names (names)
+  "Let go of *FROM-OUTSIDE* for NAMES, an OUTSIDE-NAMES, whose things are made or are not
+to be: what it put there and did not make, that is gone again or that carries the mark is
+taken out again (SETTLE-OUTSIDE-PLACES). When the list was not written in time that
+waits for the next that ends, so that what was refused for it finds its entry there
+when it is tried again, and nothing more is to be written."
+  (let ((use (outside-names-use names)) (made (outside-names-made names)))
+    (if use
+        (tuatara.runtime:close-fd-quietly use)
+        ;; without the lock, another may have taken out what this counted on
+        (remember-from-outside (loop for place being the hash-keys of (outside-names-needed names)
+                                     when (tuatara.io:path-stamp place :follow nil :failure nil) collect place)
+                               :made t))
+    (settle-outside-places
+     (append
+      (outside-names-own names)
+      (loop for noted being the hash-values of (outside-names-needed names) using (hash-key place)
+            when (and (outside-place-p noted)
+                      (not (call-with-each-above
+                            place (lambda (above rest)
+                                    (declare (ignore rest))
+                                    (and (gethash above made)
+                                         (tuatara.io:path-stamp above :follow nil :failure nil))))))
+              collect noted))
+     :later (outside-names-late names))))
+
+(defun untrusted-source (from)
+  "FROM, a file or directory here or on another machine, when what is made from it is
+untrusted (SOURCE-UNTRUSTED-P), else NIL."
+  (and (source-untrusted-p from) from))
+
+(defun call-with-outside-names (pairs function &key (origin-of #'untrusted-source))
+  "Call FUNCTION, which makes what PAIRS, each (FROM . TO), name, each by
+CALL-KEEPING-UNTRUSTED, so that all that must be remembered of them (*FROM-OUTSIDE*)
+is written once, and return what it returns. TO is NIL for what goes to the trash.
+ORIGIN-OF gives for a FROM the untrusted file or directory it comes from, or NIL.
+What is made within a FUNCTION called so already is with that; its PAIRS are those of
+the outer call when that was given none."
+  (let ((names *outside-names*))
+    (cond ((null names)
+           (let ((*outside-names* (make-outside-names pairs origin-of)))
+             (setf (outside-names-whole *outside-names*) (use-outside-list *outside-names* :wait 0))
+             (unwind-protect (funcall function)
+               (let ((names *outside-names*) (*outside-names* nil))
+                 (end-outside-names names)))))
+          (t (unless (outside-names-pairs names)
+               (setf (outside-names-pairs names) pairs
+                     (outside-names-planned names) nil
+                     (outside-names-seen names) '()
+                     (outside-names-all-p names) nil))
+             (funcall function)))))
+
+(defun places-put-since (names from to looked-at)
+  "The places to remember at TO, or in it, for what another operation may have put from
+outside at FROM, or in it, since NAMES, an OUTSIDE-NAMES, was last looked through: the
+list is another now, or had the place already for NAMES itself; or FROM is not the file
+LOOKED-AT, its stamp when it was found to be your own. The untrusted file or directory
+that one comes from is a second value: FROM itself when the list was not kept from being
+taken from meanwhile, as one from outside may have stood there while it was copied."
+  (let* ((place (and (not (remote-name-p from)) (place-kept-from-outside from)))
+         (now (and looked-at (tuatara.io:path-stamp from :follow nil :failure nil)))
+         (origin (and looked-at (not (and now (tuatara.io:same-state-p looked-at now)))
+                      (if (outside-names-whole names) (funcall (outside-names-origin-of names) from) from))))
+    (values
+     (append (when (or origin (and (outside-place-awaited place) (not (outside-place-awaited-p place))))
+               (list (place-kept-from-outside to)))
+             (when (or (not (eq (outside-names-seen names) (state-list-entries *from-outside*)))
+                       (gethash place (outside-names-above names)))
+               (places-remembered-for (list (cons from to)))))
+     origin)))
+
+(defun call-holding-outside-names (names function)
+  "Call FUNCTION with a function of what is given a name and that name, which takes the
+locks of both for NAMES, an OUTSIDE-NAMES, until FUNCTION is over: NIL when another has
+had them for too long, which is waited for once in all of NAMES. What FUNCTION returns."
+  (let ((lock nil) (held (outside-names-holding names)))
+    (unwind-protect
+         (funcall function
+                  (lambda (from to)
+                    (or (outside-names-holding names)
+                        (multiple-value-bind (had another-has-it)
+                            (open-waited-lock names "names"
+                                              :places (name-lock-places
+                                                       (loop for path in (list from to)
+                                                             unless (remote-name-p path)
+                                                               collect (place-kept-from-outside path))))
+                          (setf lock had
+                                (outside-names-holding names) (not another-has-it))))))
+      (setf (outside-names-holding names) held)
+      (when lock (tuatara.runtime:close-fd-quietly lock)))))
+
+(defun note-made (names to yes)
+  "Note in NAMES, an OUTSIDE-NAMES, that TO was made, or is about to be, or with YES false
+that it was not."
+  (let ((place (place-kept-from-outside to)))
+    (if yes
+        (setf (gethash place (outside-names-made names)) t)
+        (remhash place (outside-names-made names)))))
+
+(defun last-look (names from to origin looked-at hold thing)
+  "Look at FROM once more just before what is made from it is named TO, for NAMES, an
+OUTSIDE-NAMES, no other putting anything there from then on (HOLD, a function
+CALL-HOLDING-OUTSIDE-NAMES gives), and remember at TO what must be (PLACES-PUT-SINCE).
+ORIGIN is the untrusted file FROM comes from, or NIL, and LOOKED-AT the stamp FROM had when
+that was asked. When the names cannot be held, TO is remembered until it is there and has
+been looked at. ORIGIN is returned, or what it is now; and as a second value the stamp
+of THING, the file about to be named TO, when it is one of your own for all that is known."
+  (let* ((place (place-kept-from-outside to)) (wanted (gethash place (outside-names-needed names)))
+         (looked-at (and (null origin) looked-at)) (held (funcall hold from to)))
+    (multiple-value-bind (places put) (if held (places-put-since names from to looked-at) (list place))
+      (when places
+        (remember-from-outside (remove-if (lambda (place) (gethash place (outside-names-needed names))) places)
+                               :to to)
+        (note-made names to t))
+      (values (or origin put)
+              (and looked-at (null put) (not wanted) (or (not held) (null places))
+                   (tuatara.io:path-stamp thing :follow nil :failure nil))))))
+
+(defun note-own-file (names from to looked-at after own)
+  "Have the entry of TO in *FROM-OUTSIDE* taken out at the end of NAMES, an OUTSIDE-NAMES, when
+what now stands there, its stamp AFTER, is a file of your own made from FROM: what stood
+there before is gone. OWN is what LAST-LOOK told, the stamp of the very file given that
+name: another's, put there since or found there, is not it. LOOKED-AT is the stamp FROM had
+then; when the names could not be held, the file moved must be that one, or FROM be so
+still after a copy. The entry stays when FROM is in the list itself, as the name a file
+has between two renames is, and that of a directory, in which another may put what it
+finds the entry to stand for."
+  (let* ((kept (and own (outside-table))) (place (and kept (place-kept-from-outside to))))
+    (when (and kept (gethash place kept) (tuatara.io:same-content-p own after)
+               (not (eq :directory (tuatara.io:stamp-kind after)))
+               (or (remote-name-p from)
+                   (not (call-with-each-above (place-kept-from-outside from)
+                                              (lambda (above rest)
+                                                (declare (ignore rest))
+                                                (kept-from-outside-p above kept)))))
+               (or (outside-names-holding names)
+                   (and (or (tuatara.io:same-content-p looked-at after)
+                            (let ((now (tuatara.io:path-stamp from :follow nil :failure nil)))
+                              (and now (tuatara.io:same-state-p looked-at now))))
+                        (let ((places (places-remembered-for (list (cons from to)))))
+                          (remember-from-outside places :made t)
+                          (not (member place places :test #'string=))))))
+      (let* ((noted (noted-outside-place place nil)) (now (and noted (outside-place-before noted))))
+        (when (and now (tuatara.io:same-state-p after now))
+          (push noted (outside-names-own names)))))))
+
+(defun call-keeping-untrusted (from to function &key (origin nil origin-p))
+  "Call FUNCTION, which makes TO, a file or directory, from FROM, and return what it
+returns, keeping TO untrusted. FUNCTION is given a function to call just before TO
+has its name, and again for another name when that one was taken, with what is
+renamed or linked to TO (NIL when TO is made in its place) and with TO, when TO was
+not known before. That marks what is to be TO as come from outside when ORIGIN, the
+untrusted file or directory it is made from, or NIL (as standard what the ORIGIN-OF
+of the CALL-WITH-OUTSIDE-NAMES says of FROM), or remembers TO, and remembers at TO
+what is remembered of what FROM holds (*FROM-OUTSIDE*), on the disk. FROM is looked
+at again then, no other operation putting anything from outside there until FUNCTION
+is over (LAST-LOOK). What was done is undone when TO was not made, or what is there
+was there before, and what is remembered of TO when a file of your own took its place
+\(SETTLE-OUTSIDE-PLACES). Many made one after another go in a CALL-WITH-OUTSIDE-NAMES."
+  (call-with-outside-names
+   (list (cons from to))
+   (lambda ()
+     (call-holding-outside-names
+      *outside-names*
+      (lambda (hold)
+        (let* ((names *outside-names*) (named nil)
+               (looked-at (and (not origin-p) (not (remote-name-p from))
+                               (tuatara.io:path-stamp from :follow nil :failure nil)))
+               (origin (if origin-p origin (funcall (outside-names-origin-of names) from)))
+               (evidence (and origin (not (remote-name-p origin)) (evidence-path-p origin :follow t)
+                              (tuatara.io:path-stamp origin :follow nil)))
+               (marked nil) (carried nil) (own nil) (before nil) (done nil))
+          (labels ((there () (and to (not (remote-name-p to)) (tuatara.io:path-stamp to :follow nil :failure nil)))
+                   (remember (now)
+                     (when origin
+                       (let ((own (and now (tuatara.io:path-xattr-p now *origin-mark*))))
+                         (setf carried (and now (or own (write-origin-mark now origin))))
+                         (when (and carried (not own)) (setf marked now))))
+                     ;; most often nothing is remembered, and nothing need be
+                     (when (or (and origin (not carried)) (outside-table))
+                       (remember-outside-names names from to
+                                               (and origin (not carried) (place-kept-from-outside to)))
+                       (note-made names to t)))
+                   (naming (now name)
+                     (setf to name named t)
+                     (unless (remote-name-p to)
+                       (let ((now (and now (string-right-trim "/" now))))
+                         (remember now)
+                         ;; what carries the mark is untrusted with all it holds; and the lock is not held for what is
+                         ;; long in the making, which is not renamed
+                         (setf (values origin own)
+                               (if (and now (not carried))
+                                   (last-look names from to origin looked-at hold now)
+                                   (values origin nil)))
+                         (setf (gethash to (outside-names-given names)) t))))
+                   (carries-mark-p (after)
+                     (cond ((or carried (null origin)) carried)
+                           ((null named) (mark-from-outside to origin))
+                           ((and evidence (tuatara.io:same-stamped-file-p evidence after)) nil)
+                           (t (write-origin-mark (string-right-trim "/" to) origin)))))
+            (setf before (there))
+            (unwind-protect (multiple-value-prog1 (funcall function #'naming) (setf done t))
+              (let ((after (there)))
+                (cond
+                  ;; what was at TO before and is still there was not made from FROM
+                  ((and after (or done (null before) (not (tuatara.io:same-stamped-file-p before after))))
+                   (when origin (sb-ext:atomic-incf (car *marks-made*)))
+                   (let ((carries (carries-mark-p after)))
+                     (when (plusp (hash-table-count (outside-names-needed names)))
+                       (note-made names to (not carries))))
+                   ;; not done, what stands there is another's, also where a drive tells no two files apart
+                   (when done (note-own-file names from to looked-at after own)))
+                  (t (when (and named (not (remote-name-p to)) (plusp (hash-table-count (outside-names-made names))))
+                       (note-made names to nil))
+                     (when marked
+                       (ignoring-errors-reported ("taking the mark off ~a" marked)
+                         (tuatara.io:remove-path-xattr marked *origin-mark*))))))))))))))
+
+(defmacro keeping-untrusted ((from to &optional (naming (gensym "NAMING") naming-p)) &body body)
   "Run BODY, which makes TO, a file or directory, from FROM, by a copy, a move
 or another way; when FROM was untrusted before it ran (SOURCE-UNTRUSTED-P), TO
-is marked as come from outside (MARK-FROM-OUTSIDE) once BODY is over, whether it
-ended or failed, when TO is there; when it failed, only when what is at TO is
-not what was there before. When FROM was evidence and TO is the same file (a
-hard link, a move within one drive), nothing is written on it: it is remembered
-instead. BODY's values."
-  `(call-keeping-untrusted ,from ,to (lambda () ,@body)))
+is marked as come from outside (MARK-FROM-OUTSIDE), and what is remembered as come
+from outside in FROM is remembered in TO, before TO is there, so that nothing that
+goes wrong meanwhile leaves it trusted (CALL-KEEPING-UNTRUSTED). It stays so when
+BODY failed but TO is there and not what was there before. When FROM was evidence
+and TO is the same file (a hard link, a move within one drive), nothing is written
+on it: it is remembered instead. NAMING, when given, is a variable bound to the
+function BODY gives what names TO (TUATARA.IO:MOVE-PATH, COPY-PATH-TREE), or calls
+itself, just before; without it TO is remembered until BODY is over. BODY's values."
+  (let ((to-name (gensym "TO")))
+    `(let ((,to-name ,to))
+       (call-keeping-untrusted ,from ,to-name
+                               (lambda (,naming)
+                                 ,@(unless naming-p `((funcall ,naming nil ,to-name)))
+                                 ,@body)))))
+
+(defun trash-path-untrusted (path)
+  "Put PATH in the trash (TUATARA.IO:TRASH-PATH), untrusted there when it or what it
+holds is so here. Where it went, under a name of which nothing is remembered
+\(TRASH-NAME-FREE-P)."
+  (call-keeping-untrusted path nil
+                          (lambda (naming)
+                            (tuatara.io:trash-path path :naming naming :usable #'trash-name-free-p))))
 
 (defun from-outside-renamed (pairs)
   "Keep what is remembered as come from outside (*FROM-OUTSIDE*) untrusted where
 PAIRS, each (FROM . TO) of native names, renamed it or a directory it is in. The
 place it had stays remembered too."
-  (let ((kept (state-list-entries *from-outside*)))
-    (when kept
-      (let* ((moved (moved-path-function (loop for (from . to) in pairs
-                                               unless (remote-name-p to)
-                                                 collect (cons (place-kept-from-outside (string-right-trim "/" from))
-                                                               (place-kept-from-outside (string-right-trim "/" to))))))
-             (now (remove nil (mapcar moved kept))))
-        (when now
-          (state-list-put *from-outside* now)
-          (sb-ext:atomic-incf (car *marks-made*)))))))
+  (remember-from-outside (places-remembered-for pairs)))
 
 (pushnew 'from-outside-renamed *files-renamed-functions*)
 
@@ -306,7 +927,8 @@ phrase, or NIL when it is trusted: it is or may be evidence (EVIDENCE-REASON,
 links followed), or has another name that may be, told by its STAMP, which is
 looked at when not given; it is in one of *UNTRUSTED-DIRECTORIES*
 \(UNTRUSTED-DIRECTORY-OF), in the cache's copies of outside files
-\(UNTRUSTED-CACHE-P), or it or a directory holding it is marked as come from
+\(UNTRUSTED-CACHE-P), in what a copy or an unpacking cut short left
+\(UNFINISHED-PLACE), or it or a directory holding it is marked as come from
 outside (ORIGIN-MARKED-PLACE). When *UNTRUSTED-DIRECTORIES* cannot be read,
 every file is untrusted, and the reason says so. The kind of reason is a
 second value (TUATARA.IO:SAFE-VISIT-KIND): EVIDENCE-REASON's for evidence,
@@ -325,6 +947,9 @@ else :UNTRUSTED."
                  ((eq (setf directory (untrusted-directory-of path)) t) "*untrusted-directories* could not be read")
                  (directory (format nil "it is in ~a (*untrusted-directories*)" directory))
                  ((and local (untrusted-cache-p path)) "it is a copy of a file from outside, in Tuatara's cache")
+                 ((and local (setf directory (unfinished-place path)))
+                  (format nil "~:[it is in ~a,~;it is~*~] what a copy or an unpacking cut short left"
+                          (string= directory (string-right-trim "/" path)) directory))
                  ((and local (progn (setf (values marked how) (origin-marked-place path)) marked))
                   (let ((words
                           (if (eq how :kept)

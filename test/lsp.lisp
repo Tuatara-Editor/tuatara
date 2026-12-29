@@ -1153,6 +1153,49 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
       (tuatara.lsp::lsp-give-up-late)
       (false (tuatara.lsp::lsp-acting-p server)))))
 
+(define-test (lsp change-given-up-is-answered)
+  ;; C-g at the question whether a server's change is made is no: the change is not made, that is said, and the
+  ;; server, which waits for it, is answered so
+  (multiple-value-bind (f editor) (run-keys "")
+    (declare (ignore f))
+    (let ((tuatara.command:*editor* editor)
+          (server (stand-in-server "kea" :ready))
+          (answered '()))
+      (sb-int:encapsulate 'tuatara.lsp::lsp-apply-workspace-edit 'quit
+                          (lambda (function &rest more)
+                            (declare (ignore function more))
+                            (error 'tuatara.runtime:quit)))
+      (unwind-protect
+           (let ((tuatara.lsp::*lsp-answer* (lambda (result &optional error)
+                                              (declare (ignore error))
+                                              (push (tuatara.text:json-get result "applied") answered))))
+             (is eq :later (funcall (gethash "workspace/applyEdit" tuatara.lsp::*lsp-request-functions*)
+                                    server (tuatara.text:json-object "edit" (tuatara.text:json-object))))
+             (funcall (pop (tuatara.command:editor-deferred editor)))
+             (is equal '(:false) answered)
+             (true (search "kea's change not made" (tuatara.command:editor-message editor))))
+        (sb-int:unencapsulate 'tuatara.lsp::lsp-apply-workspace-edit 'quit)))))
+
+(define-test (lsp action-given-up-is-said-not-made)
+  ;; C-g at the question about an action's edit: the action is said not made, and its command is not run
+  (multiple-value-bind (f editor) (run-keys "")
+    (declare (ignore f))
+    (let ((tuatara.command:*editor* editor)
+          (server (stand-in-server "kea" :ready "executeCommandProvider")))
+      (sb-int:encapsulate 'tuatara.lsp::lsp-apply-workspace-edit 'quit
+                          (lambda (function &rest more)
+                            (declare (ignore function more))
+                            (error 'tuatara.runtime:quit)))
+      (unwind-protect
+           (tuatara.lsp::lsp-do-action server (tuatara.text:json-object
+                                               "title" "Import os" "edit" (tuatara.text:json-object)
+                                               "command" (tuatara.text:json-object "title" "Import os"
+                                                                                   "command" "kea.import")))
+        (sb-int:unencapsulate 'tuatara.lsp::lsp-apply-workspace-edit 'quit))
+      (false (tuatara.lsp::lsp-acting-p server))
+      (true (search "Import os: not made" (tuatara.command:editor-message editor))
+            "~a" (tuatara.command:editor-message editor)))))
+
 (define-test (lsp action-left-alone-not-said-done)
   ;; an action whose edit is left alone whole is said not made, and its command is not run
   (multiple-value-bind (f editor) (run-keys "")
@@ -1575,6 +1618,211 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
   (let ((server (tuatara.lsp::make-lsp-server "fake" '("fake") (namestring root) nil nil nil)))
     (setf (tuatara.lsp::lsp-server-encoding server) encoding)
     server))
+
+;; A server names the files it changes: none of those names may write lines of its own beside the question.
+(define-test (lsp names-in-a-change-hide-nothing)
+  (let ((details (nth-value 1 (tuatara.lsp::workspace-edit-question
+                               (fake-server "/nowhere/") (list (format nil "/nowhere/a~%b~c" (code-char #x202E))) t))))
+    (true (search "a^Jb<202E>" details))
+    (false (find (code-char #x202E) details))))
+
+;; A file in no project has its own directory for one. Lying in the home directory it is no workspace for a server,
+;; which would read and watch all of the home, by whatever name the home is reached.
+(define-test (lsp home-is-no-workspace)
+  (with-test-home (home)
+    (let* ((there (namestring home)) (source (format nil "~asrc/" there))
+           (other (namestring (merge-pathnames "../by-another-name" home))))
+      (ensure-directories-exist source)
+      (sb-posix:symlink (string-right-trim "/" there) other)
+      (dolist (root (list there "/" (format nil "~a/" other)))
+        (false (tuatara.lsp::lsp-workspace-p root) "~a" root))
+      (true (tuatara.lsp::lsp-workspace-p source))
+      (true (search "1 outside its project"
+                    (nth-value 1 (tuatara.lsp::workspace-edit-question
+                                  (fake-server there) (list (format nil "~aa.py" source)) nil))))
+      (let ((tuatara.lsp::*lsp-watched-trees* (make-hash-table :test 'equal)))
+        (tuatara.lsp::watch-project (fake-server there))
+        (is = 0 (hash-table-count tuatara.lsp::*lsp-watched-trees*)))
+      (flet ((told (root key) (gethash key (tuatara.lsp::lsp-initialize-params (fake-server root)))))
+        (dolist (key '("rootUri" "rootPath" "workspaceFolders"))
+          (is eq :null (told there key) "~a" key))
+        (is string= source (told source "rootPath"))))))
+
+;; A server given no workspace may take the directory it runs in for one: that is not the home either, and it goes
+;; once the server has ended.
+(define-test (lsp server-of-no-workspace-runs-elsewhere)
+  (with-test-home (home)
+    (let* ((there (namestring home)) (out (format nil "~aran-in" there))
+           (program (stand-in-formatter home :name "server.sh"
+                                             :script (format nil "pwd > '~a.new'~%mv '~a.new' '~a'~%cat > /dev/null"
+                                                             out out out)))
+           (tuatara.lsp::*lsp-servers* '())
+           (server (tuatara.lsp::lsp-start (list :name "stand-in" :command (list program)) there nil)))
+      (true (wait-until (lambda () (probe-file out)) 20))
+      (let ((ran-in (string-right-trim '(#\Newline) (alexandria:read-file-into-string out))))
+        (false (tuatara.io:path-within-p ran-in there) "~a" ran-in)
+        (true (probe-file ran-in))
+        (tuatara.lsp::lsp-stop server)
+        (true (wait-until (lambda () (null (probe-file ran-in))) 20) "deleted with the server")))))
+
+;; What a server of no workspace may change unasked is what is open in it, a note's blocks by the name it was given.
+(define-test (lsp blocks-of-a-note-in-the-home-are-the-servers)
+  (with-test-home (home)
+    (let ((server (fake-server home)) (address (format nil "~anote.org.py" (namestring home))))
+      (with-test-buffer (buffer "*note*" :text "")
+        (push (tuatara.lsp::make-lsp-doc buffer 'python (tuatara.defaults::path-uri address) #'identity)
+              (tuatara.lsp::lsp-server-documents server))
+        (true (tuatara.lsp::lsp-server-holds-p server address))
+        (false (tuatara.lsp::lsp-server-holds-p server (format nil "~aother.py" (namestring home))))))))
+
+;; What a formatter shut in sees: a project's top wherever it is, as its settings are there; the directory of a file in
+;; no project, but not one hidden in the home, by its name or where a link leads.
+(define-test (lsp what-a-formatter-sees)
+  (with-test-home (home)
+    (let ((there (namestring home)))
+      (flet ((place (name) (format nil "~a~a" there name)))
+        (dolist (name '(".config/app/src/" ".config/plain/" ".ssh/" "private/keys/" ".local/hidden/" "src/"))
+          (ensure-directories-exist (place name)))
+        (put-file (place ".config/app/Cargo.toml") "")
+        (sb-posix:symlink (place "private/keys") (place ".gnupg"))
+        (sb-posix:symlink (place ".local/hidden") (place "plain"))
+        (flet ((seen (name)
+                 (with-test-buffer (buffer "*formatted*" :text "")
+                   (setf (tuatara.command:buffer-given-directory buffer) (place name))
+                   (multiple-value-bind (directory project)
+                       (tuatara.lsp::format-project-directory buffer (tuatara.defaults::find-language 'rust))
+                     (and (tuatara.lsp::formatter-shown-p directory project) (subseq directory (length there)))))))
+          (is equal ".config/app/" (seen ".config/app/src/"))
+          (is equal "src/" (seen "src/"))
+          (dolist (name '(".config/plain/" ".ssh/" ".gnupg/" "plain/" ""))
+            (is eq nil (seen name) "~a" name))))
+      (false (tuatara.lsp::formatter-shown-p there t)))))
+
+(define-test (lsp formatter-says-why-a-project-is-not-shown)
+  ;; a project of your settings that holds the directory ~/.ssh leads to is not shown: its file is laid out from its
+  ;; text alone, and that is said; any other project is shown, and nothing is said
+  (if (not (eq :ready (tuatara.io:sandbox-status)))
+      (skip "no sandbox here" (true nil))
+      (with-test-home (home)
+        (let ((there (namestring home)) (said '()))
+          (flet ((formatted (project)
+                   (let* ((directory (format nil "~a~a/" there project))
+                          (kept (put-file (ensure-directories-exist (format nil "~asettings" directory)) "settings"))
+                          (formatter (stand-in-formatter (ensure-directories-exist (merge-pathnames "bin/" home))
+                                                         :script (format nil "cat '~a' 2>/dev/null || cat" kept))))
+                     (multiple-value-bind (output failed unshown)
+                         (tuatara.lsp::formatter-output formatter '() (tuatara.text:string-octets "text") directory
+                                                        (list nil) :project t)
+                       (is eq nil failed)
+                       (list (tuatara.text:lenient-string (coerce output 'tuatara.text:octets)) unshown)))))
+            (ensure-directories-exist (format nil "~adotfiles/ssh/" there))
+            (sb-posix:symlink "dotfiles/ssh" (format nil "~a.ssh" there))
+            (is equal '("settings" nil) (formatted "code"))
+            (destructuring-bind (output unshown) (formatted "dotfiles")
+              (is string= "text" output)
+              (true (search "is not shown to it, shut in: your private keys are kept there" unshown) "~a" unshown)
+              (with-test-buffer (buffer "init.vim" :text "a")
+                (gathering-messages (said)
+                  (dolist (why (list unshown nil))
+                    (tuatara.lsp::finish-formatting buffer "fmt" (tuatara.buffer:buffer-version buffer) nil
+                                                    (constantly 1) :unshown why)))
+                (is equal (list (format nil "init.vim formatted by fmt, 1 place changed, without the project's ~
+                                             settings: ~a" unshown)
+                                "init.vim formatted by fmt, 1 place changed")
+                    (reverse said)))))))))
+
+(define-test (lsp formatter-of-a-project-with-keys-sees-its-settings)
+  ;; a project that holds your private keys: the file laid out and the settings files above it are shown, each alone,
+  ;; nothing else of the project, a link not at all; and nothing is said of settings not used
+  (if (not (eq :ready (tuatara.io:sandbox-status)))
+      (skip "no sandbox here" (true nil))
+      (with-test-home (home)
+        (let* ((there (namestring home)) (top (format nil "~adotfiles/" there)) (at (format nil "~asrc/deep/" top))
+               (file (format nil "~aa.c" at)))
+          (flet ((put (name) (put-file (ensure-directories-exist (concatenate 'string top name)) name)))
+            (mapc #'put '("src/deep/a.c" "src/deep/b.c" "src/.clang-format" ".editorconfig" "notes" "ssh/id_ed25519"))
+            (put-file (concatenate 'string there ".clang-format") "above the project")
+            (sb-posix:symlink "dotfiles/ssh" (format nil "~a.ssh" there))
+            (sb-posix:symlink "../../ssh/id_ed25519" (concatenate 'string at ".clang-format"))
+            (is equal (list file (format nil "~asrc/.clang-format" top) (format nil "~a.editorconfig" top))
+                (tuatara.lsp::formatter-files-shown file top))
+            (is equal (list (concatenate 'string at ".clang-format"))
+                (nth-value 1 (tuatara.lsp::formatter-files-shown file top)))
+            (is equal '() (tuatara.lsp::formatter-files-shown (concatenate 'string at "new.c") top))
+            (is equal '() (tuatara.lsp::formatter-files-shown nil top))
+            (let ((formatter (stand-in-formatter (ensure-directories-exist (merge-pathnames "bin/" home))
+                                                 :script "cat >/dev/null; pwd; find . -type f | sort")))
+              (multiple-value-bind (output failed unshown links)
+                  (tuatara.lsp::formatter-output formatter '() (tuatara.text:string-octets "text") top (list nil)
+                                                 :project t :file file)
+                (is eq nil failed)
+                (is eq nil unshown)
+                ;; the link left out is said, the first time alone
+                (let ((tuatara.lsp::*formatter-links-told* '()) (said '()))
+                  (with-test-buffer (buffer "a.c" :text "a")
+                    (gathering-messages (said)
+                      (loop repeat 2
+                            do (tuatara.lsp::finish-formatting buffer "fmt" (tuatara.buffer:buffer-version buffer) nil
+                                                               (constantly 1) :links links)))
+                    (is equal (list (format nil "a.c formatted by fmt, 1 place changed; ~a left out: a link is not ~
+                                                 followed where your private keys are kept"
+                                            (tuatara.command:abbreviated-path
+                                             (concatenate 'string at ".clang-format")))
+                                    "a.c formatted by fmt, 1 place changed")
+                        (reverse said))))
+                (is string= (format nil "~a~%./.editorconfig~%./src/.clang-format~%./src/deep/a.c~%"
+                                    (string-right-trim "/" top))
+                    (tuatara.text:lenient-string (coerce output 'tuatara.text:octets))))))))))
+
+(define-test (lsp formatter-not-shown-keys)
+  (if (not (eq :ready (tuatara.io:sandbox-status)))
+      (skip "no sandbox here" (true nil))
+      (with-test-home (home)
+        (let* ((directory (format nil "~a.config/app/" (namestring home)))
+               (kept (format nil "~akept" directory))
+               (formatter (stand-in-formatter (ensure-directories-exist (merge-pathnames "bin/" home))
+                                              :script (format nil "cat '~a' 2>/dev/null || cat" kept))))
+          (put-file (ensure-directories-exist kept) "what is kept there")
+          (flet ((output (&rest keys)
+                   (tuatara.text:lenient-string
+                    (coerce (apply #'tuatara.lsp::formatter-output formatter '() (tuatara.text:string-octets "text")
+                                   directory (list nil) keys)
+                            'tuatara.text:octets))))
+            (is string= "text" (output))
+            (is string= "what is kept there" (output :project t)))))))
+
+;; A message made on the writer thread that fails must not stop what comes after it from being written.
+(define-test (lsp a-message-that-cannot-be-made-left-out)
+  (let ((server (fake-server "/nowhere/"))
+        (process (sb-ext:run-program "cat" '() :search t :input :stream :output :stream :wait nil)))
+    (setf (tuatara.lsp::lsp-server-process server) process)
+    (unwind-protect
+         (progn
+           (tuatara.lsp::lsp-start-writing server)
+           (tuatara.lsp::lsp-send server (lambda () (error "no text")))
+           (tuatara.lsp::lsp-notify server "exit")
+           (sb-concurrency:send-message (tuatara.lsp::lsp-server-outbox server) :end)
+           (let ((got (sb-sys:with-deadline (:seconds 20)
+                        (uiop:slurp-stream-string (sb-ext:process-output process)))))
+             (true (search "\"exit\"" got) "~s" got)))
+      (sb-ext:process-close process))))
+
+(define-test (lsp a-file-told-of-looked-at-once)
+  (with-test-directory (dir)
+    (let ((server (fake-server (namestring dir))))
+      (multiple-value-bind (found calls)
+          (counting-calls (tuatara.io:really-within-p)
+            (loop repeat 3 collect (tuatara.lsp::file-in-project-p server (format nil "~aa.py" (namestring dir)))))
+        (is equal '(t t t) found)
+        (is = 1 calls)))))
+
+(define-test (lsp a-command-not-sent-not-awaited)
+  (let ((server (fake-server "/nowhere/")))
+    (setf (tuatara.lsp::lsp-server-status server) :stopped)
+    (tuatara.lsp::lsp-do-action server (tuatara.text:json-object
+                                        "title" "Do it"
+                                        "command" (tuatara.text:json-object "title" "Do it" "command" "kea.do")))
+    (is equal '() (tuatara.lsp::lsp-server-acting server))))
 
 (define-test (lsp servers-kept-while-trust-pending)
   ;; a project still looked through for evidence directories is not taken as untrusted: its servers keep
@@ -3857,6 +4105,21 @@ which offers CAPABILITY and never answers: the buffer and the server."
           (mapcar (lambda (m) (list (tuatara.text:json-get m "method") (- (tuatara.text:json-get m "id") first -1)))
                   sent)))))
 
+(define-test (lsp kept-places-handed-out-as-they-are)
+  ;; the tokens a frame paints are those kept, moved with the text, not copies: little more than the 16 octets
+  ;; of its place in the list is made for each
+  (with-test-buffer (buffer "*tokens*" :text (make-string 4000 :initial-element #\a))
+    (let* ((items (coerce (loop for at from 0 below 4000 by 10 collect (list at (+ at 5) :keyword)) 'simple-vector))
+           (placed (tuatara.lsp::make-placed (tuatara.buffer:buffer-version buffer) items)))
+      (flet ((shown () (tuatara.lsp::placed-between placed buffer 1004 2000)))
+        (is = 100 (length (shown)))
+        (is eq (svref items 100) (first (shown)))
+        (true (< (/ (tuatara.bench::least-garbage #'shown :times 1000) 1000) (* 24 100)))
+        (tuatara.buffer:buffer-delete buffer 1010 1015)
+        (tuatara.buffer:buffer-insert buffer 0 "bb")
+        ;; the one whose text went left out, the others where the text now has them
+        (is equal '((1002 1007 :keyword) (1017 1022 :keyword)) (subseq (shown) 0 2))))))
+
 (define-test (lsp state-sign-makes-nothing)
   ;; asked in each frame for each window, how servers serve a buffer makes no garbage
   (let* ((buffer (tuatara.buffer:make-buffer "state.py"))
@@ -4366,6 +4629,48 @@ language SHADOW when given, in a session of an editor, nothing untrusted; the bu
                          (sb-int:unencapsulate 'tuatara.lsp::put-text-by-lines 'fails))
                        (when buffer (tuatara.buffer:kill-buffer buffer)))))))))
 
+(define-test (lsp what-follows-waiting-saves-in-their-order)
+  ;; the second save held until what was to follow the first has been looked at: it waits for that save, and comes before
+  ;; what follows the second, which may kill the buffer
+  (with-test-directory (dir)
+    (let* ((file (namestring (put-file (merge-pathnames "a.txt" dir) (format nil "kea~%"))))
+           (other (native-in dir "b.txt"))
+           (tuatara-user:*format-on-save* nil) (tuatara.defaults::*modal-editing* nil) (tuatara.defaults::*save-wait* 0)
+           (gate (list nil)) (held (list nil)) (followed '()) (buffer nil))
+      (flet ((follow (name)
+               (lambda (b)
+                 (push (list name (and (tuatara.defaults::live-buffer-p b) t)) followed)
+                 (when (eq name :other) (tuatara.buffer:kill-buffer b)))))
+        (sb-int:encapsulate 'tuatara.io::write-text-file 'held
+                            (lambda (function rope path &rest arguments)
+                              (when (uiop:string-suffix-p (tuatara.io:native path) "/b.txt")
+                                (setf (car held) t)
+                                (wait-until (lambda () (car gate)) 30))
+                              (apply function rope path arguments)))
+        (unwind-protect
+             (auto-save-session
+              (list (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed file))
+                    (lambda ()
+                      (setf buffer (tuatara.command:current-buffer))
+                      (tuatara.buffer:buffer-insert buffer 0 "tui ")
+                      (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::waiting-saves)
+                            (list (cons nil (follow :own)) (cons other (follow :other))))
+                      (tuatara.lsp::make-waiting-saves buffer))
+                    ;; the first is taken in, and what came of that has had its turn as a command
+                    (list :until (lambda ()
+                                   (and (car held)
+                                        (null (tuatara.command::editor-deferred tuatara.command:*editor*)))))
+                    (lambda ()
+                      (is equal '() followed)
+                      (setf (car gate) t))
+                    (list :until (lambda () (= 2 (length followed))))))
+          (setf (car gate) t)
+          (sb-int:unencapsulate 'tuatara.io::write-text-file 'held)
+          (when (and buffer (tuatara.defaults::live-buffer-p buffer)) (tuatara.buffer:kill-buffer buffer)))
+        (is equal '((:own t) (:other t)) (reverse followed))
+        (is string= "tui kea" (text-on-disk file))
+        (is string= "tui kea" (text-on-disk other))))))
+
 (define-test (lsp saves-waiting-for-a-servers-format-all-made)
   ;; the same where a language server lays the text out, whatever it answers, or the buffer read only by then
   (dolist (ending '(:answered :timeout :read-only))
@@ -4407,6 +4712,394 @@ language SHADOW when given, in a session of an editor, nothing untrusted; the bu
             (sb-int:unencapsulate 'tuatara.lsp::buffer-language 'python)
             (sb-int:unencapsulate 'tuatara.lsp::installed-program 'none)
             (sb-int:unencapsulate 'tuatara.lsp::lsp-request 'kept)))))))
+
+(defun call-with-a-save-awaiting-its-server (function &key (on-disk "") between)
+  "Call FUNCTION with a buffer of one.py, its path and a function: the buffer's text, x  = 1, is to be formatted before
+it is saved, and that function gives the server's answer, ANSWER as LSP-REQUEST's THEN takes it, a result and an error.
+The save is asked for, and put off, before FUNCTION is called. BETWEEN, a function of the path, is called before that;
+ON-DISK is the text of the file first."
+  (with-test-directory (dir)
+    (with-one-doc (buffer doc server) (format nil "x  = 1~%")
+      (let ((tuatara.defaults::*before-save-functions* (list 'tuatara.lsp::format-before-save))
+            (tuatara.defaults::*saves-to-come* (list 'tuatara.lsp::format-save-to-come))
+            (tuatara-user:*format-on-save* '(python))
+            (path (native-in dir "one.py"))
+            (waiting nil))
+        (setf (gethash "documentFormattingProvider" (tuatara.lsp::lsp-server-capabilities server)) t
+              ;; as a file visited has it: under a string the file on disk would not be looked at
+              (tuatara.buffer:buffer-file buffer) (tuatara.io:expand-path path))
+        (put-file path on-disk)
+        (setf (tuatara.io::buffer-file-stamp buffer) (tuatara.io:path-stamp path))
+        ;; no content has this number: changed, and not saved
+        (tuatara.buffer:buffer-mark-saved buffer -1)
+        (when between (funcall between path))
+        (with-functions-replaced ((tuatara.lsp::buffer-language
+                                   (lambda (&rest arguments)
+                                     (declare (ignore arguments))
+                                     (tuatara.defaults::find-language 'python)))
+                                  (tuatara.lsp::installed-program (constantly nil))
+                                  (tuatara.lsp::lsp-request
+                                   (lambda (server method parameters then &key seconds)
+                                     (declare (ignore server method parameters seconds))
+                                     (setf waiting then))))
+          (true (tuatara.defaults::save-buffer-with-care buffer))
+          (true waiting)
+          (funcall function buffer path
+                   (lambda (&optional result error) (funcall (shiftf waiting nil) result error))))))))
+(defun saves-ended (buffer)
+  "Wait, at most ten seconds, until no save of BUFFER runs, and take it in."
+  (tuatara.runtime:wait-until (lambda ()
+                                (tuatara.runtime:take-in-jobs)
+                                (null (tuatara.io:save-of buffer)))
+                              10))
+
+(define-test (lsp leaving-waits-for-a-save-that-awaits-its-server)
+  ;; what leaves the editor waits for the save put off, whether the server answers late, never or with an error; the
+  ;; mode line shows the save until then
+  (loop for (answer error wanted) in (list (list (vector (text-edit-json 0 1 0 3 " ")) nil "x = 1")
+                                           (list nil :timeout "x  = 1")
+                                           (list nil (tuatara.text:json-object "message" "no room") "x  = 1"))
+        do (call-with-a-save-awaiting-its-server
+            (lambda (buffer path answered)
+              (let ((ticks 0))
+                (true (search "Save waits" (tuatara.defaults::files-mode-line nil buffer)))
+                (is string= "" (alexandria:read-file-into-string path))
+                (with-functions-replaced ((tuatara.lsp::lsp-tick (lambda (editor)
+                                                                   (declare (ignore editor))
+                                                                   (when (= 3 (incf ticks))
+                                                                     (funcall answered answer error)))))
+                  (true (tuatara.defaults::saves-ended-p (list buffer))))
+                (is = 3 ticks)
+                (is equal wanted (text-on-disk path) "~s" error)
+                (false (tuatara.buffer:buffer-modified-p buffer))
+                (false (search "Save waits" (or (tuatara.defaults::files-mode-line nil buffer) "")))
+                (when error
+                  (true (search "could not format" (last-message)) "~a" (last-message))
+                  (true (search "Wrote" (last-message)) "~a" (last-message))))))))
+
+(define-test (lsp typing-does-not-keep-a-save-waiting)
+  ;; the text changed before the server answers: it is saved as it is then, once, no other answer asked for, and that it
+  ;; was not laid out is said with the save
+  (call-with-a-save-awaiting-its-server
+   (lambda (buffer path answered)
+     (tuatara.buffer:buffer-insert buffer 0 (format nil "y  = 2~%"))
+     (funcall answered (vector (text-edit-json 0 1 0 3 " ")))
+     (true (saves-ended buffer))
+     (is string= (format nil "y  = 2~%x  = 1") (text-on-disk path))
+     (false (tuatara.lsp::format-awaited-p buffer))
+     (true (search "Wrote" (last-message)))
+     (true (search "changed while" (last-message)) "~a" (last-message)))))
+
+(define-test (lsp a-save-that-fails-once-its-server-answered-is-told)
+  ;; the buffer stays changed, the file is as it was, that and why is said, and nothing waits any more
+  (call-with-a-save-awaiting-its-server
+   (lambda (buffer path answered)
+     (with-functions-replaced ((tuatara.io:start-save (lambda (&rest arguments)
+                                                        (declare (ignore arguments))
+                                                        (error "No space left on device"))))
+       (funcall answered (vector (text-edit-json 0 1 0 3 " "))))
+     (is string= (format nil "~a is not saved: No space left on device" (tuatara.buffer:buffer-name buffer))
+         (last-message))
+     (true (tuatara.buffer:buffer-modified-p buffer))
+     (is string= "" (alexandria:read-file-into-string path))
+     (false (tuatara.buffer:buffer-local buffer 'tuatara.lsp::waiting-saves))
+     (false (tuatara.defaults::save-to-come buffer))
+     (true (tuatara.defaults::save-buffer-with-care buffer))
+     (true (saves-ended buffer))
+     (is string= "x = 1" (text-on-disk path)))))
+
+(define-test (lsp leaving-waits-for-every-save-that-waited)
+  ;; three saves of one buffer wait, as its own file and as two others, and are made one after another: whichever of
+  ;; them is slow, or all, and whether the first runs already as leaving is asked for or none does, all are on disk
+  ;; before the editor goes; when one fails that is told, the editor stays, and the others are made
+  (loop for (slow failing) in '((:all nil) ("two.py" nil) ("one.py" nil) ("three.py" nil)
+                                ("two.py" "two.py") ("two.py" "three.py") ("one.py" "one.py"))
+        do (dolist (running '(t nil))
+             (call-with-a-save-awaiting-its-server
+              (lambda (buffer path answered)
+                (let* ((tuatara.defaults::*save-wait* 1/20)
+                       (paths (loop for name in '("one.py" "two.py" "three.py")
+                                    collect (concatenate 'string (directory-namestring path) name)))
+                       (answer (vector (text-edit-json 0 1 0 3 " ")))
+                       (case (list slow failing running)) (said '()))
+                  (dolist (path (rest paths)) (tuatara.defaults::save-buffer-with-care buffer :path path))
+                  (call-with-writes-met
+                   (lambda ()
+                     (with-functions-replaced ((tuatara.lsp::lsp-tick (lambda (editor)
+                                                                        (declare (ignore editor))
+                                                                        (when answer
+                                                                          (funcall answered (shiftf answer nil))))))
+                       (when running (tuatara.lsp::lsp-tick nil))
+                       (with-functions-replaced ((tuatara.defaults::y-or-n-p* (constantly t))
+                                                 (tuatara.defaults::yes-or-no-p* (constantly t)))
+                         (gathering-messages (said)
+                           (let ((left (and (tuatara.defaults::jobs-quit-query)
+                                            (tuatara.defaults::save-before-going (list buffer) "exiting"))))
+                             (is eq (null failing) (and left t) "~a ~s" case said))))
+                       ;; nothing runs on as it goes; what is left after a failure is made as well
+                       (unless failing (false (tuatara.io:save-of buffer) "~a" case))
+                       (tuatara.runtime:wait-until (lambda ()
+                                                     (tuatara.runtime:take-in-jobs)
+                                                     (null (tuatara.io:save-of buffer)))
+                                                   10)))
+                   (lambda (name)
+                     (when (or (eq slow :all) (equal name slow)) (sleep 0.3))
+                     (when (equal name failing) (error "No space left on device"))))
+                  (loop for path in paths
+                        unless (equal (file-namestring path) failing)
+                          do (is equal "x = 1" (text-on-disk path) "~a ~a ~s" case path said))
+                  (when failing
+                    (true (find-if (lambda (words) (search "No space left" words)) said) "~a ~s" case said))))))))
+
+(define-test (lsp leaving-waits-for-a-save-as-another-file)
+  ;; the buffer has no changes of its own, and so is not asked about: the other file is written all the same
+  (call-with-a-save-awaiting-its-server
+   (lambda (buffer path answered)
+     (let ((other (concatenate 'string (directory-namestring path) "two.py")) (asked '()))
+       (tuatara.defaults::save-buffer-with-care buffer :path other)
+       (tuatara.buffer:buffer-mark-saved buffer)
+       (with-functions-replaced ((tuatara.lsp::lsp-tick (lambda (editor)
+                                                          (declare (ignore editor))
+                                                          (when answered (funcall (shiftf answered nil)))))
+                                 (tuatara.defaults::yes-or-no-p* (lambda (&rest arguments) (push arguments asked) t)))
+         (true (tuatara.defaults::save-before-going (list buffer) "exiting")))
+       (is equal '() asked)
+       (is equal "x  = 1" (text-on-disk other))))))
+
+(define-test (lsp no-waiting-save-is-made-as-the-editor-ends)
+  ;; leaving was answered with no: the servers' end, which answers all that waits for them,
+  ;; writes nothing and asks nothing, of a file changed on disk either
+  (dolist (changed '(nil t))
+    (call-with-a-save-awaiting-its-server
+     (lambda (buffer path answered)
+       (when changed (put-file path "written by another program"))
+       (let ((asked '())
+             (tuatara.lsp::*lsp-servers* (list (tuatara.lsp::make-lsp-server "late" '("late") path nil nil nil))))
+         (with-functions-replaced ((tuatara.lsp::lsp-stop
+                                    (lambda (server)
+                                      (declare (ignore server))
+                                      (funcall answered nil (tuatara.text:json-object "message" "it stopped"))))
+                                   (tuatara.defaults::yes-or-no-p* (lambda (&rest arguments) (push arguments asked) t)))
+           (tuatara.lsp::lsp-stop-all)
+           (true (saves-ended buffer)))
+         (is equal '() asked))
+       (is string= (if changed "written by another program" "") (alexandria:read-file-into-string path))
+       (true (tuatara.buffer:buffer-modified-p buffer))))))
+
+(defun stopped-with-no-one-to-ask (&key closed answered)
+  "End an editor with no one to ask, as the system asks a daemon to, or CLOSED, its terminal gone, with ANSWERED after
+leaving was answered. What it asked all the same, what its log says, and the seconds
+it was given to end in (GUARD-LEAVING), each time it was."
+  (let ((asked '()) (given '())
+        (tuatara.defaults::*daemon* (not closed)) (tuatara.defaults::*changes-answered-for* answered)
+        (tuatara.defaults::*editor-end* (tuatara.defaults::make-editor-end))
+        (tuatara.defaults::*waiting-save-functions* (list 'tuatara.lsp::make-waiting-saves)))
+    (with-functions-replaced ((tuatara.defaults::stop-daemon (constantly nil))
+                              (tuatara.defaults::guard-leaving
+                               (lambda (end seconds &rest thread)
+                                 (declare (ignore end thread))
+                                 (push seconds given)))
+                              (tuatara.defaults::yes-or-no-p* (lambda (&rest arguments) (push arguments asked) t)))
+      (let ((log (with-output-to-string (*error-output*)
+                   (if closed
+                       (tuatara.defaults::changes-at-exit nil)
+                       (tuatara.defaults::stop-with-no-one-to-ask nil "ended")))))
+        (values asked log given)))))
+
+(define-test (lsp an-editor-with-no-one-to-ask-has-a-time-to-end-by)
+  ;; asked by the system or its terminal gone, it is given the time it may take before it waits for anything; not so
+  ;; when a person answered. The times of its parts fit in it, and all of it in what the system gives
+  (dolist (closed '(nil t))
+    (is equal (list tuatara.defaults::*leaving-seconds*) (nth-value 2 (stopped-with-no-one-to-ask :closed closed))
+        "~a" closed))
+  (is equal '() (nth-value 2 (stopped-with-no-one-to-ask :closed t :answered t)))
+  (true (<= tuatara.defaults::*leaving-seconds* 40))
+  (true (<= (+ tuatara.defaults::*unheard-seconds* tuatara.defaults::*no-one-to-ask-save-seconds*
+               tuatara.lsp::*answered-server-end-seconds* 5)
+            (* 7/8 tuatara.defaults::*leaving-seconds*))))
+
+(define-test (lsp a-waiting-save-is-made-as-it-stands-with-no-one-to-ask)
+  ;; ended from outside while the server is still at work: the text is written as it is, after the copies of the
+  ;; changes, nothing asked; a file changed on disk meanwhile is left alone, and its changes are in the copy
+  (loop for (changed closed) in '((nil nil) (t nil) (nil t) (t t))
+        do (call-with-a-save-awaiting-its-server
+            (lambda (buffer path answered)
+              (declare (ignore answered))
+              (when changed (put-file path "written by another program"))
+              (let ((tuatara-user:*auto-save* t))
+                (multiple-value-bind (asked log) (stopped-with-no-one-to-ask :closed closed)
+                  (is equal '() asked)
+                  (unless closed (true (search "1 buffer with changes auto-saved" log) "~a" log))
+                  (false (search "lost" log) "~a" log)))
+              (is string= (if changed "written by another program" (format nil "x  = 1~%"))
+                  (alexandria:read-file-into-string path))
+              (is eq changed (and (tuatara.buffer:buffer-modified-p buffer) t)))))
+  ;; leaving was answered: what was not saved stays so
+  (call-with-a-save-awaiting-its-server
+   (lambda (buffer path answered)
+     (declare (ignore answered))
+     (stopped-with-no-one-to-ask :closed t :answered t)
+     (is string= "" (alexandria:read-file-into-string path))
+     (true (tuatara.buffer:buffer-modified-p buffer))))
+  ;; the copies come first
+  (call-with-a-save-awaiting-its-server
+   (lambda (buffer path answered)
+     (declare (ignore buffer answered))
+     (let ((then nil))
+       (with-functions-replaced ((tuatara.defaults::auto-save-every-change
+                                  (lambda (&rest arguments)
+                                    (declare (ignore arguments))
+                                    (setf then (alexandria:read-file-into-string path))
+                                    (values 0 '()))))
+         (stopped-with-no-one-to-ask))
+       (is equal "" then)
+       (is equal "x  = 1" (text-on-disk path))))))
+
+(define-test (lsp changes-are-settled-before-the-servers-end)
+  ;; the exit function that makes the waiting saves is called before those that stop what a save needs
+  (let ((tuatara.command:*exit-functions* (list 'tuatara.lsp::lsp-stop-all 'tuatara.defaults::close-remote-links
+                                                'tuatara.defaults::changes-at-exit)))
+    (tuatara.defaults::install-ending)
+    (is equal '(tuatara.defaults::changes-at-exit tuatara.lsp::lsp-stop-all tuatara.defaults::close-remote-links)
+        tuatara.command:*exit-functions*))
+  (with-editor-session (editor)
+    (is eq 'tuatara.defaults::changes-at-exit (first tuatara.command:*exit-functions*))))
+
+(define-test (lsp every-waiting-save-is-made-with-no-one-to-ask)
+  ;; the second file of a save under another name, and the first of a buffer that had none, which no copy keeps; also
+  ;; when a save has ended and is not taken in yet as the next is looked for
+  (dolist (new '(nil t))
+    (call-with-a-save-awaiting-its-server
+     (lambda (buffer path answered)
+       (declare (ignore answered))
+       (let ((second (native-in (directory-namestring path) "two.py")) (tuatara-user:*auto-save* nil))
+         (when new
+           (tuatara.lsp::forget-waiting-saves)
+           (setf (tuatara.buffer:buffer-file buffer) nil))
+         (true (tuatara.defaults::save-buffer-with-care buffer :path second))
+         (false (tuatara.io:path-stamp second))
+         (with-functions-replaced ((tuatara.defaults::running-jobs (constantly '())))
+           (multiple-value-bind (asked log) (stopped-with-no-one-to-ask)
+             (is equal '() asked)
+             (false (search "lost" log) "~a" log)))
+         (is equal "x  = 1" (text-on-disk second))
+         (is equal (if new "" "x  = 1") (text-on-disk path))
+         (false (tuatara.buffer:buffer-modified-p buffer)))))))
+
+(define-test (lsp servers-that-do-not-read-end-with-the-editor)
+  ;; servers that take no notice of being asked to end are gone as the editor is, all in the time of one
+  (let* ((mark (format nil "36.~d" (+ 100000 (random 900000))))
+         (servers (loop for name in '("one" "two" "three")
+                        for server = (tuatara.lsp::make-lsp-server name (list name) "/" nil nil nil)
+                        do (setf (tuatara.lsp::lsp-server-process server)
+                                 (tuatara.io:start-program
+                                  (list (tuatara.io:find-program "sh") "-c"
+                                        (format nil "trap '' TERM; while :; do sleep ~a; done" mark))))
+                        collect server))
+         (tuatara.lsp::*lsp-servers* servers)
+         (start (get-internal-real-time)))
+    (sleep 0.3)
+    (tuatara.lsp::lsp-stop-all)
+    (true (< (tuatara.runtime:seconds-since start) 2))
+    (true (gone-within mark 1))
+    (is equal '() tuatara.lsp::*lsp-servers*)))
+
+(defun server-that-ends-after (seconds mark &key (answers t))
+  "A language server started, a shell script that, with ANSWERS, answers being asked to
+shut down, else passes over being told to end, and then takes SECONDS to end, writing
+the file MARK, a whole path, last."
+  (assert (uiop:string-prefix-p "/" mark))
+  (let ((server (tuatara.lsp::make-lsp-server "slow" '("slow") "/" nil nil nil)))
+    (setf (tuatara.lsp::lsp-server-process server)
+          (tuatara.io:start-program
+           (list (tuatara.io:find-program "sh") "-c"
+                 ;; each message is its length, an empty line and the text, with no newline after it
+                 (format nil "~:[trap '' TERM; ~;r='{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":null}'; read l; ~
+                              printf 'Content-Length: %d\\r\\n\\r\\n%s' ${#r} \"$r\"; ~]sleep ~a; echo kept > '~a'"
+                         answers seconds mark))
+           :input :stream :output :stream :error :stream :external-format :latin-1)
+          (tuatara.lsp::lsp-server-status server) :ready)
+    (tuatara.lsp::lsp-start-reading server)
+    (tuatara.lsp::lsp-start-writing server)
+    server))
+
+(define-test (lsp a-server-that-answered-may-end-in-its-time)
+  ;; one that answered being asked to shut down has two seconds to write what it keeps; one that did not has half of
+  ;; one; a quick one is not waited for longer than it takes; and all are waited for together
+  (with-test-directory (dir)
+    (flet ((mark (name) (native-in dir name))
+           (stopped (&rest servers)
+             (let ((tuatara.lsp::*lsp-servers* servers) (start (get-internal-real-time)))
+               (sleep 0.1)
+               (tuatara.lsp::lsp-stop-all)
+               (float (- (tuatara.runtime:seconds-since start) 0.1)))))
+      (let ((taken (stopped (server-that-ends-after 1.2 (mark "first")) (server-that-ends-after 1.2 (mark "second")))))
+        (true (< 1 taken 1.9) "~a s" taken)
+        (true (and (probe-file (mark "first")) (probe-file (mark "second"))) "both wrote what they keep"))
+      (let ((taken (stopped (server-that-ends-after 1.2 (mark "deaf") :answers nil))))
+        (true (< taken 1) "~a s" taken)
+        ;; the same one left alone does write
+        (let ((left (server-that-ends-after 0.2 (mark "left") :answers nil)))
+          (true (wait-until (lambda () (probe-file (mark "left"))) 5) "written when it has the time")
+          (tuatara.io:done-with-program (tuatara.lsp::lsp-server-process left)))
+        (sleep 1)
+        (false (probe-file (mark "deaf")) "ended before it wrote"))
+      (let ((taken (stopped (server-that-ends-after 60 (mark "never")))))
+        (true (< 1.7 taken 2.6) "~a s" taken))
+      (let ((taken (stopped (server-that-ends-after 0.05 (mark "quick")))))
+        (true (< taken 0.4) "~a s" taken)
+        (true (probe-file (mark "quick")))))))
+
+(define-test (lsp why-a-waiting-save-is-not-made-is-said-once)
+  ;; C-g at a question that comes once the server answered: its words name the file, once
+  (call-with-a-save-awaiting-its-server
+   (lambda (buffer path answered)
+     (put-file path "written by another program")
+     (with-functions-replaced ((tuatara.defaults::yes-or-no-p* (lambda (&rest arguments)
+                                                                 (declare (ignore arguments))
+                                                                 (error 'tuatara.runtime:quit))))
+       (funcall answered (vector (text-edit-json 0 1 0 3 " "))))
+     (is string= (format nil "~a is not saved" (tuatara.buffer:buffer-name buffer)) (last-message))
+     (true (tuatara.buffer:buffer-modified-p buffer)))))
+
+(define-test (lsp a-read-only-buffer-is-said-with-its-save)
+  ;; the buffer became read-only while the server was at work: why nothing was put in is said beside the save's words
+  (call-with-a-save-awaiting-its-server
+   (lambda (buffer path answered)
+     (setf (tuatara.buffer:buffer-read-only-p buffer) t)
+     (funcall answered (vector (text-edit-json 0 1 0 3 " ")))
+     (true (saves-ended buffer))
+     (is equal "x  = 1" (text-on-disk path))
+     (true (search "Wrote" (last-message)) "~a" (last-message))
+     (true (search "became read-only meanwhile" (last-message)) "~a" (last-message)))))
+
+(define-test (lsp a-file-changed-on-disk-is-asked-about-as-the-save-is)
+  ;; the question comes when the save is asked for, not once the server has answered and something else is typed; one
+  ;; more change on disk after the yes is asked about again
+  (dolist (again '(nil t))
+    (let ((asked '()))
+      (with-functions-replaced ((tuatara.defaults::yes-or-no-p* (lambda (prompt &rest options)
+                                                                  (declare (ignore options))
+                                                                  (push prompt asked)
+                                                                  t)))
+        (call-with-a-save-awaiting-its-server
+         (lambda (buffer path answered)
+           (is = 1 (length asked) "~a" asked)
+           (true (search "with this buffer?" (first asked)))
+           (when again (put-file path "written once more"))
+           (funcall answered (vector (text-edit-json 0 1 0 3 " ")))
+           (true (saves-ended buffer))
+           (is = (if again 2 1) (length asked) "~a" asked)
+           (is string= "x = 1" (text-on-disk path))
+           ;; the yes was for that save alone
+           (is equal '() (tuatara.buffer:buffer-local buffer 'tuatara.defaults::save-answers))
+           (put-file path "and once more")
+           (tuatara.buffer:buffer-insert buffer 0 "z")
+           (tuatara.lsp::note-formatted buffer)
+           (true (tuatara.defaults::save-buffer-with-care buffer))
+           (true (saves-ended buffer))
+           (is = (if again 3 2) (length asked) "~a" asked))
+         :between (lambda (path) (put-file path "written by another program")))))))
 
 (defun call-with-stand-in-file (name text steps function)
   "Call FUNCTION with the frontend, the editor and the log of a session that

@@ -50,6 +50,12 @@ frontend, the editor, and the options read."
   "COUNT lines of text, each saying its number."
   (format nil "~{~a~%~}" (loop for n from 1 to count collect (format nil "line number ~d" n))))
 
+(define-test (command-line every-listed-option-is-read)
+  ;; an option the help lists and the program does not read would be refused as none of its own
+  (dolist (option tuatara.program::*options*)
+    (let ((why (getf (tuatara.program::read-options (list option)) :error)))
+      (false (and why (search "is not an option" why)) "~a: ~a" option why))))
+
 (define-test (command-line opens-at-a-line)
   (with-test-directory (dir)
     (let ((a (namestring (put-file (merge-pathnames "a.txt" dir) (lines-saying-their-number 20))))
@@ -336,6 +342,23 @@ frontend, the editor, and the options read."
             (merging '("C-c ^ n C-c ^ l C-x C-s"))
             (is = 0 tuatara.command:*exit-code*)
             (is string= (format nil "one~%2~%three~%") (file-text merged)))))))))
+
+(define-test (command-line merge-too-large-to-look-through)
+  ;; the file as saved is looked through for conflicts within the limit a merge itself is held to: a larger one, or
+  ;; one that cannot be read, is not resolved, and why is given
+  (with-test-directory (dir)
+    (let ((clean (namestring (put-file (merge-pathnames "clean.txt" dir) (format nil "one~%two~%"))))
+          (left (namestring (put-file (merge-pathnames "left.txt" dir) (format nil "<<<<<<< a~%one~%")))))
+      (is equal '(t) (multiple-value-list (tuatara.defaults::merge-resolved-p clean)))
+      (is equal '(nil) (multiple-value-list (tuatara.defaults::merge-resolved-p left)))
+      (let ((tuatara-user:*differences-limit* 4))
+        (multiple-value-bind (resolved why) (tuatara.defaults::merge-resolved-p clean)
+          (false resolved)
+          (true (search "clean.txt could not be looked through for conflicts" why)))))
+    (multiple-value-bind (resolved why)
+        (tuatara.defaults::merge-resolved-p (namestring (merge-pathnames "gone.txt" dir)))
+      (false resolved)
+      (true (stringp why)))))
 
 (define-test (command-line merge-of-files-in-tmp)
   ;; files lying directly in /tmp, as git mergetool writes them with mergetool.writeToTemp: merged, git merge-file

@@ -1132,7 +1132,7 @@ shadow later. The shadow is let go of once FUNCTION returns. A system's git
       (error 'git-refused :operation (or (first (git-command-words arguments)) "") :path top
                           :reason (escape-controls (format nil "~a is looked at only (~a): ~a"
                                                            (abbreviated-path top)
-                                                           (or (git-look-only-reason top) "it is not trusted")
+                                                           (or (git-look-only-reason top) "you trust it by now")
                                                            refusal)))))
   (multiple-value-bind (dir common) (git-real-directories top)
     (let ((words (git-command-words arguments)))

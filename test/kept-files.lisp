@@ -2,15 +2,16 @@
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; Beside the stable surface, which is names, the files Tuatara reads in its
-;;;; directories are kept too. test/api/kept-files.sexp pins, at each version
-;;;; bump, each list kept between sessions (its file's name, its class and the
-;;;; version of its format) and the other files of the directories with their
-;;;; class: kept (made by you: never lost to a later release), remembered
-;;;; (what you did, read by every later release) or rebuilt (may be deleted at
-;;;; any time). test/kept-files/VERSION/ holds a file of each list as that
-;;;; release wrote it, and every later release must read them all to the same
-;;;; entries. tools/pin-kept-files.sh writes the pin again, and the files of
-;;;; the version being pinned, never over those there.
+;;;; directories are kept too. data/kept-files.sexp lists them as they are, and
+;;;; test/api/kept-files.sexp pins that list at each version bump. A row is a
+;;;; list kept between sessions (its file's name, its class and the version of
+;;;; its format) or another file of the directories with its class: kept (made
+;;;; by you: never lost to a later release), remembered (what you did, read by
+;;;; every later release) or rebuilt (may be deleted at any time).
+;;;; test/kept-files/VERSION/ holds a file of each list as that release wrote
+;;;; it, and every later release must read them all to the same entries.
+;;;; tools/pin-kept-files.sh writes the pin again, and the files of the
+;;;; version being pinned, never over those there.
 
 (in-package #:tuatara.tests)
 
@@ -22,27 +23,6 @@
 
 (defparameter *kept-file-samples* (asdf:system-relative-pathname :tuatara "test/kept-files/")
   "The directory of the files each release wrote, a directory for each, named for the version.")
-
-(defparameter *kept-directories*
-  '((:file "config" "init.lisp" :kept nil)
-    (:file "config" "snippets/" :kept nil)
-    (:file "config" "capture-templates/" :kept nil)
-    (:file "config" "latex-templates/" :kept nil)
-    (:file "config" "docx-templates/" :kept nil)
-    (:file "config" "odt-templates/" :kept nil)
-    (:file "config" "note-templates/" :kept nil)
-    (:file "config" "logos/" :kept nil)
-    (:file "data" "grammars/" :kept nil)
-    (:file "state" "auto-save/" :kept nil)
-    (:file "state" "session" :remembered 1)
-    (:file "state" "session-daemon-NAME" :remembered 1)
-    (:file "state" "grammar-store/" :rebuilt nil)
-    (:file "data" "packages/" :rebuilt nil)
-    (:file "cache" "" :rebuilt nil))
-  "The files and directories of Tuatara's directories other than the lists kept
-between sessions, each (:FILE DIRECTORY PATH CLASS VERSION): DIRECTORY config,
-state, data or cache; PATH within it, a directory's ending in /; CLASS :KEPT,
-:REMEMBERED or :REBUILT; VERSION that of its format where the file says one.")
 
 (defparameter *kept-file-entries*
   `((tuatara.defaults::*recent-files*
@@ -112,8 +92,10 @@ lines have, which an older release must know to leave a later line unread."
 
 (defun kept-files ()
   "The files Tuatara keeps as they are now, a row for each: the lists kept
-between sessions, then the other files of its directories (*KEPT-DIRECTORIES*)."
-  (append (kept-file-state-rows) *kept-directories*))
+between sessions, as they are defined, then the other files of its
+directories, as data/kept-files.sexp has them."
+  (append (kept-file-state-rows)
+          (remove :state (tuatara.program::kept-file-rows) :key #'first)))
 
 (defun kept-file-row-name (row)
   "What names the file ROW of the pin is about: the list's name, or the directory and path."
@@ -262,6 +244,18 @@ one it had before; NIL when there is neither."
                           (:window t 0 (:file 34 "/notes/a b.org"))
                           (:window nil 0 nil))
                   layout))))))))
+
+(define-test (kept-files listed-as-they-are)
+  ;; the list of the files kept has each list kept between sessions as it is defined, with every file the last
+  ;; release pinned among them, and the manual page says what each is
+  (let ((rows (tuatara.program::kept-file-rows)))
+    (is equal (kept-files) rows)
+    (is equal '() (remove-if (lambda (row) (find (kept-file-row-name row) rows :key #'kept-file-row-name :test #'equal))
+                             (nth-value 1 (read-kept-files))))
+    (dolist (row rows)
+      (true (assoc (nth-value 1 (tuatara.program::kept-file-place row)) tuatara.program::*kept-file-descriptions*
+                   :test #'string=)
+            "~s described" row))))
 
 (define-test (kept-files every-list-pinned)
   ;; no list is kept between sessions without its class decided, pinned, and a sample of its file

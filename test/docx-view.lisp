@@ -281,7 +281,7 @@ has the frontend show pictures. Returns the frontend and the editor."
                          tuatara.runtime:*jobs*)
                    (some (lambda (b) (let ((view (tuatara.defaults::pdf-view-of b)))
                                        (and view
-                                            (or (tuatara.defaults::pdf-view-job view)
+                                            (or (tuatara.defaults::pdf-view-jobs view)
                                                 (tuatara.defaults::pdf-view-text-job view)))))
                          tuatara.defaults::*pdf-views*)))
              (check ()

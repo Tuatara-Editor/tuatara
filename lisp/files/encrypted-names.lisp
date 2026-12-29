@@ -107,7 +107,8 @@ one file to another asks here, before it changes anything."
       (and target (decrypted-text-kept-p target))
       (yes-or-no-p* prompt :details (or details
                                         (format nil "From ~a, decrypted, into ~a, which is saved as it is."
-                                                name (tuatara.buffer:buffer-name target))))))
+                                                (escape-controls name)
+                                                (escape-controls (tuatara.buffer:buffer-name target)))))))
 
 (defun check-decrypted-text (name target)
   "Refuse, nothing changed, when decrypted text of the buffer NAME may not go into

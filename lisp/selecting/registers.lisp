@@ -277,7 +277,9 @@ mark (> or D), the character and a look at what it keeps.")
 
 (defun register-contents-words (register)
   "A look at what REGISTER keeps, on one line: the file or buffer and octet of
-a place, the start of a text and how long it is, a block's size, a number."
+a place, the start of a text and how long it is, a block's size and the start of
+its first row, a number. What came from an encrypted buffer is told by its size
+alone."
   (let ((value (register-value register)))
     (ecase (register-kind register)
       (:position (let ((buffer (register-place-buffer value)))
@@ -290,13 +292,16 @@ a place, the start of a text and how long it is, a block's size, a number."
                                (and (register-place-place value) (file-place-offset (register-place-place value)))
                                0))))
       (:text (if (stringp value)
-                 (format nil "~a (~:d character~:p)"
-                         (tuatara.display:shorten-string value 60 :one-line t) (length value))
+                 (format nil "~@[~a ~](~:d character~:p)"
+                         (and (null (register-sources register))
+                              (tuatara.display:shorten-told value 60))
+                         (length value))
                  (format nil "kept where it is (~a)" (tuatara.text:octets-words (kill-size value)))))
       (:block (if (rectangle-source-p value)
                   (format nil "~:d row~:p, kept where they are" (rectangle-source-rows value))
-                  (format nil "~:d row~:p: ~a" (length value)
-                          (tuatara.display:shorten-string (first value) 40 :one-line t))))
+                  (format nil "~:d row~:p~@[: ~a~]" (length value)
+                          (and (null (register-sources register))
+                               (tuatara.display:shorten-told (first value) 40)))))
       (:number (format nil "~d" value)))))
 
 (defun registers-render (list &optional (point :line))

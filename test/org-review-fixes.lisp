@@ -754,6 +754,53 @@ line added meanwhile."
           (true (plusp (said-count "are saved together once target.org is ready" said)) "~a" said)
           (is equal '(t t t t) held))))))
 
+(defun ready-at-once (buffer)
+  "A function of *BEFORE-SAVE-FUNCTIONS* that puts the save of BUFFER off once and makes it itself before it returns,
+as when what it waited for is over at once."
+  (unless (shiftf (tuatara.buffer:buffer-local buffer 'put-off-once) t)
+    (tuatara.defaults::save-buffer-with-care buffer :path tuatara.defaults::*save-path*
+                                                    :then tuatara.defaults::*save-then*)
+    :later))
+
+(define-modal-test (org refiled-round-one-ready-at-once)
+  ;; a save put off and made on the spot, while the files are made ready to be written together: that save is of them
+  ;; all too, none is written by itself, and none is left waiting
+  (dolist (order '(:last :first))
+    (let ((tuatara.defaults::*before-save-functions*
+            (if (eq order :first)
+                (cons 'ready-at-once tuatara.defaults::*before-save-functions*)
+                (append tuatara.defaults::*before-save-functions* (list 'ready-at-once))))
+          (tuatara.defaults::*joint-saves* '()))
+      (destructuring-bind (source target modified asked said held) (refiled-round-saved #'source-saved)
+        (is = 1 (length asked) "~a" asked)
+        (true (search "** Deux" source))
+        (true (search "** One" target))
+        (is equal '() modified "~a" said)
+        (is equal '(t t t t) held)
+        (is equal '() tuatara.defaults::*joint-saves*)
+        (is = 0 (said-count "saved together once" said) "~a" said)
+        (is = 1 (said-count "Wrote" said) "~a" said)))))
+
+(define-modal-test (org refiled-round-one-large-with-a-table-of-contents)
+  ;; one of the two is large and has its table of contents made as it is saved: both entries are on disk at every step,
+  ;; and the table is in what is written
+  (destructuring-bind (source target modified asked said held)
+      (refiled-round-saved #'source-saved
+                           :before (lambda (buffer)
+                                     (let ((target (funcall buffer "target.org")))
+                                       (tuatara.buffer:buffer-insert
+                                        target (tuatara.buffer:buffer-size target)
+                                        (format nil "* Contents :TOC:~%~{* Filler ~d~%some words under it~%~}"
+                                                (loop for i below 12000 collect i))))))
+    (is = 1 (length asked) "~a" asked)
+    (true (< (* 300 1024) (length target)))
+    (true (search "- [[#filler-11999][Filler 11999]]" target))
+    (true (search "** Deux" source))
+    (true (search "** One" target))
+    (is equal '() modified "~a" said)
+    (is equal '(t t t t) held)
+    (is = 1 (said-count "Wrote" said) "~a" said)))
+
 (define-modal-test (org refiled-round-edited-meanwhile)
   ;; typed in while both are written: what is written is what was there, and the typing is not saved
   (let ((buffer-of nil))
@@ -1694,3 +1741,16 @@ Three values: the prompts, the messages and the file's text."
                             '(nil))
     (is equal '("Write the code files unencrypted?") asked)
     (true (member "No code files written" said :test #'string=))))
+
+(define-test (org very-many-headlines-change-level-at-once)
+  ;; on a thread with a stack of the usual size: a headline for each argument of a call would not fit there
+  (let ((buffer (tuatara.buffer:make-buffer "many" :text (with-output-to-string (s) (dotimes (i 200000) (format s "* a~%"))))))
+    (sb-thread:join-thread
+     (sb-thread:make-thread
+      (lambda ()
+        (let ((parse (tuatara.defaults::org-parse-now buffer)))
+          (tuatara.defaults::org-change-levels
+           parse (tuatara.defaults::org-headlines (tuatara.defaults::org-parse-tree parse)) 1))))
+     :default nil)
+    (is string= (format nil "** a~%** a~%") (subseq (tuatara.buffer:buffer-string buffer) 0 10))
+    (is = (* 200000 5) (tuatara.buffer:buffer-size buffer))))

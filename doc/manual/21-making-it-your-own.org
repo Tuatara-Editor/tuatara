@@ -70,7 +70,10 @@ five seconds. A bracket that is never closed ends the reading at the line it
 is on. The mode line then says =Init file not read=, =Init file not read to its
 end= or =Init file: a line failed= in every buffer, until you have mended the
 file and started Tuatara again. What fails in a =load-package='s =:init= or
-=:config= counts too, and so does a package that could not be loaded.
+=:config= counts too, and so does a package that could not be loaded. That one
+counts no more once the package has loaded after all, say because you let
+Tuatara import the key it lacked: with nothing else wrong, the words leave the
+mode line at once, and =*Init file*= says that it is mended.
 =*Messages*= (~C-h e~) has the whole message, and ~M-x self-check~ says it on
 the line =Init file=.
 
@@ -610,13 +613,18 @@ put it in the init file:
 
 In a window of its own, Tuatara follows the desktop. If the desktop turns
 dark in the evening, Tuatara switches to its dark theme, and back again in
-the morning. GTK tells it the desktop's style from GTK 4.20, as the AppImage
-and the packages of newer systems have it; with an older GTK, the theme stays
-the one it started with. A theme named in the
-init file stays too. =*follow-desktop-style*= set to =nil= stops that and
-keeps one theme. ~M-x toggle-light-dark-theme~ switches between the dark and the
-light theme by hand. =*light-theme*= and =*dark-theme*= say which two themes it,
-and the desktop, switch between.
+the morning. It asks GTK for the desktop's style, which GTK knows from
+version 4.20 on, through the desktop portal (~xdg-desktop-portal~). Where
+GTK cannot tell, with an older GTK or no portal answering, Tuatara reads the
+desktop's own setting, =color-scheme= of =org.gnome.desktop.interface=, and
+follows that as it changes. With neither, the theme stays as it is; so it
+does while the setting says =default=. ~M-x self-check~ says on its =Style=
+line which of these holds, and why when the style is not known.
+A theme named in the init file stays too. =*follow-desktop-style*= set to
+=nil= stops the following and keeps one theme.
+~M-x toggle-light-dark-theme~ switches between the dark and the light theme
+by hand. =*light-theme*= and =*dark-theme*= say which two themes it, and the
+desktop, switch between.
 
 #+begin_src lisp
 (setf *light-theme* 'plain)
@@ -742,8 +750,8 @@ you want a size for good, change the font in the init file.
 
 ~M-x font-list~ shows every font installed on the computer, the ones whose
 letters are all the same width first, each with a sample written in it. Move
-to a line and press ~RET~ to see the window in that font now. Press ~w~ to
-copy the line that chooses it for good. Then paste it into your init file
+to a line and press ~RET~ to see the window in that font now. Press ~C-c w~
+to copy the line that chooses it for good. Then paste it into your init file
 with ~C-y~. With many fonts installed, listing them takes a moment. The echo
 area says so and you can press ~C-g~ to stop waiting.
 
@@ -763,7 +771,7 @@ title bar. Press either again to go back.
    Press ~+~ twice more, then ~0~ to go back to the standard size.
 2. Press ~M-x~, type =font-list= and press ~RET~. Move to a line of a font
    you like with ~j~ and ~k~ and press ~RET~. The window changes at once.
-3. Press ~w~. The echo area says the line is copied.
+3. Press ~C-c w~. The echo area says the line is copied.
 4. Open the init file, press ~g e~ (non-modal: ~M->~), ~o~, and paste with
    ~C-y~. Change the size in the quotes to 14. Press ~C-g~, ~C-x C-e~, then
    ~C-x C-s~.

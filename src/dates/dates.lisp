@@ -161,6 +161,11 @@ the start of 1901."
 system gives the times files were changed, to the second."
   (+ +unix-epoch+ (floor mtime 1000000000)))
 
+(defun stamp-modified-time (stamp)
+  "When the content of the file that STAMP describes last changed, as a universal time,
+to the second."
+  (mtime-universal-time (tuatara.io:stamp-mtime stamp)))
+
 ;;; Names
 
 (defparameter *weekday-names* #("Sunday" "Monday" "Tuesday" "Wednesday" "Thursday" "Friday" "Saturday")
@@ -565,8 +570,8 @@ minute it ends at, NIL for no range; NIL when there is none."
   "TEXT, a time of day or a range of two and nothing else but spaces around
 it (TIME-RANGE-AT), as four values: the hour and minute it begins at, and
 the hour and minute it ends at, NIL for no range; NIL when it is none."
-  (let* ((end (or (position #\Space text :from-end t :test-not #'char=) -1))
-         (start (or (position #\Space text :test-not #'char=) 0)))
+  (let* ((end (or (position #\Space text :from-end t :test #'char/=) -1))
+         (start (or (position #\Space text :test #'char/=) 0)))
     (multiple-value-bind (at hour minute end-hour end-minute) (time-range-at text start (1+ end))
       (and at (= at (1+ end)) (values hour minute end-hour end-minute)))))
 

@@ -317,8 +317,7 @@ def main():
            "| Editor | Version | Setup for large files |", "|---|---|---|"]
     for e in editors.values():
         out.append(f"| {e['name']} | {e['version']} | {e['large_file_setup']} |")
-    out += ["", "Visual Studio Code is not in the comparison: it has no terminal mode to drive the same way.", "",
-            "## Files", "",
+    out += ["", "## Files", "",
             "Made by tools/benchmark/make-data.py from a fixed seed; the same sizes and seed give the same bytes.", "",
             "| File | Size | SHA-256 |", "|---|---|---|"]
     for entry in meta["files"]:

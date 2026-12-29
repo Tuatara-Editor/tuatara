@@ -39,16 +39,7 @@ as GIT-VERSION-NUMBERS gives it, or NIL when it says none.")
 \(git version 2.43.0 is (2 43 0)); NIL when it says none."
   (multiple-value-bind (output said code) (tuatara.io:filter-through-program (list git "--version") nil)
     (declare (ignore said))
-    (and (eql code 0)
-         (let* ((text (tuatara.text:lenient-string output))
-                (start (position-if #'digit-char-p text)))
-           (and start
-                (loop for from = start then (1+ end)
-                      for end = (position-if-not #'digit-char-p text :start from)
-                      for number = (parse-integer text :start from :end end :junk-allowed t)
-                      while number
-                      collect number
-                      while (and end (char= (char text end) #\.) (< (1+ end) (length text)))))))))
+    (and (eql code 0) (tuatara.text:software-version-numbers (tuatara.text:lenient-string output)))))
 
 (defun git-version (&optional git)
   "The numbers of the version of the program GIT (GIT-VERSION-NUMBERS), the
@@ -489,12 +480,11 @@ LAZY-FETCH is GIT-SAFETY's."
                               (if reading
                                   (remove-if (lambda (setting) (uiop:string-prefix-p "GIT_" setting))
                                              (tuatara.io:program-environment))
-                                  (tuatara.io:program-environment)))))
+                                  (tuatara.io:program-environment))))
+         (evidence-held (and (not reading) (check-git-writing directory arguments environment))))
     (values (append (list git "-C" (tuatara.io:native directory))
                     (ldiff arguments words) (git-safety arguments :lazy-fetch lazy-fetch :git git) options
-                    (and (not reading)
-                         (check-git-writing directory arguments environment)
-                         (list "-c" "core.hooksPath=/dev/null"))
+                    (and evidence-held (list "-c" "core.hooksPath=/dev/null"))
                     words)
             environment)))
 

@@ -483,15 +483,14 @@ shown, by an ordinary change of the buffer."
   ;; written back are still told apart from such copies by their names, links followed
   (with-test-directory (dir)
     (let ((a (put-file (merge-pathnames "a.txt" dir) (format nil "kiwi~%")))
-          (made tuatara.defaults::*cache-directories-made*))
-      (multiple-value-bind (old found) (gethash "remote/" made)
-        (setf (gethash "remote/" made) (tuatara.io:native (merge-pathnames "remote/" dir)))
-        (unwind-protect
-             (run-keys (append (list (list-found (found-candidate (tuatara.io:native a) 1 "kiwi"))
-                                     "C-x C-q" (change-found-line 0 "fig") "C-c C-c")
-                               (results-wait (lambda () (and (results-done-p) (file-says-p a "fig~%")))))
-                       :width 100)
-          (if found (setf (gethash "remote/" made) old) (remhash "remote/" made))))
+          (tuatara-user:*cache-directory* (tuatara.io:native (ensure-directories-exist (merge-pathnames "cache/" dir)))))
+      ;; a copy is told by its name alone, before anything has asked where the copies are
+      (true (tuatara.defaults::remote-copy-p (tuatara.io:native (merge-pathnames "cache/remote/x" dir))))
+      (false (tuatara.defaults::remote-copy-p (tuatara.io:native a)))
+      (run-keys (append (list (list-found (found-candidate (tuatara.io:native a) 1 "kiwi"))
+                              "C-x C-q" (change-found-line 0 "fig") "C-c C-c")
+                        (results-wait (lambda () (and (results-done-p) (file-says-p a "fig~%")))))
+                :width 100)
       (is string= (format nil "fig~%") (file-text a)))))
 
 (define-test (search-results saves-from-the-job-do-not-wait)
@@ -626,8 +625,8 @@ shown, by an ordinary change of the buffer."
                  (run-keys (list (format nil "C-x C-f ~a RET M-s g" (key-string (tuatara.io:native a)))
                                  :wait "k i w i" :wait "C-c C-l")
                            :width 200 :height 12)
-               (true (tuatara.frontend.fake:fake-frame-showing f "[2 files not searched]") "most ~d" files-most)
-               (true (search "2 files not searched: no text" (session-text editor)) "~s" (session-text editor))
+               (true (tuatara.frontend.fake:fake-frame-showing f "[2 files not searched whole]") "most ~d" files-most)
+               (true (search "2 files not searched whole: no text" (session-text editor)) "~s" (session-text editor))
                (true (search "a.txt:1: alpha kiwi" (session-text editor))))
           (setf tuatara-user:*indexed-files-most* most))))))
 
@@ -759,6 +758,25 @@ shown, by an ordinary change of the buffer."
                                           (push (length (tuatara.defaults::files-search-lines search "kiwi")) found))
                                 (tuatara.defaults::files-search-stop search)))))))
         (is equal '(2 1 1 1) (reverse found))))))
+
+;; An index kept on disk is not taken away, as a test's directory is, while a thread still writes in it.
+(define-test (search-results index-still-written-is-waited-for)
+  (let ((entered nil) (tuatara-user:*indexes-kept-on-disk* t))
+    (sb-int:encapsulate 'tuatara.defaults::save-index-now 'slowly
+                        (lambda (function index directory)
+                          (setf entered t)
+                          (sleep 0.3)
+                          (funcall function index directory)))
+    (unwind-protect
+         (progn
+           (with-test-directory (dir)
+             (put-file (merge-pathnames "a.txt" dir) (format nil "kiwi~%"))
+             (tuatara.defaults::start-reading-index
+              (tuatara.defaults::make-directory-index (tuatara.defaults::directory-name (tuatara.io:native dir))))
+             (true (tuatara.runtime:wait-until (lambda () entered) 20)))
+           (false (find "tuatara reading an indexed directory" (sb-thread:list-all-threads)
+                        :key #'sb-thread:thread-name :test #'equal)))
+      (sb-int:unencapsulate 'tuatara.defaults::save-index-now 'slowly))))
 
 ;; A file whose lines the pattern is too deep for is passed over and named, in memory and from disk, the files after it
 ;; searched all the same.

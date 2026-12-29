@@ -113,13 +113,7 @@ it runs on any thread."
     (when (and (tuatara.buffer:buffer-local buffer 'lsp-tokens) (plusp (length rows)))
       (list (loop for (from . to) in (tuatara.display:shown-ranges rows :buffer buffer)
                   nconc (loop for (nil . placed) in (tuatara.buffer:buffer-local buffer 'lsp-tokens)
-                              ;; from the first token ending past FROM: they are in order and apart
-                              append (loop for i from (placed-first placed buffer
-                                                                    (lambda (token) (> (second token) from)))
-                                           below (length (placed-items placed))
-                                           for (start end face) = (placed-item placed i buffer)
-                                           while (< start to)
-                                           when (< start end) collect (list start end face))))))))
+                              nconc (placed-between placed buffer from to)))))))
 
 (defun forget-tokens (buffer)
   "BUFFER no longer coloured as its servers see it."

@@ -81,7 +81,7 @@ the whole path; those that cannot be read left out."
         do (push (cons (tuatara.text:json-get r "id")
                        (watcher-patterns server (tuatara.text:json-get r "registerOptions" "watchers")))
                  (gethash server *lsp-watchers*))
-        (watch-project (lsp-server-root server)))
+        (watch-project server))
   :null)
 
 (define-lsp-request "client/unregisterCapability" (server params)
@@ -164,21 +164,23 @@ as DIRECTORY-CONTENTS gives them: a table by name of each file's mark, or
                                               (t 0))))
     table))
 
-(defun watch-project (root)
-  "Have the project at ROOT watched for its servers: its directories found in the
-background, once."
-  (when (and *lsp-watch-files* (not (gethash root *lsp-watched-trees*)))
-    (let ((tree (make-watched-tree root)))
-      (setf (gethash root *lsp-watched-trees*) tree)
-      (tuatara.runtime:make-guarded-thread
-       (lambda ()
-         (multiple-value-bind (directories stamps read-at) (project-directories root)
-           (setf (watched-tree-directories tree) directories
-                 (watched-tree-stamps tree) stamps
-                 (watched-tree-read-at tree) read-at)
-           (publish (watched-tree-ready tree) t)
-           (directories-followed-changed)))
-       :name "tuatara project directories"))))
+(defun watch-project (server)
+  "Have SERVER's project watched for its servers: its directories found in the
+background, once. A root that may not be a workspace, the home directory, is not
+watched (LSP-WORKSPACE-P)."
+  (let ((root (lsp-server-root server)))
+    (when (and *lsp-watch-files* (lsp-server-workspace server) (not (gethash root *lsp-watched-trees*)))
+      (let ((tree (make-watched-tree root)))
+        (setf (gethash root *lsp-watched-trees*) tree)
+        (tuatara.runtime:make-guarded-thread
+         (lambda ()
+           (multiple-value-bind (directories stamps read-at) (project-directories root)
+             (setf (watched-tree-directories tree) directories
+                   (watched-tree-stamps tree) stamps
+                   (watched-tree-read-at tree) read-at)
+             (publish (watched-tree-ready tree) t)
+             (directories-followed-changed)))
+         :name "tuatara project directories")))))
 
 (defvar *lsp-watched-list* (cons nil nil)
   "The directories watched for language servers, as (TREES . DIRECTORIES), made

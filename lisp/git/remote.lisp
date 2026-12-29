@@ -267,10 +267,12 @@ remote asked for. \\`C-h' there lists every action."
   "True when a push with ARGUMENTS may go: one forcing the remote, which can
 take away commits it has, only once asked."
   (cond ((member "--force" arguments :test #'string=)
-         (yes-or-no-p* "Force the push?" :details "Commits the remote has that this branch has not are taken away."))
+         (yes-or-no-p* "Force the push?"
+                       :details '(("Commits the remote has that this branch has not are taken away." . :warning))))
         ((member "--force-with-lease" arguments :test #'string=)
          (yes-or-no-p* "Force the push, if the remote has nothing new?"
-                       :details "Its commits not on this branch go, unless it has new ones since the last fetch."))
+                       :details '(("Its commits not on this branch go, unless it has new ones since the last fetch."
+                                   . :warning))))
         (t t)))
 
 (define-command git-push (:cursors :once)

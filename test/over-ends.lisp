@@ -59,6 +59,28 @@ is asked, and hiding them says it.")
                  (run-keys-in-turns (list (over-ends-keys command "one") "") :text *over-ends-text* :width 160)
                  (is equal '() prompts "~a, no match over a line's end" command))))))
 
+(define-test (over-ends asked-while-the-lines-are-not-counted)
+  ;; the count is not waited for: the question comes without the line
+  (let* ((buffer (tuatara.buffer:make-buffer "*uncounted*" :text *over-ends-text*))
+         (ask (tuatara.defaults::asked-over-ends buffer (constantly (cons 3 5)) nil "line"))
+         (counted 0) (known nil))
+    (unwind-protect
+         (progn
+           (sb-int:encapsulate 'tuatara.buffer:ensure-indexed 'counted
+                               (lambda (function &rest arguments) (incf counted) (apply function arguments)))
+           (sb-int:encapsulate 'tuatara.buffer:buffer-indexed-p 'told
+                               (lambda (function &rest arguments) (declare (ignore function arguments)) known))
+           (loop for (is-known wanted) in '((nil "3 matches run over a line's end: delete?")
+                                            (t "3 matches run over a line's end, the first on line 2: delete?"))
+                 do (setf known is-known)
+                    (with-questions (prompts nil)
+                      (is string= "Nothing deleted" (funcall ask (constantly nil)))
+                      (is equal (list wanted) prompts)))
+           (is = 0 counted))
+      (sb-int:unencapsulate 'tuatara.buffer:ensure-indexed 'counted)
+      (sb-int:unencapsulate 'tuatara.buffer:buffer-indexed-p 'told)
+      (tuatara.buffer:kill-buffer buffer))))
+
 (define-test (over-ends answered-only-once-seen)
   ;; a y typed ahead of the question deletes nothing; one played from recorded keys answers it
   (let* ((keys (over-ends-keys "flush-lines" "one\\stwo")) (left (lines-text "zero" "kea" "one" "tui")))

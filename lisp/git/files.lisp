@@ -118,7 +118,7 @@ repository with no commit yet too."
 the files and from git, after asking; the deletion is staged."
   (with-git-file (top path)
     (when (yes-or-no-p* (format nil "Delete ~a from git and the files?" path)
-                        :details "Its changes not committed are lost.")
+                        :details '(("Its changes not committed are lost." . :warning)))
       (git-run "Deleting a file" top (list* "rm" "-f" *git-paths-from-input*) (format nil "Deleted ~a" path)
                :input (git-paths-input (list path))
                :then (lambda (text)

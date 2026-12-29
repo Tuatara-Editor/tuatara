@@ -140,17 +140,15 @@ octets either side of byte POINT, nearest first, until it returns true
 first, then the others, those used lately first. Only buffers of the same kind
 of text (WORD-COMPLETION-KIND) that visit a file or can be typed in are used, so
 that nothing a command made out of a file's content, which may be evidence,
-gives words, nor do buffers whose names start with a space, nor hex views."
+gives words, nor hex views."
   (let ((shown (mapcar #'tuatara.display:window-buffer (tuatara.command:editor-windows)))
         (kind (word-completion-kind buffer)))
     (flet ((usable (other)
-             (let ((name (tuatara.buffer:buffer-name other)))
-               (and (not (eq other buffer))
-                    (not (and (plusp (length name)) (char= #\Space (char name 0))))
-                    (not (tuatara.display:hex-view-p other))
-                    (eq kind (word-completion-kind other))
-                    (or (tuatara.buffer:buffer-file other)
-                        (not (buffer-read-only-p other)))))))
+             (and (not (eq other buffer))
+                  (not (tuatara.display:hex-view-p other))
+                  (eq kind (word-completion-kind other))
+                  (or (tuatara.buffer:buffer-file other)
+                      (not (buffer-read-only-p other))))))
       (remove-if-not #'usable
                      (remove-duplicates (append shown (tuatara.command:buffers-in-use-order))
                                         :from-end t)))))

@@ -45,6 +45,20 @@ they were before put back afterwards."
     (is string= (format nil "~cabc" #\Tab) (session-text editor))
     (true (tuatara.frontend.fake:fake-frame-showing f "Indent with tabs on in this buffer"))))
 
+(define-test (tabs mode-names-not-known-said)
+  ;; once the init file is read, a name of no mode in either setting is said, the near ones with it; one written
+  ;; without -mode, or as a string, is a mode's
+  (let ((tuatara-user:*tab-width-modes* '((makefil . 8) (org . 2) (prog-mode . 4)))
+        (tuatara-user:*indent-with-tabs-modes* '((c-mode . t) (qqqqqq . nil)))
+        (said '()))
+    (sb-int:encapsulate 'tuatara.command:message 'heard
+                        (lambda (function &rest words) (declare (ignore function)) (push (apply #'format nil words) said)))
+    (unwind-protect (tuatara.defaults::tell-unknown-tab-modes)
+      (sb-int:unencapsulate 'tuatara.command:message 'heard))
+    (is equal '("*tab-width-modes*: no major mode is called makefil now; perhaps makefile-mode"
+                "*indent-with-tabs-modes*: no major mode is called qqqqqq now")
+        (reverse said))))
+
 (define-modal-test (tabs normal-state)
   ;; TAB changes no text in NORMAL state
   (is string= "abc" (session-text (nth-value 1 (run-keys "TAB" :text "abc"))))

@@ -552,11 +552,19 @@ left as it is."
           (t
            (let ((rows (repeated-rows *killed-rectangle* n)))
              (multiple-value-bind (start end) (selection-range)
-               (when (and start (< start end))
-                 (delete-spans b (list (cons start end)))
-                 (goto start)))
-             (setf (tuatara.buffer:buffer-mark-active-p b) nil)
-             (paste-rows-at-point rows))))))
+               (paste-rows-over-selection rows start end)))))))
+
+(defun paste-rows-over-selection (rows start end)
+  "Delete the selection from START below END, both NIL for none, and paste
+ROWS, a block, where it was, else at point, the mark no longer active."
+  (let ((b (current-buffer)))
+    (when start
+      (when (< start end)
+        (delete-spans b (list (cons start end))))
+      (goto start))
+    (setf (tuatara.buffer:buffer-mark-active-p b) nil)
+    (line-selection-clear)
+    (paste-rows-at-point rows)))
 
 (defun refuse-rows-repeated (n most octets)
   "Refuse to paste a block N times across: it would write more than MOST, in
@@ -1367,7 +1375,7 @@ for the others. TEXT and OPEN are strings or their octets."
   (let* ((top-line (tuatara.buffer:buffer-line-number buffer top))
          (rows (if (and (eq kind :paste) source)
                    (rectangle-source-rows source)
-                   (1+ (- (tuatara.buffer:buffer-line-number buffer bottom) top-line))))
+                   (rows-between buffer top bottom)))
          (last-row (and (eq kind :paste) source
                         (multiple-value-bind (octets starts) (source-rows-block source (1- rows) rows)
                           (declare (ignore octets))

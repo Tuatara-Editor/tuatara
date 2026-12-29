@@ -129,6 +129,9 @@ window by (WINDOW-DATA), or NIL.")
 what outlives it, the clipboard and GTK's settings, each (INSTANCE . NUMBER).")
    (desktop-settings :initform nil :accessor gtk-desktop-settings :documentation "The desktop's
 settings the window follows the monospace font of, or NIL when the desktop has none.")
+   (scheme-settings :initform nil :accessor gtk-scheme-settings :documentation "The desktop's
+settings the window reads its light or dark style from where GTK cannot tell it, or NIL when the
+desktop has none.")
    (frame :initform nil :accessor gtk-frame :documentation "The frame the editor is painting.")
    (shown :initform nil :accessor gtk-shown :documentation "The frame the window shows.")
    (draw-pending :initform nil :accessor gtk-draw-pending :documentation "True while a redraw is
@@ -182,7 +185,7 @@ as GTK names its type (GskGLRenderer), once it is realised.")
    (settings-pending :initform nil :accessor gtk-settings-pending :documentation "True while the
 window is yet to take in changed settings.")
    (desktop-style :initform nil :accessor gtk-desktop-style :documentation "The desktop's style as
-GTK last told it, :dark or :light, or NIL.")
+last read, and the words saying how it was (STYLE-AND-WORDS), a list; NIL before it is read.")
    (display-scale :initform 1 :accessor gtk-display-scale :documentation "How many of the display's
 own pixels each of the window's pixels takes across, as the window last painted:
 2 on a screen scaled to 200 per cent.")
@@ -269,11 +272,25 @@ from F's window: naming the frame F shows."
   (declare (dynamic-extent arguments))
   (queue-push (frontend-queue f) (apply #'tuatara.frontend:make-event kind :frame (gtk-owner f) arguments)))
 
-(defun callback-failed (name condition)
-  "Report on the error output that the window's callback NAME failed with CONDITION."
+(defvar *callback-failures* '()
+  "The callbacks that failed and the kind of error, each (NAME . KIND) whose
+calls were taken down (CALLBACK-CALLS). Used on GTK's thread alone.")
+
+(defun callback-calls (name condition)
+  "The calls under way as the window's callback NAME fails with CONDITION, the
+first time it does with that kind of error, for CALLBACK-FAILED; else NIL, a
+window failing to be drawn failing at every frame."
+  (let ((failure (cons name (type-of condition))))
+    (unless (or (typep condition 'storage-condition) (member failure *callback-failures* :test #'equal))
+      (push failure *callback-failures*)
+      (tuatara.runtime:backtrace-lines))))
+
+(defun callback-failed (name condition calls)
+  "Report on the error output that the window's callback NAME failed with
+CONDITION, CALLS then under way."
   (tuatara.runtime:ignoring-errors-reported ("saying the window's ~(~a~) failed" name)
-    (format *error-output* "~&Tuatara: the window's ~(~a~) failed: ~a~%" name condition)
-    (finish-output *error-output*)))
+    (tuatara.runtime:write-error-log (format nil "Tuatara: the window's ~(~a~) failed: ~a~{~%  ~a~}"
+                                             name (tuatara.runtime:failure-words condition) calls))))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun remove-ignored (declarations)
@@ -289,23 +306,30 @@ is given to GTK. NAME-AND-OPTIONS is its name, or a list of its name and
 types TUATARA.RUNTIME:C-TYPE knows: a :string argument is read as text, a :boolean
 result given as GLib's truth value. An error in BODY is reported on the error
 output and answered with the value of FORM (NIL by default) rather than
-taking the editor down with GTK's thread, never unwinding through GTK."
+taking the editor down with GTK's thread, never unwinding through GTK. A
+secret counts as at hand in BODY (TUATARA.RUNTIME:*SECRET-AT-HAND*): what is
+typed, shown and on the clipboard passes here, and no callback knows whether
+it is one. So of an error its kind is told, and the calls by their functions."
   (destructuring-bind (name &key failed) (if (listp name-and-options) name-and-options (list name-and-options))
     (multiple-value-bind (forms declarations) (alexandria:parse-body body)
       (let ((names (mapcar #'first arguments))
             (texts (loop for (argument type) in arguments when (eq type :string) collect argument))
-            (result (gensym "RESULT")))
+            (result (gensym "RESULT")) (calls (gensym "CALLS")))
         `(sb-alien:define-alien-callable ,name ,(tuatara.runtime:c-type (if (eq return-type :boolean) :int return-type))
              ,(loop for (argument type) in arguments
                     collect (list argument (tuatara.runtime:c-type (if (eq type :string) :pointer type))))
            ;; each argument named, used or not: a callable's body takes no declarations
            ,@names
-           (let ((,result (tuatara.runtime:handling-errors-reported ("the window's ~(~a~)" ',name)
-                              (let (,@(loop for text in texts collect `(,text (sap-string ,text))))
-                                (locally ,@(remove-ignored declarations) ,@forms))
-                            (serious-condition (condition)
-                              (callback-failed ',name condition)
-                              ,failed))))
+           (let* ((tuatara.runtime:*secret-at-hand* t)
+                  (,calls '())
+                  (,result (tuatara.runtime:handling-errors-reported ("the window's ~(~a~)" ',name)
+                               (handler-bind ((error (lambda (condition)
+                                                       (setf ,calls (callback-calls ',name condition)))))
+                                 (let (,@(loop for text in texts collect `(,text (sap-string ,text))))
+                                   (locally ,@(remove-ignored declarations) ,@forms)))
+                             (serious-condition (condition)
+                               (callback-failed ',name condition ,calls)
+                               ,failed))))
              ,(if (eq return-type :boolean) `(if ,result 1 0) result)))))))
 
 (defun request-draw (f)
@@ -361,22 +385,9 @@ taking the editor down with GTK's thread, never unwinding through GTK."
   (format nil "in a GTK ~d.~d window"
           (gtk-get-major-version) (gtk-get-minor-version)))
 
-(defun gtk-follows-colour-scheme-p (major minor)
-  "True when GTK of version MAJOR.MINOR tells the desktop's light or dark
-style (GTK 4.20 and later, from the desktop's settings portal), so that the
-window's theme can follow it (*FOLLOW-DESKTOP-STYLE*)."
-  (or (> major 4) (and (= major 4) (>= minor 20))))
-
-(defun display-words (major minor)
-  "What \\[self-check] says of the window, drawn by GTK of version
-MAJOR.MINOR: the version, the colours and whether the theme can follow the
-desktop's light or dark style."
-  (format nil "a window of its own (GTK ~d.~d), 24-bit colour, ~:[the desktop's light or dark style not known ~
-\(GTK 4.20 or later tells it)~;light or dark as the desktop is~]"
-          major minor (gtk-follows-colour-scheme-p major minor)))
-
 (defmethod tuatara.frontend:frontend-self-check ((f gtk-frontend))
-  (list (cons "Display" (display-words (gtk-get-major-version) (gtk-get-minor-version)))
+  (list (cons "Display" (format nil "a window of its own (GTK ~d.~d), 24-bit colour"
+                                (gtk-get-major-version) (gtk-get-minor-version)))
         (cons "Drawing" (format nil "~a~:[~;, as GSK_RENDERER in the environment says~]"
                                 (or (gtk-drawn-by f) "not yet") (eq *window-renderer* :environment)))
         (cons "Clipboard" "the desktop's, through GTK")))
@@ -522,15 +533,15 @@ with FONT the full name that chooses each at SIZE (Pango units), sorted by name.
   (g-idle-add (callback on-toggle-state) (window-data f))
   t)
 
-(defun settings-desktop-style ()
-  "The desktop's style as GTK's settings have it (GTK 4.20 on), :dark or
-:light; NIL when GTK cannot tell. On GTK's thread."
+(defun gtk-colour-scheme ()
+  "The number GTK's setting gtk-interface-color-scheme holds, or NIL before GTK
+4.20, which has no such setting. On GTK's thread."
   (let ((settings (gtk-settings-get-default)))
     (when (and (not (null-pointer-p settings))
                (not (null-pointer-p
                      ;; the settings' class, which the object's first field points at
                      (g-object-class-find-property (sb-sys:sap-ref-sap settings 0) "gtk-interface-color-scheme"))))
-      (colour-scheme-style (g-object-get-int settings "gtk-interface-color-scheme")))))
+      (g-object-get-int settings "gtk-interface-color-scheme"))))
 
 (defun colour-scheme-style (scheme)
   "The desktop's style, :dark or :light, for SCHEME, the number GTK's setting
@@ -540,6 +551,35 @@ gtk-interface-color-scheme holds: 1, no preference, which desktops show light,
     (2 :dark)
     ((1 3) :light)
     (t nil)))
+
+(defun style-and-words (scheme value major minor)
+  "The desktop's style, :dark, :light or NIL, and as a second value what
+\\[self-check] says of how it is known or why it is not. SCHEME is GTK's answer
+(GTK-COLOUR-SCHEME), which goes first; VALUE is the desktop's own setting
+color-scheme (org.gnome.desktop.interface), a string or NIL where there is
+none; MAJOR.MINOR is the version of GTK."
+  (let* ((told (colour-scheme-style scheme))
+         (style (or told (cond ((equal value "prefer-dark") :dark)
+                               ((equal value "prefer-light") :light))))
+         (why (cond (told nil)
+                    (scheme "the desktop portal (xdg-desktop-portal) does not answer")
+                    (t (format nil "GTK ~d.~d is older than 4.20" major minor)))))
+    (values style
+            (cond (told (format nil "the desktop is ~(~a~), as GTK tells it" style))
+                  (style (format nil "the desktop is ~(~a~), as its settings have it (color-scheme of ~
+org.gnome.desktop.interface); GTK cannot tell: ~a" style why))
+                  (t (format nil "the desktop's light or dark style is not known: GTK cannot tell (~a), and ~
+~:[the desktop's settings have no color-scheme~;color-scheme of the desktop's settings gives no preference~]"
+                             why value))))))
+
+(defun read-desktop-style (f)
+  "Take afresh the desktop's style for F's window, from GTK's settings or else
+the desktop's own (STYLE-AND-WORDS). On GTK's thread."
+  (let ((desktop (gtk-scheme-settings f)))
+    (multiple-value-bind (style words)
+        (style-and-words (gtk-colour-scheme) (and desktop (g-settings-get-string desktop "color-scheme"))
+                         (gtk-get-major-version) (gtk-get-minor-version))
+      (sb-thread:with-mutex ((gtk-lock f)) (setf (gtk-desktop-style f) (list style words))))))
 
 (defun read-desktop-colours (widget)
   "Keep the desktop's text and ground colours for WIDGET in *DESKTOP-COLOURS*:
@@ -552,12 +592,11 @@ those the desktop's theme names for windows, else GTK's own. On GTK's thread."
   (declare (ignore settings spec))
   (let ((f (data-window data)))
     (when f
-      (let ((style (settings-desktop-style)))
-        (sb-thread:with-mutex ((gtk-lock f)) (setf (gtk-desktop-style f) style))
-        (when (gtk-area f)
-          (read-desktop-colours (gtk-area f))
-          (redraw f))
-        (queue-push (frontend-queue f) (tuatara.frontend:make-event :tick))))))
+      (read-desktop-style f)
+      (when (gtk-area f)
+        (read-desktop-colours (gtk-area f))
+        (redraw f))
+      (queue-push (frontend-queue f) (tuatara.frontend:make-event :tick)))))
 
 (define-callback on-desktop-font-changed :void ((settings :pointer) (key :pointer) (data :pointer))
   (declare (ignore key))
@@ -582,7 +621,7 @@ use; nothing is done while they are."
       (g-idle-add (callback on-rescale-font) (window-data f)))))
 
 (defmethod tuatara.frontend:frontend-desktop-style ((f gtk-frontend))
-  (sb-thread:with-mutex ((gtk-lock f)) (gtk-desktop-style f)))
+  (values-list (sb-thread:with-mutex ((gtk-lock f)) (gtk-desktop-style f))))
 
 (defmethod tuatara.frontend:frontend-set-title ((f gtk-frontend) title)
   (sb-thread:with-mutex ((gtk-lock f))

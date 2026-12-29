@@ -91,60 +91,77 @@ way.
 - nil: the keyword is left to you."
   :values boolean)
 
+(defun org-keyword-by-counts (parse headline total done)
+  "The TODO keyword HEADLINE of PARSE (an ORG-PARSE) takes by itself, DONE of the TOTAL its statistics
+cookies count being done: the first that is done once all are, the first that is not when one no
+longer is. NIL when it keeps the one it has: it has no cookie or no keyword, there is nothing to
+count (TOTAL is 0 or NIL), its keyword is one the TODO keys pass over, or
+*ORG-TODO-FOLLOWS-CHECKBOXES* is off."
+  (let* ((keyword (org-property headline :todo-keyword))
+         (keywords (org-parse-todo-keywords parse))
+         (sequence (org-keyword-sequence keywords)))
+    (flet ((done-p (keyword) (member keyword (cdr keywords) :test #'string=)))
+      (and *org-todo-follows-checkboxes* keyword total (plusp total)
+           (member keyword sequence :test #'string=)
+           (org-cookies-of headline (org-parse-text parse))
+           (cond ((and (= done total) (not (done-p keyword))) (find-if #'done-p sequence))
+                 ((and (< done total) (done-p keyword)) (find-if-not #'done-p sequence)))))))
+
+(defun org-headline-follows (buffer octet keyword)
+  "Give the headline that begins at OCTET of BUFFER the TODO keyword KEYWORD, as all it counts are done
+or not \(ORG-KEYWORD-BY-COUNTS), a done one noted with CLOSED: and when, whatever *ORG-LOG-DONE*
+says; then bring the headlines above it up to date. Point kept where it is."
+  (let ((point (tuatara.text:make-anchor (tuatara.buffer:buffer-version buffer)
+                                         (tuatara.buffer:buffer-point buffer) :bias :before)))
+    (setf (tuatara.buffer:buffer-point buffer) octet)
+    (let ((*org-log-done* :time) (*current-buffer* buffer))
+      (org-set-todo-to keyword))
+    (setf (tuatara.buffer:buffer-point buffer)
+          (tuatara.text:anchor-position point (tuatara.buffer:buffer-version buffer)))
+    (org-todo-changed buffer octet)))
+
+(defun org-update-headlines (parse headlines)
+  "Bring HEADLINES of PARSE (an ORG-PARSE of the whole buffer as it is now), each under the next, up to
+date, all of them from this one parse and in one edit: the cookies of those that count TODO
+sub-headlines, and their keywords (ORG-KEYWORD-BY-COUNTS). One whose keyword changes has those above
+it brought up to date after it, from a parse made then."
+  (let ((text (org-parse-text parse)) (buffer (org-parse-buffer parse)) (edits '()))
+    (flet ((write-cookies ()
+             (when edits (org-apply-edits parse edits :point (org-parse-point parse)))))
+      (dolist (headline headlines (write-cookies))
+        (when (org-cookies-of headline text)
+          (multiple-value-bind (total done) (org-counted-todos headline)
+            (if (plusp total)
+                (setf edits (append (org-cookie-edits headline text done total) edits))
+                (setf (values total done) (org-cookie-counts headline)))
+            (let ((keyword (org-keyword-by-counts parse headline total done))
+                  ;; no edit is above the headline's line: it begins where it did
+                  (octet (org-parse-octet parse (org-node-begin headline))))
+              (when keyword
+                (write-cookies)
+                (return (org-headline-follows buffer octet keyword))))))))))
+
 (defun org-summary-todo (buffer octet)
-  "After a checkbox or a sub-headline's TODO keyword changed at OCTET of
-BUFFER: the cookies of the headline it is under brought up to date from its
-TODO sub-headlines, and that headline made done, with CLOSED:, or not, as all
-it counts are done or not \(*ORG-TODO-FOLLOWS-CHECKBOXES*). Then the same for
-the headline above it when this one changed. Point kept where it is. In a
-large note only the part holding OCTET is read (ORG-PARSE-AT-NOW), unless the
-headline has a cookie and headlines under it to count."
-  (let* ((parse (org-parse-at-now buffer octet))
-         (text (org-parse-text parse))
+  "Bring the headline OCTET of BUFFER is under up to date with what it counts, its TODO sub-headlines or
+else its checkboxes: its cookies, when it counts sub-headlines, and its keyword, made done, with
+CLOSED:, or not, as all are done or not \(*ORG-TODO-FOLLOWS-CHECKBOXES*); then the headlines above
+when that changed. Point kept where it is."
+  (let* ((parse (org-parse-now buffer))
          (headline (org-current-headline (org-parse-tree parse) (org-parse-char parse octet))))
-    (when (and headline (org-parse-view parse) (org-cookies-of headline text) (org-sub-headlines-p buffer octet))
-      (setf parse (org-parse-now buffer)
-            text (org-parse-text parse)
-            headline (org-current-headline (org-parse-tree parse) (org-parse-char parse octet))))
-    (when headline
-      (multiple-value-bind (total done) (org-cookie-counts headline)
-        (let ((point (tuatara.text:make-anchor (tuatara.buffer:buffer-version buffer)
-                                               (tuatara.buffer:buffer-point buffer) :bias :before))
-              (begin (org-node-begin headline))
-              (changed nil))
-          ;; its cookies, when it counts TODO sub-headlines
-          (when (plusp (org-headline-todo-counts headline))
-            (let ((edits (org-cookie-edits headline text done total)))
-              (when edits (org-apply-edits parse edits :point (org-parse-point parse)))))
-          (when (and *org-todo-follows-checkboxes* (org-property headline :todo-keyword) (org-cookies-of headline text)
-                     (plusp total))
-            (let* ((keyword (org-property headline :todo-keyword))
-                   (sequence (org-keyword-sequence (org-parse-todo-keywords parse)))
-                   (cycled (member keyword sequence :test #'string=))
-                   (done-keywords (cdr (org-parse-todo-keywords parse)))
-                   (is-done (member keyword done-keywords :test #'string=))
-                   (target (cond ((not cycled) nil)
-                                 ((and (= done total) (not is-done))
-                                  (find-if (lambda (k) (member k done-keywords :test #'string=)) sequence))
-                                 ((and is-done (< done total))
-                                  (find-if-not (lambda (k) (member k done-keywords :test #'string=)) sequence)))))
-              (when target
-                (setf (tuatara.buffer:buffer-point buffer) (org-parse-octet parse begin))
-                ;; done by itself: noted with CLOSED: and when, whatever *org-log-done* says
-                (let ((*org-log-done* :time) (*current-buffer* buffer))
-                  (org-set-todo-to target))
-                (setf changed t))))
-          (setf (tuatara.buffer:buffer-point buffer)
-                (tuatara.text:anchor-position point (tuatara.buffer:buffer-version buffer)))
-          ;; the headline above, counting this one among its TODO sub-headlines
-          (when changed (org-todo-changed buffer (org-parse-octet parse begin))))))))
+    (when headline (org-update-headlines parse (list headline)))))
 
 (defun org-todo-changed (buffer &optional (octet (tuatara.buffer:buffer-point buffer)))
   "After the TODO keyword of the headline OCTET is in (point unless given)
-changed in BUFFER: the headline above it brought up to date, as
-ORG-SUMMARY-TODO does."
+changed in BUFFER: the headline above it brought up to date, its cookies and its
+keyword, and where COOKIE_DATA says to count recursively, those above that one,
+up to the one that says it."
   (let* ((parse (org-parse-now buffer))
          (headline (org-current-headline (org-parse-tree parse) (org-parse-char parse octet)))
          (parent (and headline (org-node-parent headline))))
     (when (and parent (eq (org-node-type parent) 'headline))
-      (org-summary-todo buffer (org-parse-octet parse (org-node-begin parent))))))
+      (multiple-value-bind (words says) (org-cookie-data parent :inherit t)
+        (let ((last (if (member "recursive" words :test #'string=) says parent)))
+          (org-update-headlines parse (loop for node = parent then (org-node-parent node)
+                                            while (and node (eq (org-node-type node) 'headline))
+                                            collect node
+                                            until (eq node last))))))))

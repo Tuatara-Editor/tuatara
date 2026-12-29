@@ -24,8 +24,8 @@
 # container was made; the image stays the pinned one, and what the build then
 # takes from the container is recorded (tools/appimage.sh's manifest).
 ubuntu_digest=sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
-fedora_digest=sha256:edabade172976c6dae229b300a1f88edea804bc94e9836edb7304059eb3aa2a5
-arch_digest=sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334
+fedora_digest=sha256:ec3e1c1d904bd7493182ad0467cc017c1108a4c97f254c3cd8a88eeff9526057
+arch_digest=sha256:2ae190ae22928877ca9c8c3b6f4843db3462597fea2c376958402e05715f731c
 ubuntu_image=docker.io/library/ubuntu:26.04@$ubuntu_digest
 fedora_image=registry.fedoraproject.org/fedora:44@$fedora_digest
 arch_image=docker.io/library/archlinux:latest@$arch_digest

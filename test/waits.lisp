@@ -136,6 +136,30 @@ it took."
              (true (tuatara.frontend.fake:fake-frame-showing f "Stopped; what was under way did not end at once")))
         (end-thread thread)))))
 
+(define-test (waits no-time-left-to-wait)
+  ;; no time left is no error: whether the work has ended is answered at once
+  (let ((thread (sleeping-thread 5)))
+    (unwind-protect
+         (dolist (seconds '(0 -1))
+           (multiple-value-bind (f editor result took)
+               (waiting-session (lambda (e)
+                                  (declare (ignore e))
+                                  (handler-case (multiple-value-list
+                                                 (tuatara.command:wait-interruptibly thread :seconds seconds))
+                                    (error (e) (type-of e))))
+                                "")
+             (declare (ignore f editor))
+             (is equal '(nil :running) result)
+             (true (< took 1) "~,2f s" took)))
+      (end-thread thread)))
+  (let ((thread (sleeping-thread 0)))
+    (sb-thread:join-thread thread)
+    (is equal '(t) (nth-value 2 (waiting-session (lambda (e)
+                                                   (declare (ignore e))
+                                                   (multiple-value-list
+                                                    (tuatara.command:wait-interruptibly thread :seconds 0)))
+                                                 "")))))
+
 (define-test (waits waiting-woken-by-the-work)
   ;; work that says when it may be ready is asked only then, not fifty times a second
   (let* ((asked 0)
@@ -430,3 +454,111 @@ most the seconds given for it to end."
     (is = 3 (tuatara.runtime:first-index-at-or-after run (1+ 4)))
     (is = 4 (tuatara.runtime:first-index-at-or-after run 8))
     (is = 0 (tuatara.runtime:first-index-at-or-after #() 1))))
+
+(define-test (waits colouring-rules-given-up-with-c-g)
+  ;; a command that needs a language's colouring rules (an export colouring a source block) says what it waits
+  ;; for, and C-g ends the waiting at once
+  (let* ((language (tuatara.defaults::find-language 'toml))
+         (kept (tuatara.defaults::language-query language))
+         (tuatara.defaults::*rules-editor-wait* 5)
+         (tuatara-user:*modal-editing* nil))
+    (setf (tuatara.defaults::language-query language) nil)
+    (sb-int:encapsulate 'tuatara.defaults::compile-language-query 'slow
+                        (lambda (function &rest arguments) (declare (ignore function arguments)) (sleep 3) nil))
+    (unwind-protect
+         (multiple-value-bind (f editor result seconds)
+             (waiting-session (lambda (e) (declare (ignore e))
+                                (tuatara.defaults::language-compiled-query language :colouring))
+                              "C-g")
+           (declare (ignore editor))
+           (is eq nil result)
+           (true (< seconds 1) "~,2f s" seconds)
+           (true (tuatara.frontend.fake:fake-frame-showing f "The colouring rules of toml are being made ready")))
+      (sb-int:unencapsulate 'tuatara.defaults::compile-language-query 'slow)
+      (setf (tuatara.defaults::language-query language) kept))))
+
+(define-test (waits all-colouring-rules-waited-for-once)
+  ;; an export on the editor's thread waits once for all of a language's colouring rules: one C-g ends the export,
+  ;; which says that it was stopped; left alone, it has its colours
+  (let* ((language (tuatara.defaults::find-language 'toml))
+         (tuatara-user:*modal-editing* nil)
+         (kept (list (tuatara.defaults::language-query language) (tuatara.defaults::language-injection-query language)
+                     (tuatara.defaults::language-locals-query language)))
+         (note (format nil "#+begin_src toml~%a = \"b\"~%#+end_src~%")))
+    (flet ((exported (seconds keys)
+             (setf (tuatara.defaults::language-query language) nil
+                   (tuatara.defaults::language-injection-query language) nil
+                   (tuatara.defaults::language-locals-query language) nil)
+             (sb-int:encapsulate 'tuatara.defaults::compile-language-query 'slow
+                                 (lambda (function &rest arguments) (sleep seconds) (apply function arguments)))
+             (unwind-protect
+                  (multiple-value-bind (f editor result taken)
+                      (waiting-session (lambda (e)
+                                         (declare (ignore e))
+                                         (handler-case (values (org-latex-of note :enhanced t))
+                                           (tuatara.command:quit (e) (princ-to-string e))))
+                                       keys)
+                    (declare (ignore editor))
+                    (true (tuatara.frontend.fake:fake-frame-showing
+                           f "The colouring rules of toml are being made ready"))
+                    (list result taken))
+               ;; the work given up ends on its own
+               (tuatara.runtime:wait-until (lambda () (zerop (hash-table-count tuatara.defaults::*warming*))) 30)
+               (sb-int:unencapsulate 'tuatara.defaults::compile-language-query 'slow))))
+      (unwind-protect
+           (progn
+             (destructuring-bind (result taken) (exported 1 "C-g")
+               (is equal "The export was stopped" result)
+               (true (< taken 1) "~,2f s" taken))
+             (true (search "\\color[HTML]" (first (exported 1/4 "")))))
+        (setf (tuatara.defaults::language-query language) (first kept)
+              (tuatara.defaults::language-injection-query language) (second kept)
+              (tuatara.defaults::language-locals-query language) (third kept)))))
+  ;; in a job asked to stop, the next kind is not begun
+  (let ((tuatara.runtime::*work-cancel* (list t)) (made 0))
+    (sb-int:encapsulate 'tuatara.defaults::language-compiled-query 'counted
+                        (lambda (function &rest arguments) (declare (ignore function arguments)) (incf made)))
+    (unwind-protect (fail (tuatara.defaults::compile-colouring-rules (tuatara.defaults::find-language 'toml))
+                        tuatara.runtime:job-stopped)
+      (sb-int:unencapsulate 'tuatara.defaults::language-compiled-query 'counted))
+    (is = 0 made)))
+
+(define-test (waits definition-looked-for-off-the-editor-thread)
+  ;; a definition not found at once is looked for on a thread of its own: C-g ends the command, a key typed meanwhile
+  ;; is done after it, and the place given is the definition's, were the text edited meanwhile
+  (let ((tuatara-user:*modal-editing* nil)
+        (text (format nil "~v@{;; words~%~}(defun kea () 1)~%" 40 nil)))
+    (flet ((looked (seconds keys &optional meanwhile)
+             (let ((threads '()))
+               (sb-int:encapsulate 'tuatara.defaults::nearest-in-rope 'slow
+                                   (lambda (function rope symbol hint halt)
+                                     (pushnew sb-thread:*current-thread* threads)
+                                     (loop with end = (tuatara.runtime:deadline-in seconds)
+                                           until (or (funcall halt) (tuatara.runtime:deadline-passed-p end))
+                                           do (sleep 1/100))
+                                     (funcall function rope symbol hint halt)))
+               (when meanwhile
+                 (sb-int:encapsulate 'tuatara.defaults::looked-for-waiting 'edited
+                                     (lambda (function look doing)
+                                       (multiple-value-prog1 (funcall function look doing) (funcall meanwhile)))))
+               (unwind-protect
+                    (multiple-value-bind (f editor result taken)
+                        (waiting-session (lambda (e)
+                                           (declare (ignore e))
+                                           (tuatara.defaults::nearest-definition (tuatara.command:current-buffer)
+                                                                                 'cl-user::kea 0))
+                                         keys :text text)
+                      (values result taken f (session-text editor) (length threads)))
+                 (when meanwhile (sb-int:unencapsulate 'tuatara.defaults::looked-for-waiting 'edited))
+                 (sb-int:unencapsulate 'tuatara.defaults::nearest-in-rope 'slow)))))
+      (multiple-value-bind (result taken f) (looked 20 "C-g")
+        (is eq :quit result)
+        (true (< taken 5) "~,2f s" taken)
+        (true (tuatara.frontend.fake:fake-frame-showing f "Looking for the definition (C-g stops it)")))
+      (multiple-value-bind (result taken f after threads) (looked 1/2 "x")
+        (declare (ignore taken f))
+        (is eql (search "(defun" text) result)
+        (is string= (concatenate 'string "x" text) after)
+        (is = 2 threads))
+      (is eql (+ 4 (search "(defun" text))
+          (looked 0 "" (lambda () (tuatara.buffer:buffer-insert (tuatara.command:current-buffer) 0 "new ")))))))

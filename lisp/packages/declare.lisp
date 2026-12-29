@@ -326,6 +326,11 @@ PACKAGES): what unloading it takes out (FORGET-PACKAGE-CODE).")
 (defvar *package-failures* '()
   "Why packages were not fetched or loaded this session, each (NAME . WORDS).")
 
+(defvar *packages-lacking-key* '()
+  "The packages refused this session because your keyring lacks the key that
+signed the version found, each (NAME WHERE FINGERPRINT): where it was fetched from
+and that key's fingerprint. One is taken out as it is fetched again.")
+
 (defvar *package-lines* '()
   "The line, from 1, of the init file each package's load-package stands on, each
 \(NAME . LINE), LINE NIL for one evaluated elsewhere since.")
@@ -340,7 +345,7 @@ those forms failed, and KIND what there is to do about it."
       (note-init-file-failure line
                               (format nil "~a (~:[the package ~a is not loaded~;~:*~(~a~) of ~a~])"
                                       (init-form-failure-words failure) what name)
-                              :form form :kind kind))))
+                              :form form :kind kind :package (and (null what) name)))))
 
 (defun note-package-failure (name words)
   "Remember that the package NAME was not fetched or loaded, for WORDS; one
@@ -351,7 +356,8 @@ entry for each name, the latest."
 
 (defun clear-package-failure (name)
   "Forget why the package NAME was not fetched or loaded."
-  (setf *package-failures* (alist-without name *package-failures*)))
+  (setf *package-failures* (alist-without name *package-failures*)
+        *packages-lacking-key* (alist-without name *packages-lacking-key*)))
 
 (defvar *packages-mixed* '()
   "The names of the packages whose new version failed part of the way as it
@@ -505,6 +511,12 @@ later or nothing is."
                         :commands ',(getf parsed :commands) :modes ',(getf parsed :modes)
                         :init ',(getf parsed :init) :config ',(getf parsed :config)))))
 
+(defun load-package-value (file)
+  "FILE, what a load-package gives; that it gave NIL is kept for the form of the
+init file it stands in (EVALUATE-FORM-OF-INIT-FILE)."
+  (unless file (setf *load-package-gave-nil* t))
+  file)
+
 (defun run-package-forms (name what forms)
   "Evaluate FORMS, the :init or :config (WHAT) of the package NAME, in the init
 file's package, each by itself, the compiler's warnings unsaid (a setting
@@ -517,7 +529,8 @@ failure is one of the init file (NOTE-BLOCK-FAILURE)."
         (settings (tuatara.runtime:settings-snapshot)))
     (dolist (form forms)
       (handling-errors-reported ("evaluating ~a's ~(~s~)" name what)
-          (handler-bind ((warning #'muffle-warning)) (eval form))
+          (handler-bind ((warning #'muffle-warning))
+            (evaluate-form-of-init-file form (cdr (assoc name *package-lines* :test #'string=))))
         (error (e)
           (message "~a's ~(~s~): ~a failed: ~a" name what (let ((*print-length* 4) (*print-level* 2))
                                                             (prin1-to-string form))
@@ -544,20 +557,23 @@ last refused first."
 
 (defun package-loaded (name)
   "What follows the package NAME's loading: it counts as loaded, its :config is
-evaluated, its commands made before it loaded run its own
+evaluated, that it had not loaded is no failure of the init file any more
+\(FORGET-PACKAGE-INIT-FAILURES), its commands made before it loaded run its own
 \(TAKE-PACKAGE-COMMAND), the packages waiting for it (:after) load, and the
 commands of it run before it had loaded run (*COMMANDS-AFTER-LOAD*)."
   (pushnew name *loaded-packages* :test #'string=)
   (setf *unloaded-packages* (remove name *unloaded-packages* :test #'string=))
   (run-package-forms name :config (cdr (assoc name *package-configs* :test #'string=)))
+  ;; what failed in those is told in its place
+  (forget-package-init-failures name)
   ;; its commands made before it loaded run its own from now on
   (loop for (command owner . stub) in *package-command-stubs*
         when (and (string= owner name) (eq (gethash command *commands*) stub))
           do (take-package-command command stub))
-  (let ((waiting (remove name *packages-waiting* :key #'car :test-not #'string=)))
+  (let ((waiting (remove-if-not (lambda (of) (string= of name)) *packages-waiting* :key #'car)))
     (setf *packages-waiting* (alist-without name *packages-waiting*))
     (dolist (entry (reverse waiting)) (funcall (cddr entry))))
-  (let ((commands (remove name *commands-after-load* :key #'first :test-not #'string=)))
+  (let ((commands (remove-if-not (lambda (of) (string= of name)) *commands-after-load* :key #'first)))
     (setf *commands-after-load* (remove name *commands-after-load* :key #'first :test #'string=))
     (dolist (entry (reverse commands)) (defer-action (cddr entry)))))
 
@@ -582,12 +598,12 @@ PACKAGE-LOADED, and the milliseconds it took said in *Messages*; when FAILURE,
 the error that ended it, said on the echo row too, the package not counted as
 loaded. A PACKAGE-NEEDS-RESTART is no failure: the version running goes on,
 said in *Messages* alone. Returns LOADED, or NIL when it failed."
-  (flet ((failed (e)
-           (note-package-failure name (princ-to-string e))
+  (flet ((failed (e &aux (words (tuatara.runtime:secrets-hidden (princ-to-string e))))
+           (note-package-failure name words)
            (if (typep e '(or package-refused package-load-stopped))
                (progn (pushnew name *refused-packages* :test #'string=)
-                      (message "~a" e))
-               (message "Loading package ~a...failed: ~a" name e))
+                      (message "~a" words))
+               (message "Loading package ~a...failed: ~a" name words))
            nil))
     (cond
       ((typep failure 'package-needs-restart)
@@ -745,6 +761,27 @@ names do, loaded, still to load or left out: *facematch- for facematch."
   (some (lambda (package) (alexandria:starts-with-subseq (format nil "*~a-" (first package)) name :test #'char-equal))
         (append *declared-packages* *left-out-packages*)))
 
+(defun same-forms-p (forms others)
+  "True when FORMS and OTHERS, forms of the init file, are written the same; one
+that leads back into itself may be among them."
+  (flet ((written (forms)
+           (with-standard-io-syntax
+             (let ((*print-circle* t) (*print-readably* nil)) (prin1-to-string forms)))))
+    (string= (written forms) (written others))))
+
+(defun keep-package-forms (name init config)
+  "Keep CONFIG, the forms after the :config of the package NAME, for when it has
+loaded, and the line of its load-package. In the init file those and INIT are
+still to run (NOTE-UNSETTLED-DIRECTORIES), in place of the same ones kept
+before, as the block is evaluated again."
+  (let ((before (cdr (assoc name *package-configs* :test #'string=))))
+    (setf *package-configs* (acons name config (alist-without name *package-configs*))
+          *package-lines* (acons name *init-form-line* (alist-without name *package-lines*)))
+    (when *init-form-line*
+      (when (and before (same-forms-p before config)) (settle-directories before))
+      (dolist (forms (list init config))
+        (when forms (note-unsettled-directories forms :waiting t))))))
+
 (defun declare-package
     (name &key left-out source version file directory signers plain defer after commands modes init config)
   "Load the package NAME as LOAD-PACKAGE says, each keyword as it takes it,
@@ -755,7 +792,7 @@ once. Returns the file loaded, or NIL when it is loaded later or nothing is."
   (when left-out
     (log-message (format nil "~a is left out (~(~s~))" name left-out))
     (pushnew (list name (and (stringp source) (plusp (length source)) source)) *left-out-packages* :test #'equal)
-    (return-from declare-package nil))
+    (return-from declare-package (load-package-value nil)))
   (unless (package-name-p name)
     (refuse "A package's name is small letters, digits and -: ~s" name))
   (when (and after (not (package-name-p after)))
@@ -764,11 +801,7 @@ once. Returns the file loaded, or NIL when it is loaded later or nothing is."
     (unless (symbolp command) (refuse "A package's :commands are commands' names: ~s" command)))
   (setf modes (mapcar (lambda (mode) (if (stringp mode) (intern (string-upcase mode) :keyword) mode)) modes))
   (mapc #'mode-named modes)
-  (setf *package-configs* (acons name config (alist-without name *package-configs*))
-        *package-lines* (acons name *init-form-line* (alist-without name *package-lines*)))
-  (when *init-form-line*
-    (dolist (forms (list init config))
-      (when forms (note-unsettled-directories forms :waiting t))))
+  (keep-package-forms name init config)
   (flet ((declared (entry)
            (setf *declared-packages* (append (remove name *declared-packages* :key #'first :test #'string=)
                                              (list entry))))
@@ -779,13 +812,13 @@ once. Returns the file loaded, or NIL when it is loaded later or nothing is."
                                                      (setf result (and (or (stringp loaded) (pathnamep loaded))
                                                                        loaded))))
                                    :defer defer :after after :commands commands :modes modes)
-             result)))
+             (load-package-value result))))
     (cond ((and source (package-removed-p name))
            ;; listed as removed, nothing of it run
            (when (and (stringp source) (plusp (length source)))
              (declared (list name source version file directory)))
            (say-package-removed name)
-           nil)
+           (load-package-value nil))
           (source
            (run-package-forms name :init init)
            (unless (and (stringp source) (plusp (length source)))

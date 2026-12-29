@@ -117,8 +117,8 @@ been missed (CUT-SHORT-WORDS). Returns the number replaced."
                 (goto (second m))
                 (setf *asked-match* (list buffer (first m) (second m)))
                 (let ((choice (read-key-choice (format nil "Query replacing ~a with ~a:"
-                                                       (tuatara.display:shorten-string from-description 24 :one-line t)
-                                                       (tuatara.display:shorten-string to-description 24 :one-line t))
+                                                       (tuatara.display:shorten-told from-description 24)
+                                                       (tuatara.display:shorten-told to-description 24))
                                                '(("y" . "replace this one") ("n" . "skip this one")
                                                  ("!" . "replace this one and all after it")
                                                  ("." . "replace this one and stop") ("q" . "stop"))

@@ -13,18 +13,21 @@
 # minute, or nothing when it cannot be had.
 #
 # github_api PATH  prints the answer of GitHub's REST API for PATH, read-only:
-# by gh when it answers (installed and logged in), else by curl over HTTPS,
-# with GITHUB_TOKEN when it is set (given to curl on its input, never on a
-# command line other accounts can read); prints nothing and returns 1 when
-# neither answers.
+# by gh when it answers (installed and logged in), else by github_curl; prints
+# nothing and returns 1 when neither answers.
+#
+# github_curl URL ARGS...  prints what GitHub's REST API has at URL, read by
+# curl over HTTPS, given ARGS too, with GITHUB_TOKEN when it is set (given to
+# curl on its input, never on a command line other accounts can read); returns
+# 1 when it does not answer.
 #
 # https_git ARGS...  runs git taking repositories over HTTPS only, never
 # asking for a user name or password (a repository gone or made private
-# counts as not fetched), and never running a program a checkout names for
-# itself (a file monitor, hooks, an SSH command), as a fetched repository's
-# .git could name one. A transfer that stays under a kilobyte a second for a
-# minute is given up on; with HTTPS_GIT_SECONDS set, git itself is after that
-# many seconds.
+# counts as not fetched), nor running the file monitor, the hooks or the SSH
+# command a checkout's own .git may name; a filter or another program its
+# settings name is not kept from running. A transfer that stays under a
+# kilobyte a second for a minute is given up on; with HTTPS_GIT_SECONDS set,
+# git itself is after that many seconds.
 #
 # quicklisp_setup  prints where Quicklisp's setup.lisp is, as tools/quicklisp.lisp
 # finds it: the file QUICKLISP_SETUP names when it is set, else the one in
@@ -68,8 +71,14 @@ github_api() {
     printf '%s\n' "$answer"
     return 0
   fi
+  github_curl "https://api.github.com/$1"
+}
+
+github_curl() {
+  local url="$1"
+  shift
   { [ -z "${GITHUB_TOKEN:-}" ] || printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN"; } |
-    https_curl --max-time 60 --config - -H 'Accept: application/vnd.github+json' "https://api.github.com/$1" 2>/dev/null
+    https_curl --max-time 60 --config - -H 'Accept: application/vnd.github+json' "$@" "$url" 2>/dev/null || return 1
 }
 
 https_git() {
@@ -130,10 +139,10 @@ fetch_commit() {
 }
 
 pristine_checkout() {
-  local dir="$1" name kept=()
+  local dir="$1" name excepted=()
   shift
-  for name in "$@"; do kept+=(-e "$name"); done
-  https_git -C "$dir" checkout -q -- . && https_git -C "$dir" clean -q -fdx ${kept[@]+"${kept[@]}"}
+  for name in "$@"; do excepted+=(-e "$name"); done
+  https_git -C "$dir" checkout -q -- . && https_git -C "$dir" clean -q -fdx ${excepted[@]+"${excepted[@]}"}
 }
 
 shown() {

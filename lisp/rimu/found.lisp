@@ -128,8 +128,11 @@ entries and the groups (two vectors), makes of them."
 
 (defun rimu-found-words (count spec stopped)
   "The line under a list of COUNT files found by name or text as SPEC says,
-STOPPED true when the search was stopped before its end."
-  (format nil "~:d found: ~a~@[ (stopped)~]" count (rimu-search-what spec) stopped))
+STOPPED true when the search was stopped before its end. Files that may hold the
+text all the same are said too, their number in the list :UNREAD of SPEC."
+  (let ((unread (or (car (getf spec :unread)) 0)))
+    (format nil "~:d found: ~a~@[ (stopped)~]~@[; ~:d not searched whole: no text, unreadable or a line too long~]"
+            count (rimu-search-what spec) stopped (and (plusp unread) unread))))
 
 (defun rimu-found-again (listing &optional spec)
   "LISTING, a list of files found, with each file looked at again: those gone
@@ -217,7 +220,9 @@ through, from 0 to 99; NIL while they are counted."
 
 (defun rimu-search-name (job path relative)
   "True when the file at PATH (RELATIVE its path from the directory searched)
-is one JOB looks for by name or by text."
+is one JOB looks for by name or by text. A file not found to hold the text, but
+not searched whole either (LINES-ON-DISK), is counted in what JOB's :UNREAD
+holds, for RIMU-FOUND-WORDS to say."
   (let* ((spec (rimu-search-spec job))
          (directory-p (uiop:string-suffix-p relative "/"))
          (name (tuatara.io:native-file-name relative)))
@@ -227,8 +232,9 @@ is one JOB looks for by name or by text."
                   (multiple-value-bind (lines unread deep)
                       (lines-on-disk path relative (getf spec :directory) (getf spec :text)
                                      :cancel (rimu-search-cancel job) :most 1 :parallel nil)
-                    (declare (ignore unread))
-                    ;; a file that may hold it is never passed over in silence
+                    (when (and unread (not lines) (getf spec :unread))
+                      (incf (car (getf spec :unread))))
+                    ;; the search ends, saying why, where a file cannot be told of
                     (or lines (and deep (error 'tuatara.runtime:too-deep)))))))))
 
 (defun rimu-search-walk (job root each &key directories)
@@ -374,6 +380,7 @@ or text it looks for (RIMU-SEARCH-NAME), as a RIMU-LISTING."
   (let* ((spec (rimu-search-spec job))
          (directory (getf spec :directory))
          (found '()))
+    (when (getf spec :unread) (setf (car (getf spec :unread)) 0))
     (rimu-search-walk job directory (lambda (path relative)
                                       (when (rimu-search-name job path relative)
                                         (let ((entry (rimu-found-entry directory relative)))
@@ -433,19 +440,27 @@ many, or why there are none."
             (message "~a" (rimu-listing-found listing))
             (message "~a" (tuatara.runtime:job-ending-words job)))))))
 
-(defun rimu-show-found (spec name)
-  "Show a rimu list, called NAME, of the files SPEC searches for (RIMU-FOUND-P),
-finding them in the background; opened safely when the current buffer is."
+(defun rimu-show-search (spec name &optional (set-up (constantly nil)))
+  "Show a rimu list, called NAME, of the files SPEC describes (RIMU-FOUND-P),
+finding them in the background; SET-UP is called with it before it shows. The
+list."
   (let ((buffer (rimu-make-list (getf spec :directory) :name name)))
     (setf (tuatara.buffer:buffer-local buffer 'rimu-found) spec)
-    (when (tuatara.io:safe-visit-p (current-buffer))
-      (setf (tuatara.io:safe-visit-p buffer) t))
-    ;; names starting with a dot, when looked for, are shown
-    (when (getf spec :hidden)
-      (setf (tuatara.buffer:buffer-local buffer 'rimu-dotfiles) t))
+    (funcall set-up buffer)
     (show-buffer buffer)
     (rimu-start-search buffer)
     buffer))
+
+(defun rimu-show-found (spec name)
+  "Show a rimu list, called NAME, of the files SPEC searches for (RIMU-FOUND-P),
+finding them in the background; opened safely when the current buffer is."
+  (let ((safe (tuatara.io:safe-visit-p (current-buffer))))
+    (rimu-show-search spec name
+                      (lambda (buffer)
+                        (when safe (setf (tuatara.io:safe-visit-p buffer) t))
+                        ;; names starting with a dot, when looked for, are shown
+                        (when (getf spec :hidden)
+                          (setf (tuatara.buffer:buffer-local buffer 'rimu-dotfiles) t))))))
 
 (defun rimu-show-paths (groups &key name words safe (details nil details-p))
   "Show a rimu list, called NAME, of the files of GROUPS, a list of lists of
@@ -467,19 +482,15 @@ Returns the list."
                       append (loop for path in group collect (cons path number))))
          (directory (paths-common-directory (mapcar #'car paths)))
          (elsewhere (and (some (lambda (path) (remote-name-p (car path))) paths) t))
-         (spec (list :kind :given :directory directory :paths paths :words words :elsewhere elsewhere))
-         (buffer (rimu-make-list directory :name (or name (rimu-buffer-name directory)))))
-    (setf (tuatara.buffer:buffer-local buffer 'rimu-found) spec
-          ;; all on one machine: the list is of that machine, as one of a directory there is
-          (tuatara.buffer:buffer-local buffer 'rimu-rewound) (remote-found-source directory safe))
-    (if safe
-        (setf (tuatara.io:safe-visit-p buffer) t)
-        (when elsewhere
-          (setf (list-preview-p buffer) nil)))
-    (when details-p (setf (tuatara.buffer:buffer-local buffer 'rimu-details) details))
-    (show-buffer buffer)
-    (rimu-start-search buffer)
-    buffer))
+         (spec (list :kind :given :directory directory :paths paths :words words :elsewhere elsewhere)))
+    (rimu-show-search spec (or name (rimu-buffer-name directory))
+                      (lambda (buffer)
+                        ;; all on one machine: the list is of that machine, as one of a directory there is
+                        (setf (tuatara.buffer:buffer-local buffer 'rimu-rewound) (remote-found-source directory safe))
+                        (cond (safe (setf (tuatara.io:safe-visit-p buffer) t))
+                              (elsewhere (setf (list-preview-p buffer) nil)))
+                        (when details-p
+                          (setf (tuatara.buffer:buffer-local buffer 'rimu-details) details))))))
 
 (defun rimu-search-directory (prompt)
   "A directory asked for with PROMPT, from where a question for a path starts
@@ -509,14 +520,15 @@ searches again."
   "List in a rimu list the files under a directory asked for whose text
 matches what you type, as \\[search-in-files] matches a line: each word a
 regular expression or its own characters, all on one line. Files that are not
-text, names starting with a dot and backups are left out; with
+text are not searched, and the line under the list says how many files were not,
+or not whole. Names starting with a dot and backups are left out; with
 \\[universal-argument] first, those starting with a dot are looked in too. In the
 background (\\[stop-job] stops it); \\<rimu-mode>\\[revert-buffer] searches again."
   (let* ((hidden (and (prefix-argument) t))
          (directory (rimu-search-directory "Find files in: "))
          (text (and directory (read-string "Files holding: "))))
     (when (and text (plusp (length text)))
-      (rimu-show-found (list :kind :text :directory directory :text text :hidden hidden)
+      (rimu-show-found (list :kind :text :directory directory :text text :hidden hidden :unread (list 0))
                        (format nil "*Found ~a in ~a*" text (abbreviated-path directory))))))
 
 (define-command rimu-duplicates (:cursors :once)

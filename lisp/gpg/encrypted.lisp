@@ -105,9 +105,8 @@ CONFIRM and FRESH as it takes them). The risks of gpg's loopback are its details
 \(LOOPBACK-WARNING), unless *GPG-LOOPBACK-WARNING* is NIL."
   (read-password prompt :confirm confirm :fresh fresh
                         :details (and *gpg-loopback-warning*
-                                      (let* ((text (loopback-warning))
-                                             (end (position #\Newline text)))
-                                        (list (cons (subseq text 0 end) :warning) (subseq text end))))))
+                                      (destructuring-bind (first . more) (tuatara.text:text-lines (loopback-warning))
+                                        (cons (cons first :warning) more)))))
 
 (defun gpg-passphrase-for (what &key encrypting path)
   "With the minibuffer asking for passphrases (GPG-MINIBUFFER-P), the passphrase
@@ -116,7 +115,10 @@ ENCRYPTING, a plist of :KEYS and :SYMMETRIC, the one to encrypt it with, typed
 twice, and only when it is encrypted with a passphrase; with PATH, the one
 opening the encrypted file there, only when a passphrase opens it
 \(OPENPGP-PASSPHRASE-OPENS-P, its first octets read); with neither, the one
-opening it. NIL when nothing is asked, as when gpg-agent's pinentry asks."
+opening it. NIL when nothing is asked, as when gpg-agent's pinentry asks. Given up
+at once while the editor is ended with no one to ask, whoever would ask."
+  (when (and *ending-under-way* (or (null encrypting) (getf encrypting :symmetric)))
+    (error 'quit))
   (when (and (gpg-minibuffer-p)
              (or (null encrypting) (getf encrypting :symmetric))
              (or (null path) (openpgp-passphrase-opens-p (tuatara.io:file-head path))))
@@ -370,13 +372,13 @@ at least *GPG-LEAST-OUTPUT-LIMIT*; a file that would decompress to more is
 refused."
   (max *gpg-least-output-limit* (* 32 size)))
 
-(defun gpg-feed (fd octets path)
+(defun gpg-feed (fd octets path &optional sum)
   "Write to file descriptor (FD), a pipe gpg reads, OCTETS, or the file at
 PATH a block at a time (FILE-SOURCE), never read whole into memory. Gives
-back the file's stamp when every octet of it was written and it did not change
-meanwhile, NIL for OCTETS or a file that did. When gpg ends before it has read
-all, as it may, the rest is not written, and that is no error: NIL too. A read
-that fails is a FILE-SYSTEM-ERROR."
+back a list of the file's stamp, and with SUM the SHA-256 of what was written, when
+every octet of it was written and it did not change meanwhile, NIL for OCTETS or a
+file that did. When gpg ends before it has read all, as it may, the rest is not
+written, and that is no error: NIL too. A read that fails is a FILE-SYSTEM-ERROR."
   (flet ((gave-p (octets &optional (end (length octets)))
            "True once OCTETS below END are written, NIL when gpg has ended."
            (handler-case (progn (tuatara.io:write-octets fd octets :end end :path "gpg") t)
@@ -391,16 +393,20 @@ that fails is a FILE-SYSTEM-ERROR."
                  (source (file-source in name))
                  (buffer (make-array 65536 :element-type '(unsigned-byte 8)))
                  (given 0))
-             (unwind-protect
-                  (loop for n = (funcall source buffer)
-                        while (plusp n)
-                        do (unless (gave-p buffer n) (return nil))
-                           (incf given n)
-                        finally (return (and (= given (tuatara.io:stamp-size stamp))
-                                             (tuatara.io:same-state-p stamp (tuatara.io:fd-stamp in name))
-                                             stamp)))
-               (close-source source)
-               (fill buffer 0)))))
+             (flet ((give (buffer)
+                      "A source for SUM-SOURCE of what gpg was given."
+                      (let ((n (funcall source buffer)))
+                        (cond ((zerop n) 0)
+                              ((gave-p buffer n) (incf given n) n)
+                              ;; gpg has ended: the octets given are fewer than the file's
+                              (t 0)))))
+               (unwind-protect
+                    (let ((sum (if sum (sum-source #'give buffer) (loop while (plusp (give buffer))))))
+                      (and (= given (tuatara.io:stamp-size stamp))
+                           (tuatara.io:same-state-p stamp (tuatara.io:fd-stamp in name))
+                           (cons stamp (and sum (list sum)))))
+                 (close-source source)
+                 (fill buffer 0))))))
         (progn (gave-p octets) nil))))
 
 (defun gpg-passphrase-pipe (passphrase)
@@ -490,15 +496,16 @@ left open are closed after, whatever happens."
       (dolist (fd (append pipe second status))
         (when fd (ignoring-errors-reported ("closing a pipe to gpg") (sb-posix:close fd)))))))
 
-(defun gpg-feeding-thread (name process fd octets path close failed)
+(defun gpg-feeding-thread (name process fd octets path sum close failed)
   "A thread called NAME giving gpg, running as PROCESS, OCTETS or the file at PATH
-through the descriptor FD, then calling CLOSE; its value is GPG-FEED's. An error
+through the descriptor FD, then calling CLOSE; its value is GPG-FEED's, SUM as it
+takes it. An error
 is given to FAILED and ends gpg before the pipe is closed, whose end would pass
 for the input's."
   (gpg-secret-thread name
                      (lambda ()
                        (unwind-protect
-                            (handler-case (gpg-feed fd octets path)
+                            (handler-case (gpg-feed fd octets path sum)
                               (error (e)
                                 (funcall failed e)
                                 (ignoring-errors-reported ("ending gpg")
@@ -507,7 +514,7 @@ for the input's."
                          (ignoring-errors-reported ("closing gpg's input") (funcall close))))))
 
 (defun gpg-run (arguments &key input input-path passphrase cancel seconds (asker (gpg-asker))
-                                second-input second-path output-fd read-whole)
+                                second-input second-path output-fd read-whole sum-read)
   "Run gpg with ARGUMENTS, never through a shell, giving it INPUT (octets),
 or the file at INPUT-PATH a block at a time, through a pipe and taking what
 it writes the same way, so that nothing it reads or writes touches the disk;
@@ -532,11 +539,11 @@ memory, and the first value is how many octets that was.
 When an input cannot be read to its end, gpg is ended and that error is
 signalled: what it made of the part it had is never taken for the whole.
 READ-WHOLE, a function, is called with the stamp of the file at INPUT-PATH when
-gpg was given all of it, unchanged meanwhile (GPG-FEED). An error meanwhile
-writes no passphrase or text to the debug log (*SECRET-AT-HAND*). It runs with
-an environment of its own (GPG-ENVIRONMENT) and fetches nothing over the network
-\(*GPG-STAYING-HOME-OPTIONS*). Refused, saying why, when a gpg.conf has a line
-that could cost you a file (REFUSE-GPG-OPTIONS)."
+gpg was given all of it, unchanged meanwhile (GPG-FEED), and with SUM-READ with
+the SHA-256 of what gpg was given too. An error meanwhile writes no passphrase or
+text to the debug log (*SECRET-AT-HAND*). It runs with an environment of its own
+\(GPG-ENVIRONMENT) and fetches nothing over the network (*GPG-STAYING-HOME-OPTIONS*).
+Refused, saying why, when a gpg.conf has a line that could cost you a file (REFUSE-GPG-OPTIONS)."
   (let* ((tuatara.runtime:*secret-at-hand* t)
          (program (or (gpg-path) (tuatara.io:program-missing "gpg" :why (outside-program-install-words :gpg))))
          (environment (gpg-environment asker))
@@ -550,8 +557,8 @@ that could cost you a file (REFUSE-GPG-OPTIONS)."
                                             (ignoring-errors-reported ("ending gpg") (sb-ext:process-kill process 9))))
                                         :name "tuatara gpg deadline" :thread t))))
     (refuse-gpg-options program environment)
-    (flet ((feeding (name fd octets path close)
-             (gpg-feeding-thread name process fd octets path close (lambda (e) (setf unread e)))))
+    (flet ((feeding (name fd octets path close &optional sum)
+             (gpg-feeding-thread name process fd octets path sum close (lambda (e) (setf unread e)))))
       (unwind-protect
            (call-with-gpg-pipes
             passphrase (or second-input second-path)
@@ -573,7 +580,7 @@ that could cost you a file (REFUSE-GPG-OPTIONS)."
                        (writer (and (or input input-path)
                                     (feeding "tuatara gpg input"
                                              (sb-sys:fd-stream-fd (sb-ext:process-input process)) input input-path
-                                             (lambda () (close (sb-ext:process-input process))))))
+                                             (lambda () (close (sb-ext:process-input process))) sum-read)))
                        (reader (gpg-line-reader "tuatara gpg status"
                                                 (sb-sys:make-fd-stream (shiftf (first status) nil)
                                                                        :input t :buffering :full
@@ -610,12 +617,14 @@ that could cost you a file (REFUSE-GPG-OPTIONS)."
     (when unread
       (when (vectorp output) (fill output 0))
       (error unread))
-    (when (and whole read-whole) (funcall read-whole whole))
+    (when (and whole read-whole) (apply read-whole whole))
     (let ((ended (and process (not too-much) (eq (sb-ext:process-status process) :exited)
                       (not (and cancel (car cancel))))))
       (values output (if ended statuses (append statuses (list "STOPPED")))
               (and ended (eql 0 (sb-ext:process-exit-code process)))
-              (if (and cancel (car cancel)) "it was stopped" (format nil "~{~a~^; ~}" said))))))
+              (if (and cancel (car cancel))
+                  "it was stopped"
+                  (tuatara.runtime:secrets-hidden (format nil "~{~a~^; ~}" said)))))))
 
 (defun gpg-look-before (expecting input path stamp)
   "What is known, before gpg runs, of a detached signature, EXPECTING being
@@ -1442,51 +1451,122 @@ and \\0."
                                                        (aref #(10 13 12 11 8 0) (position (char letter 0) "nrfvb0"))))))
                               :simple-calls t))
 
+(defun gpg-key-listing (option cancel)
+  "The lines gpg lists keys in with OPTION, each a list of its fields. Refused, saying
+why, when gpg gives no answer within *GPG-LISTING-SECONDS*, or fails and lists
+nothing (a listing given with warnings is kept); stopped when CANCEL, a cons, has a
+true car."
+  (multiple-value-bind (output statuses ok said)
+      (gpg-run (list option "--with-colons") :asker :agent :seconds *gpg-listing-seconds* :cancel cancel)
+    (when (and (not ok) (zerop (length output)) (not (and cancel (car cancel))))
+      (refuse "gpg could not list the keys: ~a" (gpg-failure-words statuses said)))
+    (mapcar (lambda (line) (uiop:split-string line :separator '(#\:)))
+            (uiop:split-string (tuatara.text:lenient-string output) :separator '(#\Newline)))))
+
 (defun gpg-keys (&key all cancel)
   "The keys gpg has that can encrypt, each a plist of :ID, :NAME (its control
 characters written as the editor shows them, ESCAPE-CONTROLS), :VALIDITY
 \(words), :EXPIRES (a universal time or NIL), :SECRET (true for one of yours)
 and :SUBKEYS (the IDs of its subkeys, which a file names it by), :FINGERPRINT
 and :CAPABILITIES (gpg's letters: e encrypts, s signs, c certifies); with ALL,
-the keys that cannot encrypt too. Refused, saying why, when gpg gives no answer
-within *GPG-LISTING-SECONDS*, or fails and lists nothing (a listing given with
-warnings is kept); stopped when CANCEL, a cons, has a true car."
-  (flet ((lines (arguments)
-           (multiple-value-bind (output statuses ok said)
-               (gpg-run arguments :asker :agent :seconds *gpg-listing-seconds* :cancel cancel)
-             (when (and (not ok) (zerop (length output)) (not (and cancel (car cancel))))
-               (refuse "gpg could not list the keys: ~a" (gpg-failure-words statuses said)))
-             (uiop:split-string (tuatara.text:lenient-string output) :separator '(#\Newline))))
-         (fields (line) (uiop:split-string line :separator '(#\:))))
-    (let ((secret (loop for line in (lines (list "--list-secret-keys" "--with-colons"))
-                        for f = (fields line)
-                        when (string= (first f) "sec") collect (fifth f)))
-          (keys '()) (current nil))
-      (dolist (line (lines (list "--list-keys" "--with-colons")))
-        (let ((f (fields line)))
-          (cond ((string= (first f) "pub")
-                 (setf current (and (>= (length f) 12) (or all (find #\E (nth 11 f)))
-                                    (list :id (fifth f)
-                                          :name nil
-                                          :capabilities (remove-duplicates (string-downcase (nth 11 f)))
-                                          :validity (case (char (concatenate 'string (second f) "-") 0)
-                                                      (#\u "ultimate") (#\f "full") (#\m "marginal") (#\n "never")
-                                                      (#\e "expired") (#\r "revoked") (t "unknown"))
-                                          :expires (let ((n (parse-integer (seventh f) :junk-allowed t)))
-                                                     (and n (+ n +unix-epoch+)))
-                                          :secret (and (member (fifth f) secret :test #'string=) t))))
-                 (when current (push current keys)))
-                ((and current (string= (first f) "fpr") (null (getf current :fingerprint)))
-                 (setf (getf current :fingerprint) (tenth f))
-                 (setf (first keys) current))
-                ((and current (string= (first f) "sub"))
-                 (push (fifth f) (getf current :subkeys))
-                 (setf (first keys) current))
-                ((and current (string= (first f) "uid") (null (getf current :name)))
-                 ;; a name from a key given from outside: its control characters never reach a message
-                 (setf (getf current :name) (escape-controls (gpg-colons-text (tenth f))))
-                 (setf (first keys) current)))))
-      (nreverse keys))))
+the keys that cannot encrypt too. CANCEL and what is refused are as for
+GPG-KEY-LISTING."
+  (let ((secret (loop for f in (gpg-key-listing "--list-secret-keys" cancel)
+                      when (string= (first f) "sec") collect (fifth f)))
+        (keys '()) (current nil))
+    (dolist (f (gpg-key-listing "--list-keys" cancel))
+      (cond ((string= (first f) "pub")
+             (setf current (and (>= (length f) 12) (or all (find #\E (nth 11 f)))
+                                (list :id (fifth f)
+                                      :name nil
+                                      :capabilities (remove-duplicates (string-downcase (nth 11 f)))
+                                      :validity (case (char (concatenate 'string (second f) "-") 0)
+                                                  (#\u "ultimate") (#\f "full") (#\m "marginal") (#\n "never")
+                                                  (#\e "expired") (#\r "revoked") (t "unknown"))
+                                      :expires (let ((n (parse-integer (seventh f) :junk-allowed t)))
+                                                 (and n (+ n +unix-epoch+)))
+                                      :secret (and (member (fifth f) secret :test #'string=) t))))
+             (when current (push current keys)))
+            ((and current (string= (first f) "fpr") (null (getf current :fingerprint)))
+             (setf (getf current :fingerprint) (tenth f))
+             (setf (first keys) current))
+            ((and current (string= (first f) "sub"))
+             (push (fifth f) (getf current :subkeys))
+             (setf (first keys) current))
+            ((and current (string= (first f) "uid") (null (getf current :name)))
+             ;; a name from a key given from outside: its control characters never reach a message
+             (setf (getf current :name) (escape-controls (gpg-colons-text (tenth f))))
+             (setf (first keys) current))))
+    (nreverse keys)))
+
+;;; The key that signs
+
+(defun gpg-signing-keys (cancel)
+  "The keys of yours that can sign now, each a plist of :FINGERPRINT; :CAN, true when
+the primary key itself signs; :SUBKEYS, the fingerprints of the subkeys that can
+sign, and :NAMES, its user IDs that hold, as they are written in it. CANCEL as for
+GPG-KEY-LISTING."
+  (let ((keys '()) (part nil))
+    (flet ((holds-p (f) (not (find (char (concatenate 'string (second f) "-") 0) "deri"))))
+      (dolist (f (gpg-key-listing "--list-secret-keys" cancel))
+        (let ((kind (first f)))
+          (cond ((string= kind "sec")
+                 ;; S: the key can sign, itself or by a subkey; s: this part of it can; D: it is disabled
+                 (setf part (and (holds-p f) (find #\S (nth 11 f)) (not (find #\D (nth 11 f)))
+                                 (if (find #\s (nth 11 f)) :primary-can :primary)))
+                 (when part (push (list :fingerprint nil :can (eq part :primary-can) :subkeys '() :names '()) keys)))
+                ((string= kind "ssb")
+                 (setf part (and part (if (and (holds-p f) (find #\s (nth 11 f))) :subkey :none))))
+                ((null part))
+                ((string= kind "uid")
+                 (when (holds-p f) (push (gpg-colons-text (tenth f)) (getf (first keys) :names))))
+                ((string/= kind "fpr"))
+                ((eq part :subkey) (push (tenth f) (getf (first keys) :subkeys)))
+                ((member part '(:primary :primary-can)) (setf (getf (first keys) :fingerprint) (tenth f)))))))
+    (nreverse keys)))
+
+(defun user-id-names (user-id)
+  "What the key with USER-ID, \"Name (Comment) <address>\", may be asked for by: all of
+it, its address and its name."
+  (let* ((open (position #\< user-id :from-end t)) (close (position #\> user-id :from-end t))
+         (comment (position #\( user-id)))
+    (remove "" (list* user-id
+                      (string-trim " " (subseq user-id 0 (or comment open)))
+                      (and open close (< open close) (list (subseq user-id (1+ open) close))))
+            :test #'string=)))
+
+(defun settle-signing-key (key cancel)
+  "The one key of yours that KEY names, as two values: what gpg is given, a
+fingerprint, ending in ! for that part of the key alone; and the fingerprints a
+signature by it may have. KEY is a fingerprint or ID, of a key or of a signing
+subkey, which then signs itself, or a user ID: all of it, its address or its name,
+the case of letters aside, never a part of one. Refused, with the names, when no key
+that can sign now fits, or more than one. CANCEL as for GPG-KEY-LISTING."
+  (let* ((asked (string-trim " " key)) (only (uiop:string-suffix-p asked "!"))
+         (digits (remove #\Space (string-right-trim "!" (if (uiop:string-prefix-p "0x" asked) (subseq asked 2) asked))))
+         (id (and (member (length digits) '(8 16 40 64)) (every (lambda (char) (digit-char-p char 16)) digits)
+                  (string-upcase digits)))
+         (keys (gpg-signing-keys cancel)) (fits '()))
+    (flet ((called (key) (format nil "~a (~a)" (escape-controls (or (first (last (getf key :names))) "no name"))
+                                 (getf key :fingerprint))))
+      (dolist (key keys)
+        (let ((primary (getf key :fingerprint)) (subkeys (getf key :subkeys)))
+          (cond ((and id (uiop:string-suffix-p primary id))
+                 (if only
+                     (when (getf key :can) (push (list key (concatenate 'string primary "!") (list primary)) fits))
+                     (push (list key primary (cons primary subkeys)) fits)))
+                (id (dolist (subkey subkeys)
+                      (when (uiop:string-suffix-p subkey id)
+                        (push (list key (concatenate 'string subkey "!") (list subkey)) fits))))
+                ((some (lambda (name) (member asked (user-id-names name) :test #'string-equal)) (getf key :names))
+                 (push (list key primary (cons primary subkeys)) fits)))))
+      (cond ((null fits)
+             (refuse "no key of yours that can sign now is called ~a~@[: there ~{~a~^, ~}~]" (escape-controls asked)
+                     (and keys (cons (if (rest keys) "are" "is") (mapcar #'called keys)))))
+            ((rest fits)
+             (refuse "~a fits more than one key of yours: ~{~a~^, ~}. Give the fingerprint of the one to sign with"
+                     (escape-controls asked) (mapcar (lambda (fit) (called (first fit))) (reverse fits))))
+            (t (values (second (first fits)) (third (first fits))))))))
 
 (defun key-owners (ids)
   "IDS, keys' or subkeys' IDs a file is encrypted to, each with its owner's
@@ -1539,8 +1619,8 @@ chosen. DETAILS, when given, are shown beside the question."
                                     (lambda () (mapcar #'encryption-choice entries))
                                     :initial (format nil "~{~a, ~}" initial)
                                     :none "nothing: no encryption" :more "these, no more" :require-match t
-                                    :details (format nil "~@[~a~%~%~]Keys, a passphrase, or both; commas between."
-                                                    details))
+                                    :details (details-lines details (and details "")
+                                                            "Keys, a passphrase, or both; commas between."))
                        for entry = (cdr (assoc text choices :test #'string=))
                        when entry collect entry)))
     (and chosen
@@ -1564,9 +1644,10 @@ then, unless you say so."
     (and chosen
          (or (encryption-yours-p chosen)
              (yes-or-no-p* "Encrypt to keys that are not yours?"
-                           :details (format nil "None of these keys is yours: once ~a is closed you could not open ~
-                                                 it again.~%~%~{~a~%~}"
-                                            name (getf chosen :key-words))))
+                           :details (list* (format nil "None of these keys is yours: once ~a is closed you could ~
+                                                        not open it again."
+                                                   name)
+                                           "" (getf chosen :key-words))))
          chosen)))
 
 (defun choosing-encryption-p (buffer)
@@ -1579,7 +1660,8 @@ keys listed, or the question waiting to be asked."
                                                      (given-up (constantly nil)))
   "Ask how WHAT is encrypted (READ-ENCRYPTION), those of ENCRYPTION offered,
 once gpg has listed the keys in the background, and call THEN with the
-encryption chosen; with nothing chosen, say NONE and call GIVEN-UP, of no
+encryption chosen, \\`C-g' in what that asks said to leave WHAT not encrypted;
+with nothing chosen, say NONE and call GIVEN-UP, of no
 arguments, as when the keys cannot be listed or \\`C-g' ends the question. For
 BUFFER, whose text it is, when given, keys none of which is yours are asked
 about again (READ-BUFFER-ENCRYPTION), and it is asked once at a time
@@ -1602,7 +1684,8 @@ question."
                                                                     (read-encryption what keys encryption details))
                                                               (quit () nil)))
                                             (unless chosen (message "~a" none) (funcall given-up)))
-                                          (when chosen (funcall then chosen)))))
+                                          (when chosen
+                                            (undone-said ("Not encrypted: ~a" what) (funcall then chosen))))))
                                     :after (lambda (done) (unless done (funcall given-up)))
                                     :asker :agent :quiet t :buffer (or buffer (current-buffer)))))
         (when (and buffer (tuatara.runtime:job-p job))

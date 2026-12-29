@@ -477,6 +477,9 @@ it. A name that exists has its times set to now and nothing else changes. If
 you press ~RET~ at the question without typing, the marked entries are
 touched, or the one under the cursor.
 
+On a drive that is slow to answer both go on in the background, as a copy does,
+and you can work on meanwhile.
+
 ~A~ makes a file with a formatted name, such as one that starts with the date
 and time and has your keywords at its end. It asks for a title and
 keywords, and writes the header of the file for you.
@@ -507,6 +510,15 @@ A large copy runs in the background and the editor stays free. ~P~ lights at
 the front of the mode line while it works. ~C-x j~ lists the jobs with how
 far each has got, and ~C-x J~ stops one, taking away a file only half
 copied.
+
+On one drive a move only changes the name. To another drive it copies first, and
+deletes the original once the whole copy is on the disk. A file that another
+program changes or adds in the directory meanwhile is not deleted: it stays
+where it was, and Tuatara names it when the move is over. When something cannot
+be copied, or you stop the move, everything stays where it was. Of several
+files moved at once, the originals go together, once all the copies are on the
+disk. Should the drive fail to put them there, both the copies and the originals
+stay, and Tuatara says so.
 
 Nothing is replaced without asking. If a file of that name is already there,
 Tuatara asks whether to replace it, and the old one goes to the trash first,
@@ -738,7 +750,9 @@ Another ending is refused. If you give a directory and no name, the archive
 is named after what it holds and ends =.tar.gz=. Entries marked in several
 directories go into one archive and keep their paths below the directory that
 holds them all. Directories go in with everything in them. A symbolic link
-goes in as a link, never as the file it leads to.
+goes in as a link, never as the file it leads to. When anything that goes in is
+untrusted, at any depth, the archive is untrusted, and so is all that is
+unpacked from it.
 
 The archive is made in the background, shut in the sandbox. The program sees
 what it packs only to read, and writes only in the directory the archive goes
@@ -923,7 +937,8 @@ results, and you work on that list as on any other: mark, copy, move, delete.
 ~M-x rimu-find~ lists the files whose names match a pattern, where =*= stands
 for any characters and =?= for one. =*.pdf= finds every PDF below the directory
 you give. ~M-x rimu-find-text~ lists the files whose text holds the words you
-type. ~M-x rimu-duplicates~ lists files that are the same as another, in
+type. Pictures and other files that are no text are not searched, and the line
+under the list says how many there were. ~M-x rimu-duplicates~ lists files that are the same as another, in
 groups, so you can mark one of each pair for deletion.
 
 To find every copy of one file, mark it as a master with ~C-c *~, then run
@@ -933,6 +948,58 @@ master itself is not in it. The line over the list says when a file could not be
 read, as it may be a copy. Names starting with a dot are looked at only with
 ~C-u~ first; backups and symbolic links are left out.
 
+~M-x sha256-sum~ makes the SHA-256 sum of the file the cursor is on, or of
+every marked file, a long number that is another as soon as one octet of the
+file is. For a directory it sums every file below it. It reads the files as they
+are on the disk, without changing their access times where the system allows,
+and it follows no links. A selection in the list is not looked at: mark the
+files.
+
+The result is a report in a buffer of its own, across the bottom of the window,
+so that the list and its preview stay as they are. It begins with who made the
+sums, when, on which machine and with what, and with the result in one line:
+=1 NOT SUMMED, 2 links not followed, 40 summed=. Then comes every file, those
+that could not be summed first and with the reason:
+
+#+begin_example
+Name: photos/kea.jpg
+  Size:         5,120 octets
+  Last changed: 2026-11-02 09:14:07 +0100
+  Before:       none kept
+  After:        9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a  (SHA-256, 2026-12-01 10:00:00 +0100)
+  Result:       summed
+#+end_example
+
+The size and the time are those the file had as it was summed. A file that
+changes while it is read is told as not summed, and so is one that was marked, or
+met in a directory, and is gone when its turn comes. The last line says how many
+files the report tells of, links and directories not read counted apart, so that
+one cut short is seen. Before anything is summed the directories are listed
+and the files marked are looked for, one after another: a file that comes after
+that is not in the report, or is told as not summed, since it was not there. The
+head of the report says so.
+
+A name is written on one line, with nothing hidden in it. Where that is not
+quite the name on the disk (it holds a line end, ends in a space, or has a
+character that turns the text round), a line =Exactly:= gives it in quotes,
+with a backslash as =\\=, a line end as =\n= and other such octets as =\x= and
+two digits. A word with letters of different scripts, a Cyrillic =а= among Latin
+letters, gets that line too, the letters that are not Latin as octets. Two
+different names are therefore never written by the same characters. They can
+still look the same: a word all in Cyrillic letters that are drawn like Latin
+ones is written as it is, and nothing points it out.
+
+For a single
+file the sum is also said at the bottom of the window and put on the kill ring,
+to paste elsewhere.
+
+The report stays until you kill it with ~C-x k~: ~q~ only puts it away, and the
+next one gets a buffer of its own. ~C-x C-s~ in it writes it to a new file, with
+the date and time in the name it offers, and says the SHA-256 sum of that file,
+which you can note beside it. It never writes over a file, nor in an evidence
+directory. ~M-x stop-job~ stops a long run; the report then says NOT FINISHED
+and holds what was done.
+
 The keys that start with ~:~ encrypt, decrypt and sign. ~: e~ and ~: d~
 encrypt a marked file into =FILE.gpg= and decrypt it back. ~: s~ signs a
 file and ~: v~ checks a signature. With several files marked, the questions
@@ -941,7 +1008,7 @@ the background, saying each as it is done; stopping one stops the rest.
 
 *** Commands for finding, checking and encrypting
 
-#+table: commands rimu-find rimu-find-text rimu-duplicates gpg-encrypt-file gpg-decrypt-file gpg-sign-file gpg-verify-file
+#+table: commands rimu-find rimu-find-text rimu-duplicates sha256-sum sums-report-save gpg-encrypt-file gpg-decrypt-file gpg-sign-file gpg-verify-file
 
 ** Colours of a list
 

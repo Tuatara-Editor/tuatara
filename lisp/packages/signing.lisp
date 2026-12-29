@@ -46,6 +46,25 @@ are passed over \(STATE-LINE-FIELDS)."
                        # name; an SSH signer's key. M-x package-trust-again forgets a source's.~%")
                    :path-of #'first :fields 4 :trust t :line-key (field-line-key 4 0))
 
+(defvar *signers-loading* '()
+  "Who signed the packages being loaded now whose source does not have that signer
+remembered yet, each (KEY . ENTRY): what the package is known by, and the entry of
+*PACKAGE-TRUST* it gets once loaded. In this session alone, so that a loading that
+fails, or an editor that ends meanwhile, leaves nothing remembered.")
+
+(defun trusted-of-source (where)
+  "The entry of *PACKAGE-TRUST* a version of the source WHERE is judged by: the one
+remembered, or, while that names no key held yet, that of a package of the source
+being loaded now (*SIGNERS-LOADING*), a signed one first. NIL when there is none."
+  (let ((remembered (state-list-find *package-trust* where))
+        (loading (loop for (nil . entry) in *signers-loading*
+                       when (string= (first entry) where) collect entry)))
+    (flet ((signed-p (entry)
+             (not (or (string= (second entry) "unsigned") (uiop:string-prefix-p "key:" (second entry))))))
+      (if (and remembered (signed-p remembered))
+          remembered
+          (or (find-if #'signed-p loading) remembered (first loading))))))
+
 (defun package-signers-file (where)
   "The allowed signers file git checks the secure shell (SSH) signatures of
 the source WHERE against, kept beside its packages."
@@ -179,8 +198,7 @@ too short to hold to."
   (let* ((signatures (gpg-signatures (gpg-status-lines said)))
          (fingerprint (and (null (rest signatures)) (eq (getf (first signatures) :status) :missing)
                            (getf (first signatures) :issuer))))
-    (and fingerprint (cl-ppcre:scan "^(?:[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$" fingerprint)
-         (signer-fingerprint fingerprint))))
+    (and fingerprint (signer-fingerprint-p fingerprint) (signer-fingerprint fingerprint))))
 
 (defun tag-object-names-p (object tag)
   "True when OBJECT, a tag's object, names itself TAG in its header (its tag
@@ -266,7 +284,7 @@ for WHERE when that is another. For an SSH key it has
                                       (string= "G" (trimmed (git alone "log" "-1" "--format=%G?" commit)))))
                        (setf (getf signature :key) nil))))
               (delete-if-there alone))))
-        (signature-with-vouched-name signature (state-list-find *package-trust* where))))))
+        (signature-with-vouched-name signature (trusted-of-source where))))))
 
 (defun signature-with-vouched-name (signature &optional trusted)
   "SIGNATURE (PACKAGE-SIGNATURE) with a name of the key gpg holds valid for its
@@ -296,11 +314,12 @@ another key signed this and gpg holds that name valid too. Runs gpg."
     (ecase (getf signature :status)
       (:good signed)
       (:expired (if (eq (getf signature :expired) :key)
-                    (format nil "~a, but that key has expired: its owner renews it, then you fetch it again" signed)
+                    (format nil "~a, but that key has expired: its owner renews it~@[ (~a has the newest)~], you ~
+                                 import it anew (M-x gpg-keys-import), then you fetch it again (M-x package-update)"
+                            signed (and (tuatara-editor-key-p fingerprint) *tuatara-editor-key-address*))
                     (format nil "~a, but the signature has expired: it is signed anew, then you fetch it again"
                             signed)))
-      (:unchecked (format nil "signed by the GPG key ~a, which your keyring lacks, so the signature cannot be checked: ~
-                               import that key (M-x gpg-keys-import), then fetch it again (M-x package-update)"
+      (:unchecked (format nil "signed by the GPG key ~a, which your keyring lacks, so the signature cannot be checked"
                           (getf signature :key-id)))
       (:bad "signed, but its signature does not hold: it was changed after it was signed, or its key is revoked")
       (:error (format nil "signed, but who signed it could not be checked~@[ (~a)~]" (getf signature :why)))
@@ -315,9 +334,9 @@ words: the key, with NAME, one gpg holds valid of it now, when there is one."
         (name (format nil "~a (key ~a)" name (second trusted)))
         (t (format nil "the key ~a" (second trusted)))))
 
-(defun package-trust-verdict (where signature)
+(defun package-trust-verdict (where signature &optional (trusted (trusted-of-source where)))
   "What becomes of a version of the source WHERE that SIGNATURE
-\(PACKAGE-SIGNATURE) says who signed, as three values. The first is :TAKE, :ASK
+\(PACKAGE-SIGNATURE) says who signed, as four values. The first is :TAKE, :ASK
 \(its first version, whoever signed it is asked about, as the version is) or
 :REFUSE. The second is who signed it in words, or why it is refused. The third
 is the entry of *PACKAGE-TRUST* to remember once it is taken (for one refused,
@@ -329,10 +348,15 @@ its unsigned versions taken, and the first signed one taken makes its signer the
 one remembered. A GNU Privacy Guard (GPG) signature whose key your keyring lacks
 is refused until the key is imported. Its fingerprint is remembered for a
 source's first version, so that only that key (or the key it is a subkey of) is
-taken then. A signature that does not hold, one that has expired or was made
-by a key that has, and one git could not check, are refused always, whatever
-the :signers. With *PACKAGE-CHECK-SIGNATURES* NIL every version is taken,
-whoever signed it, and nothing is remembered."
+taken then; for a source of the Tuatara-Editor packages (TUATARA-EDITOR-SOURCE-P)
+it is that of their own key, whichever key signed the version. The fourth value
+is then the fingerprint of the key that is missing, for what to do about it to be
+said (TELL-MISSING-KEY). It is NIL when the signers named or the one remembered
+are others, so that importing the key would not help: the words say that instead.
+A signature that does not hold, one that has expired or was made by a key that
+has, and one git could not check, are refused always, whatever the :signers. With
+*PACKAGE-CHECK-SIGNATURES* NIL every version is taken, whoever signed it, and
+nothing is remembered. TRUSTED is the entry the signer is held against."
   (when (not *package-check-signatures*)
     (return-from package-trust-verdict (values :take (signer-words signature) nil)))
   (let* ((status (getf signature :status))
@@ -342,8 +366,14 @@ whoever signed it, and nothing is remembered."
          (remember (and good (list where fingerprint (and (getf signature :vouched) (getf signature :name))
                                          (getf signature :key))))
          (named (package-signers-named where))
-         (trusted (state-list-find *package-trust* where))
-         (pinned-id (and trusted (uiop:string-prefix-p "key:" (second trusted)) (subseq (second trusted) 4))))
+         (pinned-id (and trusted (uiop:string-prefix-p "key:" (second trusted)) (subseq (second trusted) 4)))
+         (key-id (getf signature :key-id))
+         ;; remembered of its own source without a version of theirs seen
+         (own-pinned (and pinned-id (tuatara-editor-source-p where) (tuatara-editor-key-p pinned-id)))
+         (before (and trusted
+                      (format nil "~:[~:[the versions taken before were~;its first version was~]~;the Tuatara-Editor ~
+                                   packages are~] signed by ~a"
+                              own-pinned pinned-id (trusted-signer-words trusted (getf signature :before))))))
     (cond ((member status '(:bad :expired :error)) (values :refuse words nil))
           (named (cond ((and good (member fingerprint named :test #'string=)) (values :take words remember))
                        ((and good (member (getf signature :subkey) named :test #'equal))
@@ -351,18 +381,57 @@ whoever signed it, and nothing is remembered."
                                                      key's own fingerprint, ~a"
                                                 words (getf signature :subkey) fingerprint)
                                 nil))
-                       (t (values :refuse (format nil "~a, by none of the signers its :signers name" words) nil))))
+                       ((and key-id (member key-id named :test #'string=))
+                        (values :refuse words nil key-id))
+                       (t (values :refuse (format nil "~a, by none of the signers its :signers name~:[~;; if it is a ~
+                                                       subkey of one of them, import the key that is named~]"
+                                                  words key-id)
+                                  nil))))
+          ((and (eq status :unchecked)
+                (or (null trusted) own-pinned (string= (second trusted) "unsigned")
+                    (equal key-id (or pinned-id (second trusted)))))
+           (values :refuse words
+                   (and (null trusted)
+                        (list where (format nil "key:~a" (if (tuatara-editor-source-p where)
+                                                             *tuatara-editor-key-fingerprint*
+                                                             key-id))
+                              nil nil))
+                   key-id))
           ((eq status :unchecked)
-           (values :refuse words (and (null trusted) (list where (format nil "key:~a" (getf signature :key-id)) nil
-                                                           nil))))
+           (values :refuse (format nil "~a, and ~a; if it is a new subkey of that key, import that key anew, as its ~
+                                        owner publishes it now"
+                                   words before)
+                   nil))
           (pinned-id (if (and good (or (string= fingerprint pinned-id) (equal (getf signature :subkey) pinned-id)))
                          (values :take words remember)
-                         (values :refuse (format nil "~a, and its first version was signed by ~a" words
-                                                 (trusted-signer-words trusted (getf signature :before)))
-                                         nil)))
+                         (values :refuse (format nil "~a, and ~a" words before) nil)))
           ((null trusted) (values :ask words (or remember (list where "unsigned" nil nil))))
           ((string= (second trusted) "unsigned") (values :take words remember))
           ((and good (string= fingerprint (second trusted))) (values :take words nil))
-          (t (values :refuse (format nil "~a, and the versions taken before were signed by ~a" words
-                                     (trusted-signer-words trusted (getf signature :before)))
-                     nil)))))
+          (t (values :refuse (format nil "~a, and ~a" words before) nil)))))
+
+(defun signer-to-remember (where signature)
+  "The entry of *PACKAGE-TRUST* to write for the source WHERE once a version that
+SIGNATURE (PACKAGE-SIGNATURE) says who signed has loaded, by what is remembered of
+the source now, whatever else is being loaded; NIL when there is nothing to write."
+  (nth-value 2 (package-trust-verdict where signature (state-list-find *package-trust* where))))
+
+(defun signer-loading (key where signature)
+  "Hold the source WHERE to who signed the version of the package known by KEY, as
+SIGNATURE says, while it loads (*SIGNERS-LOADING*), until SIGNER-LOADING-ENDED."
+  (let ((entry (signer-to-remember where signature)))
+    (setf *signers-loading* (remove key *signers-loading* :key #'car :test #'string=))
+    (when entry (push (cons key entry) *signers-loading*))))
+
+(defun signer-loading-ended (key where signature loaded)
+  "End what SIGNER-LOADING began for KEY, WHERE and SIGNATURE. The signer is
+remembered when the version was LOADED, unless trust in the source was dropped
+meanwhile (FORGET-SOURCE-TRUST) or another signer is remembered by now."
+  (let ((entry (and loaded (assoc key *signers-loading* :test #'string=) (signer-to-remember where signature))))
+    (when entry (state-list-put *package-trust* (list entry)))
+    (setf *signers-loading* (remove key *signers-loading* :key #'car :test #'string=))))
+
+(defun forget-source-trust (where)
+  "Forget who signs the source WHERE, as remembered and as being loaded now."
+  (setf *signers-loading* (remove where *signers-loading* :key #'cadr :test #'string=))
+  (state-list-drop *package-trust* (list where)))

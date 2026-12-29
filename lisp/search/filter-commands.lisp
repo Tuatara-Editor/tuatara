@@ -114,8 +114,9 @@ on it. That runs from the line holding the match's first character through the
 line holding its last, its line end counted with it. So 1\\ny keeps the line
 ending in 1 and the line starting with y, and a block wrapped over several
 lines keeps all of them; where matches run over a record's end like this, the
-message and the mode line say how many do. The lines left out are hidden, never deleted, a CSV's
-header line always shown, and the mode line says how many are left. Saving
+message and the mode line say how many do. The lines left out are hidden, never
+deleted, a CSV's header line always shown, and the mode line says how many are
+left. Saving
 writes the whole file; editing the lines shown is allowed, and a line edited
 so that it no longer matches stays in sight until the filters are worked out
 again (a filter added or taken away, the file read again or sorted), but
@@ -197,6 +198,7 @@ line and \\[search-filter-remove-all] all of them."
         (let ((list (buffer-in-mode (format nil "*Filters of ~a*" (tuatara.buffer:buffer-name filtered))
                                     'search-filters-mode)))
           (setf (tuatara.buffer:buffer-local list 'filtered-list) filtered)
+          (tuatara.io:keep-text-as list filtered)
           (search-filters-render list filtered)
           (show-buffer list)))))
 
@@ -330,14 +332,9 @@ leaves what it does not match. COMMAND names the command in messages."
                     (t (multiple-value-bind (pattern regex matcher what)
                            (read-line-filter buffer words 0 (tuatara.buffer:buffer-size buffer))
                          (values pattern regex matcher what nil))))
-            (if (zerop (length pattern))
-                (say-not-run command "No pattern")
-                (multiple-value-bind (filter why)
-                    (make-search-filter pattern :regex regex :test (and what matcher) :part what :hide hide
-                                                :where where)
-                  (if (null filter)
-                      (say-not-run command (string-capitalize why :end 1))
-                      (keep-new-filter buffer filter)))))))))
+            (let ((filter (filter-or-say-why command pattern :regex regex :test (and what matcher) :part what
+                                                             :hide hide :where where)))
+              (when filter (keep-new-filter buffer filter))))))))
 
 (define-command search-filter-show-records (:cursors :once)
   "Show only the records whose line a regular expression matches, hiding the
@@ -345,24 +342,16 @@ others, as \\[search-filter-regex] does, deleting nothing. In a file of records
 a column is asked for first, and the pattern is tried on its value alone.
 Nothing, \"whole record\" or $* gives the whole line. Each column is offered
 with the first record's value beside it, by its name or by its number, from
-*COLUMN-NUMBER-START* ($1, $2 as standard). A comma-separated values (CSV) or
-tab-separated values (TSV) file is split by its separator, quotes taken off,
-and named by its header. A log is split into words, apart by spaces, named by
-its header when \\[list-toggle-header] makes its first line one. The hosts file
-offers address and name. The password file offers user, password, uid, gid,
-info, home and shell. An environment file (.env) offers name and value. A
-Python requirements file offers name, version and markers. todo.txt offers
-done, priority, completed, created, text, project, context and the keys of its
-key:value tags. JSON Lines offers its keys, strings read with their escapes
-undone, a path of keys apart by dots (user.id) reaching inside. A .gitignore
-and every list try the whole line. A line longer than *REWRITE-LINE-LIMIT*
-octets has its column tried on its first part alone, and the mode line says how
-many lines were. A CSV record over several lines is shown or hidden whole; one
-of more than a megabyte is taken for lines of their own, each tried apart, though
-\\[list-keep-records] keeps or deletes such a record whole. The filter is kept
-with the others, the next narrowing what it leaves; \\[search-filter-list] lists
-them and \\[search-filter-remove-all] takes them all away.
-\\[list-keep-records] deletes the others instead."
+*COLUMN-NUMBER-START* ($1, $2 as standard); which columns a file has goes by its
+kind, a .gitignore and every list having none and trying the whole line. A
+header names them where \\[list-toggle-header] makes the first line one. A line
+longer than *REWRITE-LINE-LIMIT* octets has its column tried on its first part
+alone, and the mode line says how many lines were. A CSV record over several
+lines is shown or hidden whole; one of more than a megabyte is taken for lines
+of their own, each tried apart, though \\[list-keep-records] keeps or deletes
+such a record whole. The filter is kept with the others, the next narrowing what
+it leaves; \\[search-filter-list] lists them and \\[search-filter-remove-all]
+takes them all away. \\[list-keep-records] deletes the others instead."
   (filter-records-by 'search-filter-show-records nil))
 
 (define-command search-filter-hide-records (:cursors :once)

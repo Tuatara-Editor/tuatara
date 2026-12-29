@@ -79,6 +79,9 @@ the list's LIGHT-PART gives \(SET-SEARCH-FILTERING), or nothing. An empty
                                      (search-filter-chosen filter) (consp where)
                                      (and where (null light-part)))))
                              (and list (search-filters list))))
+         ;; of two that match at one place the first in the pattern is lit: the one with the longest pattern goes
+         ;; first, so that of two literal filters the longer text is lit; a regular expression may match less
+         (filters (stable-sort (copy-list filters) #'> :key (lambda (filter) (length (search-filter-string filter)))))
          (groups 0))
     (when filters
       (let* ((string (format nil "~{~a~^|~}"

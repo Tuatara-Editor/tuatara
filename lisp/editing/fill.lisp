@@ -185,7 +185,9 @@ count as a marker)."
 (defparameter *item-mark*
   (format nil "(?:[~a]|[0-9]+[.)]|[A-Za-z]\\))" "-+•‣◦⁃·–*")
   "A regular expression for the mark of a list item: one of the signs -, +, •,
-‣, ◦, ⁃, ·, – and *, a number with . or ), or a letter with ).")
+‣, ◦, ⁃, ·, – and *, a number with . or ), or a letter with ). These are the
+marks of prose, as filling meets it; a list within a docstring, of - and * and
+numbers with a full stop, is read by TUATARA.DISPLAY's LIST-ITEM-HEAD.")
 
 (defparameter *item-checkbox* "\\[[ xX-]\\]"
   "A regular expression for the check box that may follow a list item's mark:
@@ -324,7 +326,7 @@ or more, or the line's end, follow it. With MARKS, a key written in between
 marks is one word (*MARKED-WORD-SCANNER*)."
   (loop for (from to) on (cl-ppcre:all-matches (if marks *marked-word-scanner* "[^ \\t]+") line :start start) by #'cddr
         collect (cons (subseq line from to)
-                      (let ((next (position-if-not (lambda (c) (member c '(#\Space #\Tab))) line :start to)))
+                      (let ((next (position-if-not #'tuatara.text:space-or-tab-char-p line :start to)))
                         (or (null next) (>= (- next to) 2))))))
 
 (defparameter *item-mark-scanner*

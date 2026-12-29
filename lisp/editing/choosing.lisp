@@ -31,9 +31,9 @@ year, as in 16 Apr 19:23, 2 Apr 2025."
 (defun mode-kind-char (mode)
   "The letter ls writes first for a file's MODE (STAMP-MODE), saying its kind:
 d for a directory, l a link, p a pipe, s a socket, c and b devices, - a file."
-  (case (logand mode #o170000)
-    (#o040000 #\d) (#o120000 #\l) (#o010000 #\p) (#o140000 #\s)
-    (#o020000 #\c) (#o060000 #\b) (t #\-)))
+  (case (tuatara.io:mode-kind mode)
+    (:directory #\d) (:symlink #\l) (:fifo #\p) (:socket #\s)
+    (:character-device #\c) (:block-device #\b) (t #\-)))
 
 (defun mode-field (mode)
   "A file's MODE (STAMP-MODE) as ls writes it, drwxr-xr-x, as a field whose
@@ -179,7 +179,8 @@ widened, as choosing it shows it, and narrowed again after."
                         ;; what is shown stays, rather than the window's own buffer and back
                         (let ((buffer (if candidate (or buffer original) (tuatara.display:window-buffer window))))
                           (unless (eq buffer (tuatara.display:window-buffer window))
-                            (tuatara.display:set-window-buffer window buffer :remember nil)
+                            (tuatara.display:set-window-buffer window buffer :remember nil
+                                                                             :preview (not (eq buffer original)))
                             (when (eq buffer original)
                               (setf (tuatara.display:window-point window) point
                                     (tuatara.display:window-start window) start)))

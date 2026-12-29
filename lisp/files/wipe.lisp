@@ -1,5 +1,4 @@
-;;;; lisp/files/wipe.lisp --- Files wiped: overwritten with random octets, then deleted, so that they are not found
-;;;; again.
+;;;; lisp/files/wipe.lisp --- Files wiped: overwritten with random octets, then deleted.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; M-x wipe-file wipes the file shown (g w in a list of a directory, the
@@ -218,7 +217,7 @@ short, the file is said not to be wiped and stays there."
 
 ;;; After encrypting
 
-(defun wipe-original-question (what paths encryption)
+(defun ask-wipe-original (what paths encryption)
   "Ask whether to wipe WHAT, words for PATHS, once encrypted as ENCRYPTION says,
 a typed answer (YES-OR-NO-P*), true for yes. Its details say that the passphrase
 is asked again first, that to keys none of which is yours it cannot be opened

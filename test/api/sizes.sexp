@@ -1,7 +1,7 @@
 ;; The files over 3000 lines and the functions over 80, pinned by tools/pin-sizes.sh:
 ;; (:file PATH LINES) and (:function PATH NAME LINES). A new one fails the test, and so does
 ;; one grown by more than a tenth.
-(:FUNCTION "src/program/main.lisp" "read-options" 107)
+(:FUNCTION "src/program/main.lisp" "read-options" 97)
 (:FUNCTION "lisp/files/files.lisp" "save-buffer-with-care" 98)
 (:FUNCTION "lisp/gpg/encrypted.lisp" "gpg-run" 102)
 (:FUNCTION "lisp/modes/lisp-indent.lisp" "advance-scan" 121)
@@ -17,7 +17,6 @@
 (:FUNCTION "lisp/viewers/inner-pictures.lisp" "photoshop-layers" 81)
 (:FUNCTION "lisp/viewers/inner-pictures.lisp" "tiff-inner-pictures" 82)
 (:FUNCTION "lisp/viewers/pdf-reader.lisp" "map-pdf-content" 88)
-(:FUNCTION "src/command/minibuffer.lisp" "read-string" 157)
 (:FUNCTION "src/dates/dates.lisp" "read-date-text" 90)
 (:FUNCTION "src/display/layout.lisp" "layout" 319)
 (:FUNCTION "src/display/layout.lisp" "reorder-row" 90)

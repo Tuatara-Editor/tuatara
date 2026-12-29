@@ -201,6 +201,49 @@ a fresh process too."
           (tuatara.defaults::spelling-ask languages '("hen"))
           (true (<= (hash-table-count (tuatara.defaults::spelling-table languages)) 2))))))
 
+;; answers are shown in the buffers whose words waited for them, whoever asked, and in no other
+(define-test (spellcheck answers-shown-where-words-waited)
+  (if (not (tuatara.defaults::enchant-p))
+      (skip "enchant is not installed" (true nil))
+      (let ((languages '("en_US")) (named '()) (asked '())
+            (buffers (loop for name in '("spelt-a" "spelt-b" "spelt-c") collect (tuatara.buffer:make-buffer name))))
+        (destructuring-bind (a b c) buffers
+          (flet ((settle ()
+                   (true (wait-until (lambda ()
+                                       (not (or tuatara.defaults::*spelling-draining*
+                                                tuatara.defaults::*spelling-waiting*)))
+                                     10))
+                   (shiftf named '())))
+            (settle)
+            (sb-int:encapsulate 'tuatara.runtime:host-wake 'noted
+                                (lambda (function host &optional (buffers t) ranges)
+                                  (declare (ignore function host ranges))
+                                  (push buffers named)
+                                  nil))
+            (unwind-protect
+                 (let ((go (sb-thread:make-semaphore)))
+                   (tuatara.defaults::speller-run (lambda () (sb-thread:wait-on-semaphore go :timeout 10)))
+                   ;; two buffers wait for one word, a third for nothing
+                   (push (tuatara.defaults::spelling-ask languages '("kiwiq") a) asked)
+                   (push (tuatara.defaults::spelling-ask languages '("kiwiq") b) asked)
+                   (sb-thread:signal-semaphore go)
+                   (let ((wakes (settle)))
+                     (is equal '(nil t) asked)
+                     (is = 1 (length wakes) "~s" wakes)
+                     (is equal '() (set-exclusive-or (list a b) (first wakes))))
+                   ;; a word answered between its being found unknown and asked about: its buffer is shown it too
+                   (false (tuatara.defaults::spelling-ask languages '("kiwiq") c))
+                   (is equal (list (list c)) (settle)))
+              (sb-int:unencapsulate 'tuatara.runtime:host-wake 'noted)
+              (mapc #'tuatara.buffer:kill-buffer buffers)))))))
+
+(define-test (spellcheck word-added-shown-in-every-frame)
+  ;; a word taken as right may be marked wrong in any frame: all are painted again
+  (let ((tuatara.defaults::*spelling-answers* (make-hash-table :test 'equal :synchronized t))
+        (before tuatara.command:*display-generation*))
+    (tuatara.defaults::spelling-add '("xx_ADDED") "kia" "xx_ADDED" :session t)
+    (true (/= before tuatara.command:*display-generation*))))
+
 ;; a lot cut short by what is no error (the speller's memory exhausted) leaves its words to be asked again
 (define-test (spellcheck lot-cut-short-asked-again)
   (let ((table (make-hash-table :test 'equal :synchronized t)))
@@ -492,7 +535,7 @@ a fresh process too."
                                                      #\Return #\Return))))
     (unwind-protect
          (progn
-           (setf (tuatara.buffer:buffer-local b :line-ending) :crlf)
+           (setf (tuatara.buffer:buffer-line-ending b) :crlf)
            (tuatara.modes:set-major-mode b 'tuatara.defaults::bash-mode)
            (true (gethash "Vrbltz" (tuatara.defaults::local-words b)))
            (is eq :listed (tuatara.defaults::add-local-word b "Vrbltz"))

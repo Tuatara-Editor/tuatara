@@ -83,6 +83,17 @@ grammar_manifest() {
   grep -v '^#' "$grammar_root/syntax/grammars.tsv" | grep -v '^[[:space:]]*$'
 }
 
+# checked_cli URL SHA256 CLI: make CLI the tree-sitter program, unpacked each time from its archive CLI.gz, which is
+# downloaded from URL unless it is there with SHA-256 SHA256, so that what is run is always what was checked; CLI.sha256
+# is made to say SHA256, by which a grammar's stamp knows the program (grammar_stamp). False when the archive is not to
+# be had as it was checked, or not to be unpacked: CLI is then as it was.
+checked_cli() {
+  local url="$1" sha256="$2" cli="$3"
+  checked_download "$url" "$cli.gz" "$sha256" &&
+    gunzip -c "$cli.gz" > "$cli.new" && chmod +x "$cli.new" && mv -f "$cli.new" "$cli" &&
+    echo "$sha256" > "$cli.sha256"
+}
+
 # grammar_mirror URL: the project's repository of copies of the grammars that
 # live elsewhere than on GitHub, for a grammar at URL, or nothing for one on
 # GitHub. It is asked before URL, which may not answer; it adds what is new by

@@ -173,7 +173,7 @@ directory can have (., .. or one holding a /) is left out."
                                      ;; no inode: it is not on the disk
                                      (tuatara.io:make-stamp 0 0 size made 1 mode uid gid)
                                      size nil target nil))
-           (link-p (mode) (= (logand mode #o170000) #o120000)))
+           (link-p (mode) (eq (tuatara.io:mode-kind mode) :symlink)))
       (multiple-value-bind (tree ok) (git-job-try nil top (list "ls-tree" "-z" "-l" (git-object-name hash dir)))
         (when ok
           (dolist (line (uiop:split-string tree :separator (list (code-char 0))))

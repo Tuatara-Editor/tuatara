@@ -592,3 +592,12 @@ then the mark, from FROM zeros to TO of them."
     (dolist (text '("<xmpmeta" "<?xpacket b" "http://www.w3.org/1999/02/22-rdf-syntax-ns#"))
       (let ((taken (seconds text (floor 4000000 (length text)))))
         (true (< taken 5) "4 MB of ~a: ~,2f s" text taken)))))
+
+(define-test (metadata photoshop-resources-of-very-many-segments-are-read)
+  ;; on a thread with a stack of the usual size: a segment for each argument of a call would not fit there
+  (let ((octets (make-array 300000 :element-type '(unsigned-byte 8) :initial-element 0))
+        (segments (loop for i below 300000 collect (cons i (1+ i)))))
+    (is = 300000 (sb-thread:join-thread
+                  (sb-thread:make-thread
+                   (lambda () (length (nth-value 1 (tuatara.defaults::photoshop-resources octets segments)))))
+                  :default nil))))

@@ -379,8 +379,8 @@ true when FILES is the one file of the block at point (tangle-this-code-block)."
       ((not (decrypted-text-allowed-p
              (decrypted-source-name buffer) nil
              :prompt "Write the code files unencrypted?"
-             :details (format nil "~a is encrypted, but the code files it writes are not."
-                              (tuatara.buffer:buffer-name buffer))))
+             :details (list (format nil "~a is encrypted, but the code files it writes are not."
+                                    (tuatara.buffer:buffer-name buffer)))))
        (message "No code files written"))
       (t
         (let ((listing (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*Code files*"))))
@@ -403,7 +403,8 @@ true when FILES is the one file of the block at point (tangle-this-code-block)."
                                                                                (code-file-inside-p f home))
                                                                              to-write))))
                                                (and outside (length outside))))
-                                     :details (code-files-origin-words org-file))
+                                     :details (let ((words (code-files-origin-words org-file)))
+                                                (and words (list words))))
                        (let ((written '()) (failed '()))
                          (dolist (file to-write)
                            (let ((why (tangle-write-code-file file)))
@@ -424,25 +425,30 @@ true when FILES is the one file of the block at point (tangle-this-code-block)."
   "Start looking at the code files of the current Org buffer in the background,
 the list offered once they are (OFFER-CODE-FILES); with HERE true, only the
 file of the source block at point. COMMAND, a string, names the command in
-the message when the buffer is no Org buffer."
+the message when the buffer is no Org buffer. In a buffer opened safely nothing
+is looked at: that is said."
   (let ((buffer (current-buffer)))
-    (if (not (typep (buffer-major-mode buffer) 'org-mode))
-        (message "~a writes the code of an Org file's source blocks: this is no Org buffer" command)
-        (let* ((parse (org-parse-now buffer))
-               (job (make-code-files-look buffer
-                                          (let ((file (tuatara.buffer:buffer-file buffer)))
-                                            (and file (tuatara.io:native file)))
-                                          (org-parse-tree parse)
-                                          (and here (org-parse-point parse))))
-               (default (tuatara.io:native (tuatara.io:default-directory))))
-          (tuatara.runtime:start-job-thread
-           job (lambda (job)
-                 (setf (code-files-look-files job)
-                       (mapcar #'check-code-file (org-code-files (code-files-look-tree job)
-                                                                 (code-files-look-org-file job) default
-                                                                 (code-files-look-at job)))))
-           :name "tuatara code files")
-          (take-in-soon job *code-files-wait* "Looking at the code files in the background")))))
+    ;; a file opened safely has no major mode: said as what it is, before its kind
+    (cond ((tuatara.io:safe-visit-p buffer)
+           (message "~a was opened safely: it would choose which files are written and what is in them (~a)"
+                    (tuatara.buffer:buffer-name buffer) (end-safe-visit-words buffer)))
+          ((not (typep (buffer-major-mode buffer) 'org-mode))
+           (message "~a writes the code of an Org file's source blocks: this is no Org buffer" command))
+          (t (let* ((parse (org-parse-now buffer))
+                    (job (make-code-files-look buffer
+                                               (let ((file (tuatara.buffer:buffer-file buffer)))
+                                                 (and file (tuatara.io:native file)))
+                                               (org-parse-tree parse)
+                                               (and here (org-parse-point parse))))
+                    (default (tuatara.io:native (tuatara.io:default-directory))))
+               (tuatara.runtime:start-job-thread
+                job (lambda (job)
+                      (setf (code-files-look-files job)
+                            (mapcar #'check-code-file (org-code-files (code-files-look-tree job)
+                                                                      (code-files-look-org-file job) default
+                                                                      (code-files-look-at job)))))
+                :name "tuatara code files")
+               (take-in-soon job *code-files-wait* "Looking at the code files"))))))
 
 (define-command tangle-all-code-blocks (:cursors :once)
   "Write the code files of this Org file's source blocks (\\`C-c C-v t'), each
@@ -456,7 +462,9 @@ with *CODE-FILES-MAKE-DIRECTORIES*); :shebang \"#!/bin/sh\" begins the file and
 makes it executable, :tangle-mode o755 gives it that mode; :noweb yes puts in
 the code <<name>> stands for. First it lists every file, new, changed, the same
 or not to be written, and those outside the Org file's directory, and writes the
-new and changed ones only when you say so. Nothing in a block is ever run."
+new and changed ones only when you say so. In a file opened safely it writes
+nothing and says so: \\[end-safe-visit] opens the file as usual first. Nothing in a
+block is ever run."
   (start-code-files-look "tangle-all-code-blocks" nil))
 
 (define-command tangle-this-code-block ()
@@ -467,7 +475,8 @@ blocks of the Org file go to the same file, it is made from all of them in
 order, so that no block's code is cut out; the list says how many blocks. It
 lists the file, new, changed or the same, and writes it only when you say so.
 Nothing is written when the cursor is in no source block or in one with no
-:tangle (or :tangle no). Nothing in a block is ever run."
+:tangle (or :tangle no), nor in a file opened safely (\\[end-safe-visit] opens it
+as usual). Nothing in a block is ever run."
   (start-code-files-look "tangle-this-code-block" t))
 
 (defun install-code-files ()

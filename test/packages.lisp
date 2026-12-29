@@ -65,6 +65,8 @@ versions' setting."
         tuatara.packages::*unloaded-packages* '()
         tuatara.packages::*package-code* '()
         tuatara.packages::*package-failures* '()
+        tuatara.packages::*packages-lacking-key* '()
+        tuatara.packages::*carried-key-offer* nil
         tuatara.packages::*refused-packages* '())
   (makunbound 'tuatara-user::*package-test-version*)
   (makunbound 'tuatara-user::*package-test-two*)
@@ -209,7 +211,8 @@ key, what is shown below it then kept in *PACKAGE-QUESTION-DETAILS*."
                       (list :until (lambda () (boundp 'tuatara-user::*package-test-two*)))
                       (list :until (lambda () (tuatara-user:load-package "pkgone" :source where :version "omega") t))
                       (list :until (lambda () (search "omega" (or (tuatara.command:editor-message tuatara.command:*editor*) "")))))
-                :width 160)))
+                ;; the message names where the repository is first, which may be long
+                :width 400)))
         (is equal '("newest" "zeta") versions)
         (is equal "alpha" (symbol-value 'tuatara-user::*package-test-two*))
         (true (tuatara.frontend.fake:fake-frame-showing f "has no tag, branch or commit called omega"))))))
@@ -224,7 +227,7 @@ key, what is shown below it then kept in *PACKAGE-QUESTION-DETAILS*."
                       (list :until (lambda () (package-test-version)))
                       (list :until (lambda () (tuatara-user:load-package "pkgtwo" :source where :version "release") t))
                       (list :until (lambda () (search "tagged" (or (tuatara.command:editor-message tuatara.command:*editor*) "")))))
-                :width 200)))
+                :width 400)))
         (is equal "newest" (package-test-version))
         (true (tuatara.frontend.fake:fake-frame-showing f "has no tagged version"))))))
 
@@ -485,7 +488,7 @@ TEXT, as the source \"mine\"; all of it forgotten afterwards."
                       (list :until (lambda ()
                                      (setf began (get-internal-real-time))
                                      (dolist (job tuatara.runtime:*jobs*)
-                                       (when (tuatara.packages::package-fetch-p job) (tuatara.runtime:job-stop job)))
+                                       (when (tuatara.packages::package-load-p job) (tuatara.runtime:job-stop job)))
                                      t))
                       (list :until (lambda ()
                                      (when (search "it was stopped"
@@ -788,7 +791,7 @@ after."
                            (list :until (lambda ()
                                           (search "takes more than"
                                                   (or (tuatara.command:editor-message tuatara.command:*editor*) "")))))
-                     :width 200)))
+                     :width 400)))
              (true (tuatara.frontend.fake:fake-frame-showing f "takes more than 1.0 kB: the package was not fetched"))
              (false (package-test-version))
              (false (directory (merge-pathnames ".fetching-*/" (tuatara.packages:packages-directory)))))
@@ -1925,6 +1928,15 @@ entry file of a package of a source nothing names, kept in it."
         (true (tuatara.packages::package-removed-p "deleter"))
         (false (tuatara.packages::package-state "deleter" (namestring dir) nil))))))
 
+(defun forget-package-setting (name)
+  "Take the setting NAME, a string, a test made as a package's own out of TUATARA-USER."
+  (let ((symbol (find-symbol name :tuatara-user)))
+    (when symbol
+      (remprop symbol 'tuatara.packages::package-setting)
+      (unexport symbol :tuatara-user)
+      (makunbound symbol)
+      (unintern symbol :tuatara-user))))
+
 (define-test (packages setting-values-declared)
   ;; a package's setting says the values it takes as Tuatara's own do, shown in words and
   ;; checked; one that says none still loads
@@ -1944,13 +1956,42 @@ entry file of a package of a source nothing names, kept in it."
                  (tuatara.runtime::setting-value-fault side :middle))
              (is = 3 (symbol-value size))
              (false (tuatara.runtime::setting-values-words size))))
-      (dolist (name '("*VALUER-SIDE*" "*VALUER-SIZE*"))
-        (let ((symbol (find-symbol name :tuatara-user)))
-          (when symbol
-            (remprop symbol 'tuatara.packages::package-setting)
-            (unexport symbol :tuatara-user)
-            (makunbound symbol)
-            (unintern symbol :tuatara-user))))
+      (mapc #'forget-package-setting '("*VALUER-SIDE*" "*VALUER-SIZE*"))
+      (delete-package package))))
+
+(define-test (packages secret-setting-never-shown)
+  ;; one word in a package's setting keeps its value out of what is said of it, refused or kept, and of the
+  ;; entries of a list; a program's name that is none is not shown either
+  (let ((package (make-package "HIDER" :use '(:cl :tuatara))) (tuatara.runtime::*secret-variables* '()))
+    (unwind-protect
+         (let ((*package* package))
+           (eval (read-from-string "(define-package-setting *hider-token* nil \"What the post asks for.\"
+  :values (or (member nil) string) :secret t)"))
+           (eval (read-from-string "(define-package-setting *hider-keys* '() \"The keys.\"
+  :values (list-of (such \"text\" stringp)) :secret t)"))
+           (let ((token (find-symbol "*HIDER-TOKEN*" :tuatara-user))
+                 (keys (find-symbol "*HIDER-KEYS*" :tuatara-user)))
+             (flet ((refused (setting value)
+                      (handler-case (progn (tuatara.runtime:set-setting setting value) "taken")
+                        (tuatara.runtime:refusal (refusal) (princ-to-string refusal)))))
+               (tuatara.runtime:set-setting token "sesame-1")
+               (true (search "Value: (secret, set)" (tuatara.defaults::pieces-text
+                                                     (tuatara.defaults::describe-variable-pieces token))))
+               (true (search "is (secret, set), but it takes" (refused token 48151)))
+               (true (search "it keeps (secret, set)" (refused token 48151)))
+               (false (search "48151" (refused token 48151)))
+               (false (search "48151" (refused keys '("sesame-2" 48151))))
+               (let ((before (tuatara.runtime:settings-snapshot)))
+                 (setf (symbol-value token) 48151
+                       (symbol-value keys) (list "sesame-2" 48151))
+                 (let ((said (tuatara.runtime:put-back-misfit-settings before)))
+                   (is = 2 (length said))
+                   (false (some (lambda (words) (or (search "48151" words) (search "sesame" words))) said) "~s" said)))
+               (setf (symbol-value token) 48151)
+               (let ((said (handler-case (tuatara.packages::need-path (list :setting token))
+                             (tuatara.runtime:refusal (refusal) (princ-to-string refusal)))))
+                 (true (search "(secret, set)" said) "~s" said)))))
+      (mapc #'forget-package-setting '("*HIDER-TOKEN*" "*HIDER-KEYS*"))
       (delete-package package))))
 
 (define-test (packages fingerprint-and-name-forms)
@@ -2139,9 +2180,8 @@ message said TEXT since the step before began (SAID-IN-SESSION)."
 
 (define-test (packages check-named-as-a-check)
   ;; a check of who signed a version kept says so in the list of jobs and the log, never "Fetching"
-  (let ((check (tuatara.packages::make-package-fetch "kept" "https://example.invalid/kept" nil nil nil))
+  (let ((check (tuatara.packages::make-package-signer-check "kept" "https://example.invalid/kept" nil nil nil nil nil nil))
         (fetch (tuatara.packages::make-package-fetch "new" "https://example.invalid/new" nil nil nil)))
-    (setf (tuatara.packages::package-fetch-checking check) t)
     (is string= "Checking who signed the package kept" (tuatara.runtime:job-description check))
     (is string= "Fetching the package new" (tuatara.runtime:job-description fetch))))
 

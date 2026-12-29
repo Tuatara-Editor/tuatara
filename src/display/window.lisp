@@ -73,6 +73,9 @@ buffers are shown elsewhere.")
    (quit-restore :initform nil :accessor window-quit-restore
                  :documentation "What quitting the window does: :DELETE for a window made to show
 its buffer, a buffer to show again, or NIL for the one shown before.")
+   (previewing :initform nil :accessor window-previewing
+               :documentation "True while WINDOW shows its buffer only for a moment, as the choice
+or the line of a list the cursor is on, not because it was asked for (SET-WINDOW-BUFFER).")
    (history :initform '() :accessor window-history
             :documentation "The buffers the window showed before, the latest first, each (BUFFER
 START POINT) with anchors where it was."))
@@ -297,10 +300,13 @@ after."
         do (tuatara.text:anchor-position start version)
            (tuatara.text:anchor-position point version)))
 
-(defun set-window-buffer (window buffer &key (remember t))
+(defun set-window-buffer (window buffer &key (remember t) preview)
   "Show BUFFER in WINDOW: where the window last showed it, when it did, else
 from its first line with the buffer's point. The buffer shown before goes first
-in the window's history, unless REMEMBER is false. Returns BUFFER."
+in the window's history, unless REMEMBER is false. PREVIEW says that BUFFER is
+shown only for a moment, as what a list's cursor passes over is
+\(WINDOW-PREVIEWING). Returns BUFFER."
+  (setf (window-previewing window) preview)
   (unless (eq buffer (window-buffer window))
     (when remember (remember-window-buffer window))
     (let* ((entry (find buffer (window-history window) :key #'first))
@@ -333,14 +339,15 @@ in the window's history, unless REMEMBER is false. Returns BUFFER."
 (defun window-state (window)
   "What WINDOW shows and how, as a list for SET-WINDOW-STATE: its buffer, start,
 point, scroll, wrapping, goal column, what it is kept for, what quitting it
-does and its history."
+does, its history and whether it is a preview."
   (list (window-buffer window) (window-start-anchor window) (window-point-anchor window)
         (window-hscroll window) (window-wrap window) (window-goal-column window)
-        (window-kept window) (window-quit-restore window) (window-history window)))
+        (window-kept window) (window-quit-restore window) (window-history window)
+        (window-previewing window)))
 
 (defun set-window-state (window state)
   "Make WINDOW show what STATE, from WINDOW-STATE, describes."
-  (destructuring-bind (buffer start point hscroll wrap goal kept quit history) state
+  (destructuring-bind (buffer start point hscroll wrap goal kept quit history previewing) state
     (setf (slot-value window 'buffer) buffer
           (window-start-anchor window) start
           (window-point-anchor window) point
@@ -349,12 +356,33 @@ does and its history."
           (window-goal-column window) goal
           (window-kept window) kept
           (window-quit-restore window) quit
-          (window-history window) history)))
+          (window-history window) history
+          (window-previewing window) previewing)))
+
+(define-record (layout-settings
+                (:constructor make-layout-settings (buffer tab-width soft-wrap invisible direction text-width))
+                (:copier nil))
+  "What the host says of BUFFER's layout: its TAB-WIDTH (HOST-TAB-WIDTH), its
+SOFT-WRAP (HOST-SOFT-WRAP), whether INVISIBLE characters are shown as their
+codes (HOST-INVISIBLE-CHARACTERS-P), the DIRECTION of its text
+\(HOST-TEXT-DIRECTION) and its TEXT-WIDTH (HOST-TEXT-WIDTH)."
+  (buffer nil :read-only t :documentation "The buffer the LAYOUT-SETTINGS are of.")
+  (tab-width 8 :read-only t :documentation "The columns a tab takes, as LAYOUT-SETTINGS say.")
+  (soft-wrap nil :read-only t :documentation "How long lines wrap, as LAYOUT-SETTINGS say: NIL, T or a column.")
+  (invisible nil :read-only t :documentation "True when LAYOUT-SETTINGS have invisible characters shown as codes.")
+  (direction nil :read-only t :documentation "How right-to-left text is shown, as LAYOUT-SETTINGS say.")
+  (text-width nil :read-only t :documentation "The most columns of text in a row, as LAYOUT-SETTINGS say, or NIL."))
+
+(setf (documentation 'make-layout-settings 'function) "The LAYOUT-SETTINGS of BUFFER, as the host gives them.")
 
 (defvar *layout-settings* nil
-  "What the host says of a buffer's layout, asked once while a window is laid
-out (WITH-LAYOUT-SETTINGS), as (BUFFER TAB-WIDTH SOFT-WRAP INVISIBLE DIRECTION
-TEXT-WIDTH).")
+  "The LAYOUT-SETTINGS of the buffer whose window is laid out, asked of the host
+once (WITH-LAYOUT-SETTINGS), or NIL.")
+
+(defun settings-asked (buffer)
+  "The LAYOUT-SETTINGS asked for already while BUFFER is laid out, or NIL."
+  (let ((settings *layout-settings*))
+    (and settings (eq (layout-settings-buffer settings) buffer) settings)))
 
 (defgeneric host-tab-width (host buffer)
   (:documentation "The columns a tab takes in BUFFER, from one tab stop to the next; NIL for 8,
@@ -371,8 +399,8 @@ as on the core's own host in every buffer.")
 (defun tab-width-of (buffer)
   "The columns a tab takes in BUFFER, as HOST-TAB-WIDTH says: a whole number
 from 1 to 64, 8 when it says nothing sensible."
-  (if (eq (first *layout-settings*) buffer)
-      (second *layout-settings*)
+  (if (settings-asked buffer)
+      (layout-settings-tab-width *layout-settings*)
       (sensible-tab-width (host-tab-width tuatara.runtime:*host* buffer) 8)))
 
 (defgeneric host-soft-wrap (host buffer)
@@ -386,8 +414,8 @@ buffer.")
 
 (defun soft-wrap-of (buffer)
   "How BUFFER's long lines wrap, as HOST-SOFT-WRAP says: NIL, T or a column."
-  (if (eq (first *layout-settings*) buffer)
-      (third *layout-settings*)
+  (if (settings-asked buffer)
+      (layout-settings-soft-wrap *layout-settings*)
       (host-soft-wrap tuatara.runtime:*host* buffer)))
 
 (defun window-wraps-p (window)
@@ -406,8 +434,8 @@ buffer.")
 (defun invisible-characters-of (buffer)
   "True when BUFFER shows the characters that draw nothing as their codes, as
 HOST-INVISIBLE-CHARACTERS-P says."
-  (if (eq (first *layout-settings*) buffer)
-      (fourth *layout-settings*)
+  (if (settings-asked buffer)
+      (layout-settings-invisible *layout-settings*)
       (and (host-invisible-characters-p tuatara.runtime:*host* buffer) t)))
 
 (defgeneric host-text-direction (host buffer)
@@ -424,8 +452,8 @@ it is :AUTO in every buffer.")
 (defun text-direction-of (buffer)
   "How BUFFER's lines holding right-to-left text are shown, as
 HOST-TEXT-DIRECTION says: NIL, :LEFT-TO-RIGHT, :RIGHT-TO-LEFT or :AUTO."
-  (if (eq (first *layout-settings*) buffer)
-      (fifth *layout-settings*)
+  (if (settings-asked buffer)
+      (layout-settings-direction *layout-settings*)
       (host-text-direction tuatara.runtime:*host* buffer)))
 
 (defgeneric host-text-width (host buffer)
@@ -439,8 +467,8 @@ the core's own host in every buffer.")
 (defun text-width-of (buffer)
   "The columns of text BUFFER's rows hold at most, as HOST-TEXT-WIDTH says: a
 whole number of 1 or more, or NIL for as many as the window has."
-  (if (eq (first *layout-settings*) buffer)
-      (sixth *layout-settings*)
+  (if (settings-asked buffer)
+      (layout-settings-text-width *layout-settings*)
       (let ((width (host-text-width tuatara.runtime:*host* buffer)))
         (and (integerp width) (plusp width) width))))
 
@@ -448,11 +476,11 @@ whole number of 1 or more, or NIL for as many as the window has."
   "Call FUNCTION with BUFFER's tab width, soft wrap, invisible characters, text
 direction and text width asked of the host once, for the tab-width-of and the
 like it makes, unless that was done already for BUFFER."
-  (if (eq (first *layout-settings*) buffer)
+  (if (settings-asked buffer)
       (funcall function)
-      (let ((*layout-settings* (list buffer (tab-width-of buffer) (soft-wrap-of buffer)
-                                     (invisible-characters-of buffer) (text-direction-of buffer)
-                                     (text-width-of buffer))))
+      (let ((*layout-settings* (make-layout-settings buffer (tab-width-of buffer) (soft-wrap-of buffer)
+                                                     (invisible-characters-of buffer) (text-direction-of buffer)
+                                                     (text-width-of buffer))))
         (funcall function))))
 
 (defmacro with-layout-settings ((buffer) &body body)
@@ -774,13 +802,14 @@ it is drawn; the first or last row of the text shown at most."
                 (setf start (row-end last)
                       left (1- left)))))))
 
-(defun window-layout (window)
+(defun window-layout (window &optional state)
   "Lay out WINDOW's buffer from its start, store and return the rows: as text,
-or as a hex dump (HEX-LAYOUT) when the buffer is in the hex view."
+or as a hex dump (HEX-LAYOUT) when the buffer is in the hex view. STATE is
+WINDOW's LAYOUT-STATE when the caller has it already."
   (with-layout-settings ((window-buffer window))
-    (window-layout-now window)))
+    (window-layout-now window state)))
 
-(defun window-layout-now (window)
+(defun window-layout-now (window state)
   "WINDOW-LAYOUT, the host's settings for the buffer not yet asked for."
   (let ((buffer (window-buffer window)))
     ;; never from outside the part a narrowed buffer shows
@@ -800,7 +829,7 @@ or as a hex dump (HEX-LAYOUT) when the buffer is in the hex view."
                 (values (hex-layout (tuatara.buffer:buffer-text buffer) (window-start window) (window-height window)
                                     (window-spare-rows window))
                         0 0))
-              (kept-layout window))
+              (kept-layout window state))
         ;; the rows shown before and not now: filled again by the next layout
         (loop for row across old
               for i from 0
@@ -835,7 +864,7 @@ large, all of which can change while LAYOUT-STATE does not."
   "How many rows' height ROWS take, each as tall as it is drawn (ROW-SCALE)."
   (loop for row across rows sum (row-scale row)))
 
-(defun kept-layout (window)
+(defun kept-layout (window &optional state)
   "WINDOW's buffer laid out from its start, as WINDOW-LAYOUT-ROWS does, with
 the rows of its last layout used again while it is laid out alike
 \(LAYOUT-STATE) and may be (LAYOUT-KEPT-P), their faces as laid out.
@@ -843,12 +872,13 @@ All of them are used when the start is where it was. When the start moved
 forward to where one of them begins, the rows from there are used, and those
 after them laid out, where they begin a line. When it moved back, the rows
 before them are laid out, where those end where they begin.
-Kept for the next time (WINDOW-LAID-OUT). The second and third values say
+Kept for the next time (WINDOW-LAID-OUT). STATE is WINDOW's LAYOUT-STATE when
+the caller has it already. The second and third values say
 which of the rows of the last layout are used again: COUNT of them from the
 one at FROM. Complexity: that of laying out the rows the window moved by,
 where rows are used again."
   (let* ((keep (layout-kept-p window))
-         (state (and keep (layout-state window)))
+         (state (and keep (or state (layout-state window))))
          (start (window-start window))
          (height (window-height window))
          (kept (window-laid-out window))
@@ -1236,14 +1266,17 @@ asked for."
   (let* ((buffer (window-buffer window))
          (rope (tuatara.buffer:buffer-text buffer))
          (point (window-point window))
-         (margin (window-scroll-margin window)))
+         (margin (window-scroll-margin window))
+         ;; how a wrapped window is laid out: only its start changes below
+         (state nil))
     (when (hex-view-p buffer)
       (return-from window-ensure-point-visible-now (hex-ensure-point-visible window)))
     ;; keep start valid after edits
     (setf (window-start window) (min (window-start window) (tuatara.text:rope-octet-length rope)))
     ;; a line's start, or where lines wrap, a row's, unless nothing has changed since it was one
     (if (window-wraps-p window)
-        (let ((state (row-start-state window)))
+        (progn
+          (setf state (row-start-state window))
           (unless (equal (window-row-start-seen window) state)
             (setf (window-start window) (window-row-start window (window-start window))
                   (car state) (window-start window)
@@ -1255,7 +1288,7 @@ asked for."
                                       (window-row-start window point))))
     (unless (window-wraps-p window)
       (keep-point-column-visible window))
-    (loop do (window-layout window)
+    (loop do (window-layout window (rest state))
              (let ((rows (window-rows window)))
                (multiple-value-bind (row column) (window-point-position window)
                  (declare (ignore column))
@@ -1263,7 +1296,7 @@ asked for."
                         (let ((start (margin-start window rows row margin)))
                           (when (and start (/= start (window-start window)))
                             (setf (window-start window) start)
-                            (window-layout window)))
+                            (window-layout window (rest state))))
                         (return (window-rows window)))
                        ((zerop (length rows)) (return rows))
                        ;; point's row is in the window, point itself past where the row is cut: no further
@@ -1274,7 +1307,7 @@ asked for."
                         ;; line, so jump straight; with wrapping, step by rows.
                         (let ((last (aref rows (1- (length rows))))
                               (above (rows-above-when-below window point margin)))
-                          (cond ((row-last-p last) (return rows)) ; cannot happen: point would be visible
+                          (cond ((row-last-p last) (return rows)) ; the end of the text is shown, and no row draws point
                                 ((window-wraps-p window)
                                  ;; straight to the row that puts point's where it goes, rows being read back from it
                                  (let ((start (rows-back window point above)))

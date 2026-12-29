@@ -148,28 +148,51 @@ mode, one made from HELP-MODE."
 
 (defun fit-details-window (window)
   "Make WINDOW, the one a question's details are shown in, as tall as its lines
-are once wrapped, up to half of the frame."
+are once wrapped, up to half of the frame, and by the rows the question's prompt
+covers of it (*QUESTION-ROWS-OVER*). Returns how many rows of them are in view,
+and as a second value whether that is all."
   (setf (tuatara.display:window-start window) 0 (tuatara.display:window-point window) 0)
-  (let ((needed (length (tuatara.display:window-layout-rows
-                         window 0 (floor (tuatara.display:area-height (tuatara.display:area-root window)) 2))))
-        (shown (- (tuatara.display:area-height window) 1 (tuatara.display:window-header-rows window))))
-    (tuatara.display:resize-area window (- needed shown) :stacked)))
+  (flet ((needed (most) (length (tuatara.display:window-layout-rows window 0 most))))
+    (let* ((shown (- (tuatara.display:area-height window) 1 (tuatara.display:window-header-rows window)
+                     *question-rows-over*))
+           (wanted (needed (floor (tuatara.display:area-height (tuatara.display:area-root window)) 2)))
+           ;; the window's height is as laid out last, before it was resized
+           (rows (max 0 (+ shown (tuatara.display:resize-area window (- wanted shown) :stacked)))))
+      (values rows (<= (needed (1+ rows)) rows)))))
+
+(defun show-details (buffer window details)
+  "Show DETAILS, a question's (CALL-WITH-QUESTION-DETAILS), in BUFFER, shown in
+WINDOW, or in none when WINDOW is NIL, and fit it to them (FIT-DETAILS-WINDOW).
+Where a warning or what the answers do is among them (DETAILS-KEPT-P) and the
+window cannot show them all, the other lines are shortened, a row at a time, until it can (DETAILS-SHORTENED)."
+  (flet ((show (details)
+           (render-pieces buffer (constantly (details-pieces details)) :point :start)
+           (if window (fit-details-window window) (values 0 t))))
+    (multiple-value-bind (rows all) (show details)
+      (when (and (not all) (details-kept-p details))
+        (let ((columns (max 10 (- (tuatara.display:window-width window) 6))) ; with the margin and the setting in
+              (lines (min rows (length details))))
+          ;; each long line in fewer rows, then fewer lines, and what must be in view alone at last
+          (loop for (each most) in (append (loop for each from rows downto 1 collect (list each lines))
+                                           (loop for most from (1- lines) downto 0 collect (list 1 most))
+                                           '((1 nil)))
+                until (nth-value 1 (show (details-shortened details (* each columns) most)))))))))
 
 (defmethod host-call-with-details ((host defaults-host) details function)
-  "Call FUNCTION, which asks a question, with DETAILS, words or pieces, or a
-function of the text typed giving them (CALL-WITH-QUESTION-DETAILS), in a
+  "Call FUNCTION, which asks a question, with DETAILS, a string, a list of lines
+or a function of the text typed giving them (CALL-WITH-QUESTION-DETAILS), in a
 buffer called *Question* at the bottom of the frame, as tall as they need up
-to half of it, long lines wrapped, their text as it is. It goes when
-FUNCTION returns or leaves another way. FUNCTION's values."
+to half of it, long lines wrapped, or shortened where answers would be out of
+view (SHOW-DETAILS). It goes when FUNCTION returns or leaves
+another way. FUNCTION's values."
   (let* ((buffer (buffer-in-mode "*Question*" 'help-mode))
          (given (if (functionp details) (funcall details "") details))
          (window nil))
-    (flet ((show (given)
-             (render-pieces buffer (constantly (if (listp given) given (list given))) :point :start)))
+    (flet ((window-there () (and window (member window (editor-windows *editor*)) window)))
       (setf (buffer-kind buffer) :help)
-      (show given)
+      (show-details buffer nil given)
       (setf window (display-buffer-at buffer :bottom :size :fit))
-      (when window (fit-details-window window))
+      (when window (show-details buffer window given))
       (unwind-protect
            (let ((*question-details-refresh*
                    (and (functionp details)
@@ -177,11 +200,9 @@ FUNCTION returns or leaves another way. FUNCTION's values."
                           (let ((now (funcall details typed)))
                             (unless (eq now given)
                               (setf given now)
-                              (show now)
-                              (when (and window (member window (editor-windows *editor*)))
-                                (fit-details-window window))))))))
+                              (show-details buffer (window-there) now)))))))
              (funcall function))
-        (when (and window (member window (editor-windows *editor*))) (leave-window window))
+        (when (window-there) (leave-window window))
         (tuatara.buffer:kill-buffer buffer)))))
 
 (defun show-help (text &key fill)
@@ -545,15 +566,20 @@ than MOST to show."
                 nil)))
     (values (get-output-stream-string out) cut)))
 
-(defun variable-value-text (value)
-  "VALUE written as \\[describe-variable] shows it: lists and vectors to 50
-items and 8 levels deep, at most *VARIABLE-VALUE-SHOWN* characters, a value
-cut short said to be. It is printed only as far as is shown, so a value
-holding a text of millions of characters shows at once."
-  (multiple-value-bind (text cut)
-      (let ((*print-length* 50) (*print-level* 8) (*print-circle* nil) (*print-lines* 200))
-        (printed-within value *variable-value-shown*))
-    (if cut (format nil "~a ... (cut short)" text) text)))
+(defun variable-value-text (variable)
+  "The value of VARIABLE, a symbol, written as \\[describe-variable] shows it:
+lists and vectors to 50 items and 8 levels deep, at most
+*VARIABLE-VALUE-SHOWN* characters, a value cut short said to be; of a secret
+one only whether it is set (VARIABLE-VALUE-WORDS). It is printed only as far
+as is shown, so a value holding a text of millions of characters shows at
+once."
+  (variable-value-words
+   variable
+   (lambda (value)
+     (multiple-value-bind (text cut)
+         (let ((*print-length* 50) (*print-level* 8) (*print-circle* nil) (*print-lines* 200))
+           (printed-within value *variable-value-shown*))
+       (if cut (format nil "~a ... (cut short)" text) text)))))
 
 (defun describe-variable-pieces (symbol)
   "The help for the variable SYMBOL, as pieces (SHOW-HELP-PIECES): its value
@@ -564,7 +590,7 @@ and its source file."
     ;; a value may hold text from a file: marks of keys in it are written out (FORMAT-WITH-KEYS), never read
     (append (list (format-with-keys nil "~(~a::~a~) is a variable.~%~%Value: ~a~%"
                                     (package-name (symbol-package symbol)) symbol
-                                    (variable-value-text (symbol-value symbol)))
+                                    (variable-value-text symbol))
                   ;; a piece of its own, so that the keys its words name stay keys
                   (if values (with-output-to-string (out) (write-filled out "Values: " values)) "")
                   (format nil "~%~a~%" (documentation-text symbol 'variable)))
@@ -606,7 +632,7 @@ words typed, in *Apropos*. Each name is a link to its description:
                ;; the keys from the 31st column
                (put (format nil
                             "~a~a~%    ~a~%"
-                            (column-text "" (max 1 (- 28 (text-columns name))))
+                            (padding-to 28 name)
                             (command-bindings-text s)
                             (documentation-summary s 'function)))))
            (put (format nil "~%Variables:~%"))
@@ -618,13 +644,18 @@ words typed, in *Apropos*. Each name is a link to its description:
                (put (format nil "~%    ~a~%" (documentation-summary s 'variable))))))
          :name "*Apropos*")))))
 
+(defun padding-to (width text)
+  "The spaces to write after TEXT, written already, for what follows it to
+start at column WIDTH from where TEXT did: one at least."
+  (column-text "" (max 1 (- width (text-columns text)))))
+
 (defun key-line (out indent keys what &key marked)
   "Write to OUT a line of a list of keys: INDENT, the KEYS (a string), marked as
 keys (MARK-KEY) when MARKED, then WHAT they run from the 23rd column after
 INDENT on, at least a space after the keys."
   ;; padded by the keys' own length: the marks take no room
   (format out "~a~a~a~a~%" indent (if marked (mark-key keys) keys)
-          (column-text "" (max 1 (- 22 (text-columns keys)))) what))
+          (padding-to 22 keys) what))
 
 (define-command describe-bindings (:cursors :once)
   "List every key binding in effect, keymap by keymap, each followed by the

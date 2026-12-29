@@ -43,25 +43,27 @@ the few rows shown."
 (setf (documentation 'make-candidate 'function) "Return a CANDIDATE for STRING with the fields
 CANDIDATE describes.")
 
+(defmacro made-once (place doing)
+  "The value of PLACE. A function there is called the first time and what it
+gives kept in its stead; when it fails, that is reported once, DOING saying
+what was being done, and NIL kept."
+  (let ((value (gensym "VALUE")))
+    `(let ((,value ,place))
+       (if (functionp ,value)
+           (setf ,place (tuatara.runtime:ignoring-errors-reported (,doing) (funcall ,value)))
+           ,value))))
+
 (defun candidate-annotation (candidate)
   "The annotation of CANDIDATE, or NIL: a string or a list of fields. A function
 given for it is called the first time and its answer kept; when it fails, the
 error is reported once and the annotation is NIL."
-  (let ((note (candidate-note candidate)))
-    (if (functionp note)
-        (setf (candidate-note candidate)
-              (tuatara.runtime:ignoring-errors-reported ("annotating a candidate") (funcall note)))
-        note)))
+  (made-once (candidate-note candidate) "annotating a candidate"))
 
 (defun candidate-suffix (candidate)
   "The fields shown right after CANDIDATE's string, or NIL. A function given for
 them is called the first time and its answer kept; when it fails, the error is
 reported once and there are none."
-  (let ((tail (candidate-tail candidate)))
-    (if (functionp tail)
-        (setf (candidate-tail candidate)
-              (tuatara.runtime:ignoring-errors-reported ("showing what follows a candidate") (funcall tail)))
-        tail)))
+  (made-once (candidate-tail candidate) "showing what follows a candidate"))
 
 (defun candidate-ranked (candidate rank)
   "A copy of CANDIDATE with RANK as its rank. Its annotation and suffix, if

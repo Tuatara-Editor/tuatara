@@ -117,7 +117,7 @@
     (true (search "Unsupported delimiter 'x'" (tuatara.frontend.fake:fake-screen-line f 7))))
   (multiple-value-bind (f editor) (run-keys "l m i (" :text "abc")
     (declare (ignore editor))
-    (true (search "No '(' found near cursor" (tuatara.frontend.fake:fake-screen-line f 7)))))
+    (true (search "No '(' found near point" (tuatara.frontend.fake:fake-screen-line f 7)))))
 
 (define-modal-test (objects pair-delimiter-is-a-plain-key)
   ;; a delimiter typed with Meta or Control is no delimiter
@@ -762,13 +762,13 @@ abcd")))))
         (let ((start (thread-cpu-time)))
           (let ((f (run-keys "g e m i (" :text text)))
             (values (/ (- (thread-cpu-time) start) internal-time-units-per-second) f)))
-      (true (search "No '(' found near cursor" (tuatara.frontend.fake:fake-screen-line result 7)))
+      (true (search "No '(' found near point" (tuatara.frontend.fake:fake-screen-line result 7)))
       (true (< seconds 2))))
   ;; past the limit, a partner counts as none
   (let ((tuatara.defaults::*text-scan-limit* 3))
     (multiple-value-bind (f editor) (run-keys "l m i (" :text "(abcdef)")
       (declare (ignore editor))
-      (true (search "No matching ')' found after cursor" (tuatara.frontend.fake:fake-screen-line f 7))))))
+      (true (search "No matching ')' found after point" (tuatara.frontend.fake:fake-screen-line f 7))))))
 
 (define-modal-test (objects fill-column-asked)
   ;; M-q, g Q and g q ask for the column, the buffer's offered: RET takes it
@@ -878,7 +878,7 @@ turn may be a function instead, called in the editor in its turn."
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (let ((b (tuatara.buffer:make-buffer "*scratch*" :text text)))
-      (when crlf (setf (tuatara.buffer:buffer-local b :line-ending) :crlf))
+      (when crlf (setf (tuatara.buffer:buffer-line-ending b) :crlf))
       (when mode (tuatara.defaults::set-major-mode b mode))
       (dolist (fold folds) (tuatara.display:fold-region b (car fold) (cdr fold)))
       (when point (setf (tuatara.buffer:buffer-point b) point))

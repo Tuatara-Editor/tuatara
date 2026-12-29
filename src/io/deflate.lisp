@@ -124,14 +124,21 @@ Signals ZIP-ERROR when the two differ or the data ends first."
     (when (> (+ at 4 length) end) (zip-fail "damaged packed data: a stored block ends too soon"))
     length))
 
+(defconstant +deflate-most-packed+ 1032
+  "The most octets one octet of deflated data stands for: four matches of 258,
+each written in two bits.")
+
 (defun inflate (octets &key (start 0) (end (length octets)) (limit *zip-largest-entry*) size prefix)
   "The octets the deflated data OCTETS from START below END stand for, at most
 LIMIT of them, SIZE of them when that is known, and as a second value where
 the data ends in OCTETS. Signals ZIP-ERROR for data that is damaged or would
 unpack to more; with PREFIX, data that would unpack to more gives its first
-LIMIT octets instead, and no second value."
+LIMIT octets instead, and no second value. SIZE is taken from the file, so no
+more room is made for it than the data could fill."
   (let ((octets (coerce octets 'tuatara.text:octets))
-        (out (tuatara.text:make-octets (min limit (or size (max 1024 (* 4 (- end start)))))))
+        (out (tuatara.text:make-octets (min limit (if size
+                                                      (min size (* +deflate-most-packed+ (1+ (- end start))))
+                                                      (max 1024 (* 4 (- end start)))))))
         (fill 0) (at start) (bit-buffer 0) (bit-count 0))
     (declare (type tuatara.text:octets octets out) (type fixnum fill at end limit) (type (integer 0 31) bit-count)
              (type (unsigned-byte 32) bit-buffer) (optimize speed))
@@ -431,7 +438,9 @@ it: in dynamic Huffman blocks, or stored when that would not be smaller.
 Without FINAL, a piece of longer data that more pieces follow: its last block
 not marked the last, its end on a whole octet (an empty stored block after
 it), so that the next piece is put straight after it. Matches reach back
-within the piece alone."
+within the piece alone. A ZIP-ERROR for a piece ending past 2 GiB into OCTETS."
+  (when (>= end (expt 2 31))
+    (zip-fail "~:d octets are more than are packed at once" end))
   (let* ((octets (coerce octets 'tuatara.text:octets))
          (writer (make-bit-writer (max 1024 (ash (- end start) -2))))
          (head (make-array 32768 :element-type '(signed-byte 32) :initial-element -1))

@@ -272,6 +272,10 @@ to it, after PREAMBLE."
       (format out "\\begin{preview}~a\\end{preview}~%" text))
     (format out "\\end{document}~%")))
 
+(defparameter *formula-preambles-kept* 200
+  "How many preambles tried for formulas are kept (*FORMULA-PREAMBLES-TRIED*);
+past that all are forgotten, each tried again when next wanted.")
+
 (defvar *formula-preambles-tried* (make-hash-table :test 'equal)
   "Whether each preamble tried for formulas lets a formula be drawn after it,
 by (PATH PREAMBLE), the LaTeX program's path and the preamble: T, or when it
@@ -289,6 +293,8 @@ ran out of time a second value, true, says that nothing is known yet."
     (if (or (eq kept t) (and kept (< (- (get-universal-time) kept) *formulas-undrawable-seconds*)))
         (eq kept t)
         (multiple-value-bind (pictures unsettled) (formula-pages job (cdr engine) (car engine) preamble '("$x$") height)
+          (when (>= (hash-table-count *formula-preambles-tried*) *formula-preambles-kept*)
+            (clrhash *formula-preambles-tried*))
           ;; a run stopped or out of time says nothing of the preamble: tried again next time
           (if unsettled
               (values (and (first pictures) t) t)

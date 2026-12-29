@@ -166,7 +166,8 @@ by DEFINE-MAJOR-MODE."
     (dolist (e extensions) (setf (gethash e *auto-mode-extensions*) name))
     (dolist (f file-names) (setf (gethash f *auto-mode-file-names*) name))
     (dolist (i interpreters) (setf (gethash i *auto-mode-interpreters*) name))
-    (dolist (p patterns) (push (list p name (cl-ppcre:create-scanner p)) *auto-mode-patterns*))
+    (dolist (p patterns)
+      (push (list p name (tuatara.syntax:every-start-scanner (tuatara.syntax:engine-tree p))) *auto-mode-patterns*))
     name))
 
 (defmacro define-major-mode (name parent doc &key lighter modal-class comment block-comment extensions file-names

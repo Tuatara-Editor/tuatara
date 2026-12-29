@@ -24,8 +24,8 @@
 ;;;; no way out of it. A tar archive that ends without its end mark, as one cut
 ;;;; short between two files does, is never taken for a whole one: what it held
 ;;;; stays, and that files may be missing is said. A password goes to the
-;;;; program on its standard input,
-;;;; never among its arguments, which other programs can read.
+;;;; program on its standard input, never among its arguments, which other
+;;;; programs can read.
 
 (in-package #:tuatara.defaults)
 
@@ -64,10 +64,6 @@ raise it only for an archive that takes more than a day.
 - a time: seconds, or words such as \"12h\" or \"2d\"; a day as standard, for the
   largest archives."
   :values (seconds 0 *))
-
-(defparameter *archive-test-seconds* (* 60 60)
-  "The seconds a password is tried on all of a locked archive before it is
-unpacked (EXTRACT-ARCHIVE) may take: an hour.")
 
 (define-setting *archive-free-reserve* (* 1024 1024 1024)
   "The octets left free on the drive an archive is unpacked onto.
@@ -220,7 +216,8 @@ that go on (names made safe by taking a leading / or ../ away), its closing
 line and its asking for a password left out, so that the error that made it
 fail comes first."
   (let* ((said (cl-ppcre:regex-replace-all
-                "(?m)Enter passphrase:|Enter password[^:\\n]*:|: (?:Unknown error -1|Success)$" (or said "") ""))
+                "(?m)Enter passphrase:|Enter password[^:\\n]*:|: (?:Unknown error -1|Success)$"
+                (tuatara.runtime:secrets-hidden (or said "")) ""))
          (lines (remove-if (lambda (line)
                              (or (search "Removing leading" line) (search "Exiting with failure status" line)
                                  (search "Error exit delayed from previous errors" line)))
@@ -229,11 +226,10 @@ fail comes first."
         (format nil "~{~a~^~%~}" (remove "" (mapcar (lambda (line) (string-trim " " line)) lines) :test #'string=))
         said)))
 
-(defun archive-failure-words (program kind outcome said password &optional (seconds *archive-seconds*))
+(defun archive-failure-words (program kind outcome said password)
   "Why PROGRAM (:TAR, :7ZZ, :BSDTAR) reading or unpacking an archive of KIND,
 an entry of *ARCHIVE-KINDS*, did not end well, as a sentence, from OUTCOME and
-what was SAID, as TUATARA.IO:SANDBOX-RUN gives them, SECONDS the time it was
-given (*ARCHIVE-SECONDS* unless said). With PASSWORD given, a
+what was SAID, as TUATARA.IO:SANDBOX-RUN gives them. With PASSWORD given, a
 wrong one is said to be wrong; one that slips past the one-byte check of the
 old zip encryption and fails only in unpacking is said to be wrong or the
 archive damaged, since the two cannot be told apart. An archive locked with a
@@ -244,7 +240,7 @@ second value is true when the archive was found locked and no password given."
         (kind-words (getf (rest kind) :words))
         (label (tuatara.io:native-file-name (program-path program))))
     (cond ((not (eq outcome :failed))
-           (sandbox-outcome-words outcome words :label label :seconds-setting '*archive-seconds* :seconds seconds))
+           (sandbox-outcome-words outcome words :label label :seconds-setting '*archive-seconds*))
           ((or (search "Couldn't read passphrase" words) (search "Wrong password" words)
                (and (eq program :7zz) (search "E_FAIL" words)))
            (if password "the password is not right" (values "it is locked with a password" t)))
@@ -286,7 +282,7 @@ words of the editor's own (ARCHIVE-FAILURE-WORDS)."))
 
 (defun run-archive-program (program kind arguments &key cancel copy directories links writable files output-limit
                                                          (output-kept t) file-limit least-free password
-                                                         (seconds *archive-seconds*) (start "/tmp"))
+                                                         (start "/tmp"))
   "Run PROGRAM (:TAR, :7ZZ, :BSDTAR, as ARCHIVE-PROGRAM chooses it for KIND,
 an entry of *ARCHIVE-KINDS*) with ARGUMENTS shut in (TUATARA.IO:SANDBOX-RUN),
 starting in the directory START, shown COPY, the sealed copy of the archive
@@ -294,23 +290,25 @@ it reads (CALL-WITH-ARCHIVE-COPY), at *ARCHIVE-SEEN-PATH*, DIRECTORIES read
 only, LINKS as it has them (TUATARA.IO:SANDBOX-RUN) and WRITABLE to write in,
 FILES as it has them, writing no file larger than FILE-LIMIT octets (NIL: no
 limit), its drive keeping LEAST-FREE octets free as it has them, its
-environment ARCHIVE-ENVIRONMENT's, for SECONDS at most; stopped when CANCEL's
+environment ARCHIVE-ENVIRONMENT's, for *ARCHIVE-SECONDS* at most; stopped when CANCEL's
 car turns true. 7-Zip and bsdtar are given PASSWORD, or nothing, when they ask
 for one, on their standard input. What it printed, as text, up to OUTPUT-LIMIT
 octets (NIL: let go; with OUTPUT-KEPT NIL, counted, never kept, and NIL
 returned); an ARCHIVE-PROGRAM-FAILED saying why when it does not end well
 \(ARCHIVE-FAILURE-WORDS)."
   (multiple-value-bind (output outcome said)
-      (tuatara.io:sandbox-run (program-path program) arguments
-                              :seconds seconds :output-limit output-limit :output-kept output-kept
-                              :file-limit file-limit :least-free least-free
-                              :cancel cancel :directories directories
-                              :links links :writable writable
-                              :files (if copy (acons *archive-seen-path* copy files) files)
-                              :environment (archive-environment) :directory start
-                              :secret (and (not (eq program :tar)) (or password "")))
+      ;; keys you chose to pack, or unpack where they belong, are shown
+      (let ((tuatara.io:*private-keys-shown* t))
+        (tuatara.io:sandbox-run (program-path program) arguments
+                                :seconds *archive-seconds* :output-limit output-limit :output-kept output-kept
+                                :file-limit file-limit :least-free least-free
+                                :cancel cancel :directories directories
+                                :links links :writable writable
+                                :files (if copy (acons *archive-seen-path* copy files) files)
+                                :environment (archive-environment) :directory start
+                                :secret (and (not (eq program :tar)) (or password ""))))
     (unless (eq outcome :done)
-      (multiple-value-bind (words locked) (archive-failure-words program kind outcome said password seconds)
+      (multiple-value-bind (words locked) (archive-failure-words program kind outcome said password)
         (error 'archive-program-failed :format-control "~a" :format-arguments (list words)
                                        :outcome outcome :locked locked)))
     (and output-limit output-kept (tuatara.text:octets-string output))))
@@ -567,7 +565,9 @@ when it fails or CANCEL's car turns true. An
 error saying why when it does not work, the program to install among it
 when there is none, before anything is written. A link lying directly in your
 home directory is recorded with the time it is packed, not its own, and one
-whose name or text is no UTF-8 is refused there."
+whose name or text is no UTF-8 is refused there. With one of PATHS untrusted,
+or anything at any depth in them (UNTRUSTED-WITHIN), the archive is marked as come
+from outside, as what is unpacked from it is then."
   (tuatara.io:with-places-looked-at-once ()
     (let* ((kind (or (archive-kind-of-name archive :made t)
                      (refuse "~a is not named as an archive made here is (~a)" (tuatara.io:native-file-name archive)
@@ -584,7 +584,9 @@ whose name or text is no UTF-8 is refused there."
            (made (tuatara.io:path-join passing (tuatara.io:native-file-name archive)))
            ;; a name no file packed from /tmp has
            (names-file (format nil "/tmp/.names-~a" (tuatara.io:random-name)))
-           (names (mapcar (lambda (path) (subseq (string-right-trim "/" path) (length root))) paths)))
+           (names (mapcar (lambda (path) (subseq (string-right-trim "/" path) (length root))) paths))
+           ;; looked for again once it is packed, as a program may bring something from outside meanwhile
+           (origin (untrusted-within paths cancel)))
       (when (and (eq program :7zz)
                  (> (reduce #'+ names :key (lambda (name) (1+ (length (tuatara.text:string-octets name)))))
                     *archive-names-limit*))
@@ -605,24 +607,59 @@ whose name or text is no UTF-8 is refused there."
                                   :password password)
              (when (and cancel (car cancel))
                (refuse "stopped"))
-             (let ((old (and replace (tuatara.io:path-stamp archive :follow nil) (tuatara.io:trash-path archive))))
-               (handler-case (tuatara.io:rename-path made archive)
+             (let ((old (and replace (tuatara.io:path-stamp archive :follow nil) (trash-path-untrusted archive))))
+               (handler-case (call-keeping-untrusted made archive
+                                                     (lambda (naming)
+                                                       (funcall naming made archive)
+                                                       (tuatara.io:rename-path made archive))
+                                                     :origin (or origin (untrusted-within paths cancel)))
                  (error (e)
                    (when old
                      (handler-case (tuatara.io:put-back-from-trash old archive)
                        (error (why)
                          (refuse "~a; the old one could not be put back (~a): it is in the trash, as ~a"
-                                 e why (abbreviated-path old)))))
+                                 (tuatara.runtime:failure-words e :said t)
+                                 (tuatara.runtime:failure-words why :said t) (abbreviated-path old)))))
                    (error e)))))
         (ignoring-errors-reported ("taking away ~a" passing)
           (tuatara.io:delete-tree passing)))
       archive)))
 
+(defun untrusted-within (paths &optional cancel)
+  "The first of PATHS, files and directories here, or of what the directories among them
+hold at any depth, that is untrusted (SOURCE-UNTRUSTED-P), or NIL; links are not
+followed. Refused once CANCEL's car turns true, before all was looked at. Complexity:
+a few system calls for each directory and one for each other thing, and one pass over
+*FROM-OUTSIDE*: not for the editor's thread."
+  (or (find-if #'source-untrusted-p paths)
+      (let ((tops (mapcar (lambda (path) (tuatara.io:slash-ended (place-kept-from-outside path))) paths)))
+        (find-if (lambda (entry)
+                   (and (some (lambda (top) (uiop:string-prefix-p top entry)) tops)
+                        ;; the place of something moved away stays remembered
+                        (tuatara.io:path-stamp (string-right-trim "/" entry) :follow nil :failure nil)))
+                 (state-list-entries *from-outside*)))
+      (dolist (path paths)
+        (when (eq :directory (tuatara.io:path-kind path :follow nil))
+          (unless (tuatara.io:walk-directory
+                   (tuatara.io:slash-ended path)
+                   (lambda (directory relative entry)
+                     (declare (ignore relative))
+                     (let ((path (if entry
+                                     (tuatara.io:path-join directory (first entry))
+                                     (string-right-trim "/" directory))))
+                       (when (or (tuatara.io:path-xattr-p path *origin-mark*)
+                                 (and (null entry) (or (untrusted-directory-of path) (untrusted-cache-p path)
+                                                       (evidence-path-p path :follow t))))
+                         (return-from untrusted-within path))
+                       t))
+                   :cancel cancel)
+            (refuse "stopped"))))))
+
 (defun archive-shown (paths)
   "What a program packing PATHS, files and directories, is shown of them, shut
 in, as two values: the directories and files it is shown, each alone but a
 symbolic link, packed as a link, by the directory it is in; and, for a link in
-a directory that may not be shown (your home directory), the link itself, each
+a directory that may not be shown (your home directory, say), the link itself, each
 \(PATH . WHAT-IT-HOLDS), which the program is given as a link of its own
 \(TUATARA.IO:SANDBOX-RUN). Refused, naming it, a link of that kind whose name
 or text is no UTF-8: a program is passed no other."
@@ -633,7 +670,8 @@ or text is no UTF-8: a program is passed no other."
               ((tuatara.io:shown-place-p (tuatara.io:parent-path path)) (push (tuatara.io:parent-path path) shown))
               ((flet ((escaped (string) (find-if (lambda (c) (<= #xDC80 (char-code c) #xDCFF)) string)))
                  (or (escaped path) (escaped text)))
-               (refuse "the link ~a is in your home directory and its name or text is not UTF-8"
+               (refuse "the link ~a is in a directory not shown whole to a program shut in, ~
+                        and its name or text is not UTF-8"
                        (tuatara.io:native-file-name path)))
               (t (push (cons (string-right-trim "/" path) text) links)))))
     (values (remove-duplicates (nreverse shown) :test #'string=) (nreverse links))))
@@ -666,18 +704,24 @@ saying why when it does not work; what was unpacked before stays, but for
 such links. A tar archive without its end mark (TAR-END-MISSING-P) is such an
 error too, everything that came out of it kept. The
 programs read a sealed copy of ARCHIVE (CALL-WITH-ARCHIVE-COPY)."
-  (call-with-archive-copy archive (lambda (copy) (extract-archive-copy archive copy directory cancel password))))
+  (call-with-archive-copy
+   archive (lambda (copy)
+             (let ((origin (untrusted-source archive)))
+               ;; what it makes is known once it is unpacked, and given then
+               (call-with-outside-names '() (lambda ()
+                                              (extract-archive-copy archive copy directory cancel password origin))
+                                        :origin-of (constantly origin))))))
 
-(defun extract-archive-copy (archive copy directory cancel password)
+(defun extract-archive-copy (archive copy directory cancel password origin)
   "Unpack the archive ARCHIVE, read from COPY, its sealed copy, into DIRECTORY,
-as EXTRACT-ARCHIVE says, with CANCEL and PASSWORD as it has them."
+as EXTRACT-ARCHIVE says, with CANCEL and PASSWORD as it has them. ORIGIN is ARCHIVE
+when it is untrusted, else NIL."
   (tuatara.io:with-places-looked-at-once ()
     (let* ((*secret-at-hand* (or *secret-at-hand* (and password t)))
            (kind (archive-kind archive copy))
            (program (archive-program kind))
            (directory (tuatara.io:slash-ended directory))
            (made (not (tuatara.io:path-stamp directory :follow nil)))
-           (origin (and (source-untrusted-p archive) archive))
            (passing nil) (left '()) (out '()))
       (when (and (null password) (archive-locked-p archive kind program copy))
         (error 'archive-locked :path archive))
@@ -690,13 +734,13 @@ as EXTRACT-ARCHIVE says, with CANCEL and PASSWORD as it has them."
         (let ((room (max 0 (archive-room-left (tuatara.io:real-path-or-parent directory)))))
           (handler-case (run-archive-program program kind (archive-arguments program kind :test archive)
                                              :cancel cancel :copy copy
-                                             :password password :seconds *archive-test-seconds*
-                                             :output-limit room :output-kept nil)
+                                             :password password :output-limit room :output-kept nil)
             (archive-program-failed (e)
               (if (eq (archive-program-outcome e) :too-much)
                   (refuse-archive-full directory)
                   (error e))))))
       (tuatara.io:ensure-directories directory)
+      (when (and made origin) (mark-from-outside directory origin))
       (remove-unpacking-left directory)
       (setf passing (tuatara.io:slash-ended (tuatara.io:path-join directory (format nil ".unpacking.~a.~a.part"
                                                                                     (unpacking-run)
@@ -709,7 +753,8 @@ as EXTRACT-ARCHIVE says, with CANCEL and PASSWORD as it has them."
                  (handler-case (funcall function)
                    (error (e)
                      (if (or failure (not unpacked))
-                         (tuatara.runtime:debug-report :error "cleaning up after unpacking ~a: ~a" archive e)
+                         (tuatara.runtime:debug-report :error "cleaning up after unpacking ~a: ~a" archive
+                                                       (tuatara.runtime:failure-words e))
                          (setf failure e))))))
           (unwind-protect (handler-case (setf cut (unpack-archive program kind archive copy passing cancel password)
                                                 unpacked t)
@@ -719,15 +764,19 @@ as EXTRACT-ARCHIVE says, with CANCEL and PASSWORD as it has them."
             (attempt (lambda ()
                        (let ((links (take-out-links passing))
                              (unpacking-names (take-out-unpacking-names passing)))
-                         (setf left (append unpacking-names (move-into-place passing directory origin)))
-                         (multiple-value-bind (taken not-made) (place-links links directory passing origin)
-                           (setf left (append left taken) out not-made)))))
+                         (call-with-outside-names
+                          (append (pieces-to-place passing directory)
+                                  (loop for (relative) in links
+                                        collect (cons passing (tuatara.io:path-join directory relative))))
+                          (lambda ()
+                            (setf left (append unpacking-names (move-into-place passing directory)))
+                            (multiple-value-bind (taken not-made) (place-links links directory passing)
+                              (setf left (append left taken) out not-made)))))))
             (attempt (lambda () (tuatara.io:delete-tree passing)))
             ;; a directory made for it that nothing went into is taken away again
             (when made
               (handler-case (sb-posix:rmdir (string-right-trim "/" directory))
-                (sb-posix:syscall-error () nil))
-              (when origin (attempt (lambda () (mark-from-outside directory origin)))))))
+                (sb-posix:syscall-error () nil)))))
         ;; what it did not make is said when it failed too
         (cond ((and unpack-error out)
                (refuse "~a; links not made, as they lead out of ~a or to evidence: ~{~a~^, ~}"
@@ -910,7 +959,7 @@ DIRECTORY holds now (TUATARA.IO:REALLY-WITHIN-P)."
          (tuatara.io:really-within-p to directory)
          (not (evidence-path-p to :follow t)))))
 
-(defun place-links (links directory passing &optional origin)
+(defun place-links (links directory passing)
   "Make LINKS, each (RELATIVE . TEXT) as TAKE-OUT-LINKS gives them, in
 DIRECTORY, where an archive unpacked into PASSING was moved, each where it
 lay, judged there first (ARCHIVE-LINK-ALLOWED-P) and made only when allowed:
@@ -918,9 +967,9 @@ none leads out of DIRECTORY, into PASSING or to evidence. A link whose way
 passes through another of LINKS is judged once that one is made, or found
 not to be; those that pass through each other are not made. Then all made
 are judged again in their places, and one that no longer passes is taken
-away, until all do. With ORIGIN, the untrusted file they came from, each
-made is marked as come from outside. Two values: the paths from DIRECTORY
-of those left alone as their name is taken there, and of those not made.
+away, until all do. What comes from outside is marked so
+\(CALL-WITH-OUTSIDE-NAMES). Two values: the paths from DIRECTORY of those
+left alone as their name is taken there, and of those not made.
 Complexity: each link judged once in its place and once after, a link
 through others followed each time."
   (let* ((places (make-hash-table :test 'equal))
@@ -956,9 +1005,11 @@ through others followed each time."
                               (tuatara.io:path-kind place :follow nil))
                           (push relative left))
                          ((archive-link-allowed-p text relative directory passing)
-                          (handler-case (progn (tuatara.io:make-symbolic-link text place)
-                                               (push (cons place relative) made)
-                                               (when origin (mark-from-outside place origin)))
+                          (handler-case (progn (call-keeping-untrusted passing place
+                                                                       (lambda (naming)
+                                                                         (funcall naming nil place)
+                                                                         (tuatara.io:make-symbolic-link text place)))
+                                               (push (cons place relative) made))
                             (tuatara.io:file-system-error () (push relative left))))
                          (t (push relative refused)))
                    (done i)))))
@@ -978,30 +1029,49 @@ through others followed each time."
         (setf made kept)))
     (values (nreverse left) (nreverse refused))))
 
-(defun move-into-place (from to &optional origin)
+(defun pieces-to-place (from to)
+  "What MOVE-INTO-PLACE moves in one piece, as things are now, to move all in the
+directory FROM into the directory TO, each (PATH . NEW-PATH), and as a second value
+the names, from FROM, of what stays there, as something has its name in TO. A
+directory whose name is a directory in TO already goes piece by piece. Complexity:
+one examination of TO for each thing."
+  (let ((pieces '()) (left '()))
+    (labels ((look (from to within)
+               (dolist (entry (tuatara.io:directory-entries from))
+                 (destructuring-bind (name kind size own &rest more) entry
+                   (declare (ignore kind size more))
+                   (let* ((source (tuatara.io:path-join from name)) (target (tuatara.io:path-join to name))
+                          (there (tuatara.io:path-kind target :follow nil))
+                          (relative (concatenate 'string within name)))
+                     (cond ((null there) (push (cons source target) pieces))
+                           ((and (eq own :directory) (eq there :directory))
+                            (look (tuatara.io:slash-ended source) (tuatara.io:slash-ended target)
+                                  (concatenate 'string relative "/")))
+                           (t (push relative left))))))))
+      (look from to ""))
+    (values (nreverse pieces) (nreverse left))))
+
+(defun move-into-place (from to)
   "Move each thing in the directory FROM into the directory TO, never over what is
 there (TUATARA.IO:RENAME-PATH): a directory whose name is a directory there
 already has what it holds moved into that one the same way; anything else
-whose name is there stays in FROM. With ORIGIN, the untrusted file it was
-made from, each thing moved is marked as come from outside
-\(MARK-FROM-OUTSIDE). The names so left, from FROM."
-  (let ((left '()))
-    (dolist (entry (tuatara.io:directory-entries from))
-      (destructuring-bind (name kind size own &rest more) entry
-        (declare (ignore kind size more))
-        (let ((source (tuatara.io:path-join from name))
-              (target (tuatara.io:path-join to name)))
-          (handler-case (progn (tuatara.io:rename-path source target)
-                               (when origin (mark-from-outside target origin)))
-            (tuatara.io:file-system-error (e)
-              (let ((there (tuatara.io:path-kind target :follow nil)))
-                (cond ((null there) (error e))
-                      ((and (eq own :directory) (eq there :directory))
-                       (dolist (inner (move-into-place (tuatara.io:slash-ended source) (tuatara.io:slash-ended target)
-                                                       origin))
-                         (push (format nil "~a/~a" name inner) left)))
-                      (t (push name left)))))))))
-    (nreverse left)))
+whose name is there stays in FROM (PIECES-TO-PLACE). What comes from outside is
+marked so (CALL-WITH-OUTSIDE-NAMES). The names so left, from FROM."
+  (multiple-value-bind (pieces left) (pieces-to-place from to)
+    (call-with-outside-names
+     pieces
+     (lambda ()
+       (loop for (source . target) in pieces
+             do (handler-case (call-keeping-untrusted source target
+                                                      (lambda (naming)
+                                                        (funcall naming source target)
+                                                        (tuatara.io:rename-path source target)))
+                  (tuatara.io:file-system-error (e)
+                    ;; something put there since the look
+                    (if (tuatara.io:path-kind target :follow nil)
+                        (push (subseq source (length from)) left)
+                        (error e)))))))
+    left))
 
 (defun make-extracted-writable (directory)
   "Give everything in DIRECTORY, the directory an archive was just unpacked into,
@@ -1014,7 +1084,9 @@ followed nor changed."
            (let* ((mode (logand (tuatara.io:stamp-mode stamp) #o7777))
                   (wanted (logior (logand mode (lognot (logior #o6000 (tuatara.io:umask-bits)))) bits)))
              (when (/= mode wanted)
-               (tuatara.io:set-path-mode path wanted)))))
+               ;; a drive without permissions, a memory stick's, keeps what it gives every file
+               (ignoring-errors-reported ("changing the permissions of ~a" path)
+                 (tuatara.io:set-path-mode path wanted))))))
     (walk-directory directory
                     (lambda (dir relative entry)
                       (declare (ignore relative))
@@ -1189,7 +1261,8 @@ bsdtar reads it in the background, shut in the sandbox."
                                 (format nil "Listing what ~a holds...~%" name)
                                 'special-mode
                                 (lambda (buffer)
-                                  (setf (tuatara.buffer:buffer-local buffer 'archive-listing) path)
+                                  (setf (tuatara.buffer:buffer-local buffer 'archive-listing) path
+                                        (tuatara.buffer:buffer-local buffer :text-of-file) path)
                                   (tuatara.runtime:start-job-thread
                                    (make-archive-listing-job buffer path)
                                    (lambda (job)

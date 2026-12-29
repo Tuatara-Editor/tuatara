@@ -316,13 +316,14 @@ a change that breaks it within a major version (CONTRIBUTING.md, "Keeping what
 others build on"). =tools/pin-stable-surface.sh= writes it again; it is run
 at each version bump, its =git diff= read first.
 
-=test/api/kept-files.sexp= pins the files Tuatara keeps in your directories:
-each list kept between sessions (=define-state-list=, =lisp/editing/state.lisp=)
-with its class (=:kept= or =:remembered=) and the version of its format (a list
-of trust with =:trust t= and its =:fields=, which may not change within a major
-version), and the other files with theirs. =test/kept-files/VERSION/= holds each
-list's file as that release wrote it; the =kept-files= tests read them all with
-today's code. A new list needs its class, a row in the pin, sample entries in
+=data/kept-files.sexp= lists the files Tuatara keeps in your directories, for
+the manual page too, and =test/api/kept-files.sexp= pins them: each list kept
+between sessions (=define-state-list=, =lisp/editing/state.lisp=) with its class
+(=:kept= or =:remembered=) and the version of its format (a list of trust with
+=:trust t= and its =:fields=, which may not change within a major version), and
+the other files with theirs. =test/kept-files/VERSION/= holds each list's file
+as that release wrote it; the =kept-files= tests read them all with today's
+code. A new list needs its class, a row in the list, sample entries in
 =*kept-file-entries*= (=test/kept-files.lisp=) and a sample file:
 =tools/pin-kept-files.sh= writes the pin and the samples of the version in
 =tuatara.asd=, never over a file there. A list's format changes only by adding
@@ -515,6 +516,10 @@ them in words, and ~M-x self-check~ names a setting holding another value:
   :values boolean)
 #+end_src
 
+A setting holding a password, a token or a key says =:secret t= as well, and
+its value is then never shown; =mark-secret= does the same for a variable that
+is no setting.
+
 A description is =boolean= (t or nil), =(member :left :right nil)=,
 =(integer 0 *)= or =(number 0.5 10)= (=*= for an open end), =integer=,
 =number=, =string= (text), =file=, =directory=, =function=,
@@ -635,6 +640,40 @@ package most often needs:
   =write-private-copy= makes a private copy of a file in the cache.
   =copy-file-checked= copies a file and checks the copy's SHA-256
   against the original's.
+- Reports of sums :: Work that sums or verifies many files tells of them in one
+  form, the one ~M-x sha256-sum~ uses in a list of files. =make-sums-report=
+  takes the title and what may become of a file, the gravest first;
+  =tell-sums-report= tells of one file, with its sums before and after, and
+  refuses an outcome the report was not made with;
+  =finish-sums-report= ends the report, and with a directory and a name files it
+  there as a new read-only file; all three are called on the thread of the work.
+  The sums after are given as the third value of =file-sum=, which has the
+  file's size and time with it, so that these are never of another moment. Given
+  how many there were to tell of, the report says when it tells of fewer.
+  =show-sums-report= shows it on the editor's thread, never over a list's
+  preview. Files told of take no memory, however many they are.
+  =sums-report-count= and =sums-report-words= give the figures,
+  =sums-report-path= and =sums-report-sha256= the file it was filed as and its
+  sum as it was written, and =sums-report-trouble= why it was not. The job of
+  work that files a report has =:at-exit :finish= (=define-job-words=): leaving
+  the editor stops it and waits until the report is filed, as not finished. A
+  report that was to be filed and that =show-sums-report= has not shown by then
+  is told of in the terminal and the log: where it is filed, or why it is not.
+  =sign-file-detached= signs such a file, or any other, with the person's own
+  key, in a new =FILE.sig= beside it, and checks the signature before it tells
+  of it. The key asked for is settled to one fingerprint first, and a name that
+  fits two keys signs nothing; given =sums-report-sha256= it signs that content
+  and no other.
+- Work through many files :: Go through the directories once, listing what is
+  there, and then through the list: the work knows how much there is, and a file
+  that goes away meanwhile is still told of. =with-scratch-lists= gives lists for
+  that which take little memory however long they grow, each by a name of yours,
+  and lets go of their scratch files however the work ends; =scratch-list-add=
+  adds a record of strings, integers, keywords, stamps and NIL, and
+  =map-scratch-list= calls a function with each, stopping between two when the job
+  is stopped. =stamp-modified-time= gives when the file of a stamp was last
+  changed, and =stamp-stands-p= says whether the file or directory a stamp was
+  taken of is still the one at its path.
 - Evidence :: =evidence-place= says whether a file is in an evidence
   directory (=*evidence-directories*=) and by which entry; =buffer-evidence=
   says the same of a buffer's file, cheaply enough for the mode line
@@ -666,7 +705,9 @@ package most often needs:
   =map-png-chunks= walks the chunks of a PNG, =version-line= says which
   Tuatara runs; =time-words=,
   =utc-time-words=, =iso-date-time=, =format-time=; =octets-hex= writes
-  octets in hex, =shorten-string= cuts text to a length after a word.
+  octets in hex, =shorten-string= cuts text to a length after a word, and
+  =shorten-told= does so with text about to be said, without what a variable
+  marked secret holds.
   =content-text-escaped= and =content-parameter-text= write a value of a
   vCard or iCalendar line, =fold-content-line= folds the line.
 - PDF :: =pdf-header-at= tells a PDF by its first octets;

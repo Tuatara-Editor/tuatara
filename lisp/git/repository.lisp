@@ -114,7 +114,7 @@ git refuses, and nothing is removed."
                        (lambda (path)
                          (when (yes-or-no-p* (format nil "Remove the submodule ~a and its directory?"
                                                      path)
-                                             :details "Changes in it are lost.")
+                                             :details '(("Changes in it are lost." . :warning)))
                            (start-git-job "Removing a submodule"
                                           (lambda (job)
                                             ;; asked first whether it would: git refuses while .gitmodules has
@@ -265,7 +265,7 @@ with; the one begun already for that commit, when there is one."
   (let ((begun (git-buffer-of top 'git-commit-mode :note-on hash)))
     (if begun
         (progn (message "A note on ~a is begun already: ~a"
-                        (escape-controls revision)
+                        revision
                         (substitute-command-keys
                          "\\<git-commit-mode>\\[git-commit-finish] writes it, \\[git-commit-cancel] gives it up"))
                (pop-to-buffer begun :other t))
@@ -299,7 +299,7 @@ asked for, whatever is committed meanwhile."
                                  (lambda (hash &optional note)
                                    (if hash
                                        (git-note-show top revision hash note)
-                                       (message "No commit ~a" (escape-controls revision)))))))))
+                                       (message "No commit ~a" revision))))))))
 
 (defun git-note-finish (buffer top revision note)
   "Write NOTE, the text of BUFFER above what it says of the note, as the note

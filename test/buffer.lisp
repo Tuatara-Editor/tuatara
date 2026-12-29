@@ -347,7 +347,7 @@ before a newline or a combining mark too, counts one."
                (false (tuatara.buffer:buffer-modified-p b))
                (tuatara.buffer:buffer-insert b 0 "PREFIX ")
                (true (tuatara.buffer:buffer-modified-p b))
-               (tuatara.io:save-buffer-file b)
+               (save-buffer-file b)
                (false (tuatara.buffer:buffer-modified-p b))
                ;; the file on disk has the new content; the old mapping is still valid for the buffer
                (is string= (concatenate 'string "PREFIX " s)
@@ -366,7 +366,7 @@ before a newline or a combining mark too, counts one."
            (unwind-protect
                 (progn (is = 0 (tuatara.buffer:buffer-size b))
                        (tuatara.buffer:buffer-insert b 0 "created")
-                       (tuatara.io:save-buffer-file b)
+                       (save-buffer-file b)
                        (true (probe-file path))
                        (is string= "created" (sb-ext:octets-to-string (alexandria:read-file-into-byte-vector path))))
              (tuatara.buffer:kill-buffer b)))
@@ -701,6 +701,46 @@ before a newline or a combining mark too, counts one."
     (carry-time 1000)
     (let ((few (max 1 (carry-time 4000))) (many (carry-time 16000)))
       (true (< many (* 8 few)) "~:d for 16,000 edits against ~:d for 4,000 (internal time units)" many few))))
+
+(define-test (buffer texts-between-let-go-of)
+  ;; the newest groups made one change of the whole text: undo goes past them all, redo comes back, positions are
+  ;; cut to the text's size, and what the texts between held is no longer counted
+  (let ((b (tuatara.buffer:make-buffer "*between*" :text "first")) (tuatara.buffer:*undo-limit* nil))
+    (unwind-protect
+         (flet ((swap (text)
+                  (let ((size (length text)))
+                    (tuatara.buffer:buffer-swap-text
+                     b (tuatara.text:string->rope text)
+                     (lambda (position bias) (declare (ignore bias)) (min position size))
+                     (lambda (position bias) (declare (ignore bias)) (min position 5)))))
+                (groups () (length (tuatara.buffer:buffer-undo-stack b)))
+                (since (count) (nthcdr count (tuatara.buffer:buffer-undo-stack b))))
+           (tuatara.buffer:buffer-insert b 5 " kept")
+           (false (tuatara.buffer:forget-texts-between b (since 0)) "nothing done since")
+           (false (tuatara.buffer:forget-texts-between b (since 1)) "one group is one already")
+           (swap (make-string 100000 :initial-element #\x))
+           (tuatara.buffer:buffer-insert b 0 "edited ")
+           (swap "last")
+           (true (> (tuatara.buffer:buffer-undo-octets b) 100000))
+           (true (tuatara.buffer:forget-texts-between b (since 3)))
+           (is = 2 (groups))
+           (true (< (tuatara.buffer:buffer-undo-octets b) 1000))
+           (is string= "last" (tuatara.buffer:buffer-string b))
+           (setf (tuatara.buffer:buffer-point b) 4)
+           (tuatara.buffer:buffer-undo b)
+           (is string= "first kept" (tuatara.buffer:buffer-string b))
+           (is = 4 (tuatara.buffer:buffer-point b))
+           (tuatara.buffer:buffer-redo b)
+           (is string= "last" (tuatara.buffer:buffer-string b))
+           ;; since a stack that is not under this one: nothing
+           (false (tuatara.buffer:forget-texts-between b (list (list))))
+           (is = 2 (groups))
+           ;; since the beginning
+           (true (tuatara.buffer:forget-texts-between b '()))
+           (is = 1 (groups))
+           (tuatara.buffer:buffer-undo b)
+           (is string= "first" (tuatara.buffer:buffer-string b)))
+      (tuatara.buffer:kill-buffer b))))
 
 (define-test (buffer undo-place-that-may-be-let-go-of)
   ;; a place that keeps nothing in the history: past the limit it is let go of with what it stood on

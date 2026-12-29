@@ -155,7 +155,7 @@ when given, with the job. Returns the frontend, the editor and the job."
              (false (tuatara.defaults::jobs-quit-query))
              (is equal '("Wait for the saving, stop the rest, then exit?") prompts)
              (is equal (list (format nil "In the background:~%~%  job-runner exit: Saving 0%~%  job-runner exit: ~
-                                          Sorting 0%~%  2 queued~%"))
+                                          Sorting 0%~%  2 queued"))
                  *question-details*)))
       (tuatara.buffer:kill-buffer b))))
 
@@ -576,3 +576,279 @@ returned false, and the rounds done."
            (equal got (list (list :whole number (1+ number)))))))
     (is = 0 broken "~a of ~a results seen half made" broken rounds)
     (true (> rounds 10) "~a rounds" rounds)))
+
+(tuatara.runtime:define-record (filing-job (:include tuatara.runtime:job) (:constructor make-filing-job (buffer)))
+  "A job for the tests that files a report as it ends, as a package's would.")
+
+(tuatara.runtime:define-job-words filing-job :doing "Summing" :description "summing the evidence" :at-exit :finish)
+
+(defun start-filing-job (directory &key (deaf nil))
+  "Start a FILING-JOB that works until it is stopped, then takes a while to file r.txt in DIRECTORY; one DEAF, a cons,
+does not end before its car is true."
+  (tuatara.runtime:start-job-thread
+   (make-filing-job nil)
+   (lambda (job)
+     (declare (ignore job))
+     (let ((report (tuatara:make-sums-report "Filed" *report-outcomes*)))
+       (handler-bind ((serious-condition
+                        (lambda (condition)
+                          (declare (ignore condition))
+                          (loop while (and deaf (not (car deaf))) do (sleep 0.01))
+                          (sleep 1/2)
+                          (tuatara:finish-sums-report report :ending "Stopped" :directory directory :name "r.txt"))))
+         (loop (tuatara.runtime:job-check-stop) (sleep 0.01)))))
+   :name "tuatara test filing"))
+
+(defun forget-reports-not-shown ()
+  "Forget the reports that would be said as the editor ends."
+  (setf (sb-ext:symbol-global-value 'tuatara.defaults::*reports-not-shown*) '()))
+
+(defun said-at-the-end (function)
+  "What the editor says of its ending (SAY-ENDING) while FUNCTION runs, in order; the reports of other tests forgotten
+before, and those of this one after."
+  (let ((said '()))
+    (forget-reports-not-shown)
+    (unwind-protect
+         (with-functions-replaced ((tuatara.defaults::say-ending
+                                    (lambda (control &rest arguments)
+                                      (push (apply #'format nil control arguments) said))))
+           (funcall function))
+      (forget-reports-not-shown))
+    (nreverse said)))
+
+;; Regression: a report being filed was lost, unsaid, when the editor was left.
+(define-test (job-runner leaving-waits-for-a-report)
+  ;; asked about once, stopped only once the exit is certain, and the exit then waits until its report is filed, as not
+  ;; finished; one that does not end is said to be cut short
+  (with-test-directory (dir)
+    (with-editor-session (editor)
+      (let* ((native (tuatara.io:native dir)) (job (start-filing-job native))
+             (tuatara.runtime:*jobs* (list job)) (tuatara.defaults::*job-queue* '()))
+        (with-questions (prompts t)
+          (let ((leave (tuatara.defaults::jobs-quit-query)))
+            (is equal '("Stop it, then exit?") prompts)
+            (true (functionp leave))
+            (false (car (tuatara.runtime:job-cancel job)))
+            (funcall leave)))
+        (true (search "Result:    NOT FINISHED" (file-text (concatenate 'string native "r.txt")))))
+      (let* ((deaf (list nil)) (job (start-filing-job (tuatara.io:native dir) :deaf deaf)))
+        (unwind-protect
+             (let ((said (said-at-the-end
+                          (lambda ()
+                            (is equal (list job) (tuatara.defaults::finish-jobs (list job) :seconds 1/10))
+                            (setf tuatara.defaults::*jobs-not-waited-for* (list job))
+                            (tuatara.defaults::say-jobs-not-waited-for)
+                            (tuatara.defaults::say-jobs-not-waited-for)))))
+               (is = 1 (length said))
+               (true (search "look whether what it was to write down is there: summing the evidence" (first said))))
+          (setf (car deaf) t)
+          (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil)
+          (tuatara.runtime:forget-job job))))))
+
+;; Regression: asked to end by the system while an exit waited for a report, the editor went without it.
+(define-test (job-runner a-signal-while-leaving-waits-for-a-report)
+  ;; the exit being certain, the wait goes on, within the time the system's asking gives; past that it is given up, and
+  ;; said
+  (with-test-directory (dir)
+    (with-editor-session (editor)
+      ;; an editor at work, which gives up what it waits for when asked to end
+      (setf (tuatara.command:editor-running editor) t)
+      (flet ((left (native deaf then)
+               "What is said when the editor is left, asked to end soon after, THEN called with what tells of its end."
+               (let* ((job (start-filing-job native :deaf deaf)) (end (tuatara.defaults::make-editor-end))
+                      (tuatara.defaults::*editor-end* end)
+                      (tuatara.runtime:*jobs* (list job)) (tuatara.defaults::*job-queue* '()))
+                 (unwind-protect
+                      (said-at-the-end
+                       (lambda ()
+                         (with-questions (prompts t)
+                           (let ((leave (tuatara.defaults::jobs-quit-query))
+                                 (asking (sb-thread:make-thread
+                                          (lambda ()
+                                            (sleep 1/5)
+                                            (funcall then end)
+                                            (setf (tuatara.defaults::editor-end-asked end) t)))))
+                             (with-functions-replaced ((tuatara.defaults::guard-leaving (constantly nil)))
+                               (funcall leave))
+                             (true (tuatara.defaults::editor-end-begun end) "it is not taken for one not heard")
+                             (sb-thread:join-thread asking)
+                             (tuatara.defaults::say-jobs-not-waited-for)))))
+                   (when deaf (setf (car deaf) t))
+                   (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil)
+                   (forget-reports-not-shown)))))
+        (let ((native (tuatara.io:native dir)))
+          (is equal '() (left native nil (lambda (end)
+                                           (setf (tuatara.defaults::editor-end-until end)
+                                                 (tuatara.runtime:deadline-in 35)))))
+          (true (search "Result:    NOT FINISHED" (file-text (concatenate 'string native "r.txt"))))
+          ;; 8 seconds of the 40 are left to the rest
+          (let* ((began (get-internal-real-time))
+                 (said (left native (list nil) (lambda (end)
+                                                 (setf (tuatara.defaults::editor-end-until end)
+                                                       (tuatara.runtime:deadline-in 17/2))))))
+            (true (< (tuatara.runtime:seconds-since began) 5))
+            (is = 1 (length said))
+            (true (search "look whether what it was to write down is there: summing the evidence" (first said)))))))))
+
+(defun ended-unasked (native &optional deaf)
+  "What is said when the editor is ended with no one to ask, as its terminal is gone, while a report is made that goes
+to the directory NATIVE, DEAF as START-FILING-JOB takes it."
+  (let* ((job (start-filing-job native :deaf deaf))
+         (tuatara.runtime:*jobs* (list job)) (tuatara.defaults::*job-queue* '())
+         (tuatara.defaults::*editor-end* (tuatara.defaults::make-editor-end))
+         (tuatara.defaults::*changes-answered-for* nil) (tuatara.defaults::*waiting-save-functions* '())
+         (tuatara.defaults::*no-one-to-ask-save-seconds* (if deaf 1 22))
+         (tuatara.defaults::*finishing-seconds* (if deaf 1 5)))
+    (unwind-protect
+         (with-functions-replaced ((tuatara.defaults::guard-leaving (constantly nil))
+                                   (tuatara.defaults::auto-save-at-exit (constantly nil))
+                                   (tuatara.defaults::say-changes-lost (constantly nil))
+                                   (tuatara.defaults::wait-for-copies-deleted (constantly nil)))
+           (said-at-the-end (lambda () (tuatara.defaults::changes-at-exit nil))))
+      (setf (car (tuatara.runtime:job-cancel job)) t)
+      (when deaf (setf (car deaf) t))
+      (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil)
+      (forget-reports-not-shown))))
+
+;; Regression: ended as its terminal went, the editor neither had a report filed nor said that there was none.
+(define-test (job-runner a-report-is-filed-with-no-one-to-ask)
+  (with-test-directory (dir)
+    (with-editor-session (editor)
+      (let* ((native (tuatara.io:native dir)) (said (ended-unasked native)))
+        (true (probe-file (concatenate 'string native "r.txt")))
+        (is = 1 (length said) "~s" said)
+        (true (search "before a report was shown, or signed. Stopped. Filed: no file was looked at; filed as "
+                      (first said))
+              "~s" said))
+      (let ((said (ended-unasked (tuatara.io:native dir) (list nil))))
+        (is = 1 (length said) "~s" said)
+        (true (search "look whether what it was to write down is there: summing the evidence" (first said)))))))
+
+;; Regression: a report that could not be filed as the editor ended was told of nowhere.
+(define-test (job-runner a-report-not-filed-at-the-end-is-said)
+  ;; and one that was shown is not said again
+  (with-test-directory (dir)
+    (with-editor-session (editor)
+      (let* ((native (tuatara.io:native (ensure-directories-exist (merge-pathnames "closed/" dir)))) (said nil))
+        (sb-posix:chmod native #o500)
+        (unwind-protect (setf said (ended-unasked native))
+          (sb-posix:chmod native #o700))
+        (is = 1 (length said) "~s" said)
+        (true (search "; NOT FILED: " (first said)) "~s" said))
+      (is equal '()
+          (said-at-the-end
+           (lambda ()
+             (let ((report (tuatara:finish-sums-report (tuatara:make-sums-report "Shown" *report-outcomes*)
+                                                       :directory (tuatara.io:native dir) :name "s.txt")))
+               (tuatara.buffer:kill-buffer (tuatara:show-sums-report report))
+               (tuatara.defaults::say-reports-not-shown))))))))
+
+(tuatara.runtime:define-record (saving-job (:include tuatara.runtime:job) (:constructor make-saving-job (buffer)))
+  "A job for the tests that is waited for as a save is.")
+
+(tuatara.runtime:define-job-words saving-job :doing "Saving" :description "saving the text" :at-exit :wait)
+
+;; Regression: a save was cut short for the seconds kept for a report, long filed.
+(define-test (job-runner a-save-loses-no-time-to-a-report)
+  ;; ended with no one to ask: the saves are waited for first, for all the time there is, the report told to stop
+  ;; before; then the report, for what is left, 5 seconds at least
+  (with-test-directory (dir)
+    (with-editor-session (editor)
+      (let ((waits '()) (tuatara.defaults::*waiting-save-functions* '()) (tuatara.defaults::*job-queue* '())
+            (tuatara.defaults::*jobs-not-waited-for* '()))
+        (dolist (seconds '(20 0))
+          (let* ((job (start-filing-job (tuatara.io:native dir))) (tuatara.runtime:*jobs* (list job)))
+            (with-functions-replaced ((tuatara.defaults::wait-for-saving
+                                       (lambda (jobs &key seconds)
+                                         (declare (ignore jobs))
+                                         (true (car (tuatara.runtime:job-cancel job)) "told to stop by then")
+                                         (push (list :saves (round seconds)) waits)
+                                         t))
+                                      (tuatara.defaults::finish-jobs
+                                       (lambda (jobs &key seconds)
+                                         (is equal (list job) jobs)
+                                         (push (list :reports (round seconds)) waits)
+                                         '()))
+                                      (tuatara.defaults::wait-for-copies-deleted (constantly nil)))
+              (tuatara.defaults::end-saves-unasked seconds))
+            (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil)))
+        (is equal '((:saves 20) (:reports 20) (:saves 0) (:reports 5)) (reverse waits)))
+      ;; a save of 2 of the 4 seconds there are
+      (let* ((report (start-filing-job (tuatara.io:native dir)))
+             (saved nil)
+             (save (tuatara.runtime:start-job-thread (make-saving-job (tuatara.buffer:make-buffer "text"))
+                                                     (lambda (job) (declare (ignore job)) (sleep 2) (setf saved t))
+                                                     :name "tuatara test saving"))
+             (tuatara.runtime:*jobs* (list save report)) (tuatara.defaults::*job-queue* '())
+             (tuatara.defaults::*waiting-save-functions* '()) (tuatara.defaults::*jobs-not-waited-for* '()))
+        (unwind-protect
+             (with-functions-replaced ((tuatara.defaults::wait-for-copies-deleted (constantly nil)))
+               (is equal '() (said-at-the-end (lambda () (tuatara.defaults::end-saves-unasked 4))))
+               (true saved))
+          (sb-thread:join-thread (tuatara.runtime:job-thread save) :default nil)
+          (sb-thread:join-thread (tuatara.runtime:job-thread report) :default nil)
+          (forget-reports-not-shown)
+          (tuatara.buffer:kill-buffer (tuatara.runtime:job-buffer save)))))))
+
+(define-test (job-runner the-time-of-an-ending)
+  ;; the saves and a report's 5 seconds fit in what an editor asked to end may wait: 35 seconds less the 8 for the rest
+  (let ((tuatara.defaults::*editor-end* (tuatara.defaults::make-editor-end)))
+    (is eq nil (tuatara.defaults::end-seconds-left))
+    (setf (tuatara.defaults::editor-end-until tuatara.defaults::*editor-end*) (tuatara.runtime:deadline-in 35))
+    (is = 27 (round (tuatara.defaults::end-seconds-left)))
+    (is = 5 tuatara.defaults::*finishing-seconds*)
+    (true (<= (+ tuatara.defaults::*no-one-to-ask-save-seconds* tuatara.defaults::*finishing-seconds*) 27))))
+
+;; Regression: a report filed after its wait was given up was said not to be there, and beside that to be filed.
+(define-test (job-runner given-up-and-filed-all-the-same)
+  (with-test-directory (dir)
+    (with-editor-session (editor)
+      (let* ((deaf (list nil)) (job (start-filing-job (tuatara.io:native dir) :deaf deaf))
+             (tuatara.runtime:*jobs* (list job)) (tuatara.defaults::*job-queue* '())
+             (tuatara.defaults::*waiting-save-functions* '()) (tuatara.defaults::*jobs-not-waited-for* '())
+             (tuatara.defaults::*finishing-seconds* 1/10) (tuatara.defaults::*editor-end* nil)
+             (said (with-functions-replaced ((tuatara.defaults::auto-save-at-exit (constantly nil))
+                                             (tuatara.defaults::wait-for-copies-deleted (constantly nil)))
+                     (said-at-the-end
+                      (lambda ()
+                        (tuatara.defaults::end-saves-unasked 0)
+                        (true (tuatara.runtime:job-running-p job) "given up")
+                        (setf (car deaf) t)
+                        (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil)
+                        (tuatara.defaults::changes-at-exit nil))))))
+        (is = 1 (length said) "~s" said)
+        (true (search "; filed as " (first said)) "~s" said)))))
+
+;; Regression: left while a report never ended, a daemon whose client's terminal went waited on for ever.
+(define-test (job-runner nobody-there-to-stop-the-waiting)
+  ;; the terminal gone, or tuatara --stop: the editor is given the time to end by that a signal gives
+  (with-test-directory (dir)
+    (with-editor-session (editor)
+      (setf (tuatara.command:editor-running editor) t)
+      (dolist (stop-asked '(nil t))
+        (let* ((deaf (list nil)) (job (start-filing-job (tuatara.io:native dir) :deaf deaf))
+               (tuatara.runtime:*jobs* (list job)) (tuatara.defaults::*job-queue* '())
+               (tuatara.defaults::*jobs-not-waited-for* '()) (tuatara.defaults::*daemon* t)
+               (tuatara.defaults::*editor-end* (tuatara.defaults::make-editor-end))
+               ;; the test ends whatever becomes of the waiting
+               (late (sb-thread:make-thread (lambda ()
+                                              (loop repeat 80 until (car deaf) do (sleep 1/10))
+                                              (setf (car deaf) t)))))
+          (unwind-protect
+               (with-functions-replaced ((tuatara.defaults::daemon-stop-waits-p (constantly stop-asked))
+                                         (tuatara.defaults::guard-leaving
+                                          (lambda (end &rest rest)
+                                            (declare (ignore rest))
+                                            (unless (tuatara.defaults::editor-end-until end)
+                                              (setf (tuatara.defaults::editor-end-until end)
+                                                    (tuatara.runtime:deadline-in 9))))))
+                 (with-questions (prompts t)
+                   (let ((leave (tuatara.defaults::jobs-quit-query)))
+                     (unless stop-asked
+                       (push (tuatara.frontend:make-event :detached) (tuatara.command:editor-deferred editor)))
+                     (funcall leave)))
+                 (is equal (list job) tuatara.defaults::*jobs-not-waited-for* "asked to stop: ~a" stop-asked))
+            (setf (car deaf) t (tuatara.command:editor-deferred editor) '())
+            (sb-thread:join-thread late)
+            (sb-thread:join-thread (tuatara.runtime:job-thread job) :default nil)
+            (forget-reports-not-shown)))))))

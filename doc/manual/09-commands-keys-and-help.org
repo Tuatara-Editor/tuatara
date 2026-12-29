@@ -318,7 +318,9 @@ In a Lisp buffer it offers the name at the cursor first.
 you ask what a setting is for and what it is now. Press ~C-h v~, type
 =*fill-column*= and ~RET~, and the help gives the value, 80 as Tuatara comes,
 and what it is for. A very long value, such as a list of hundreds of items, is
-cut after a few thousand characters, and says so. For a setting, a line of its
+cut after a few thousand characters, and says so. A variable that holds a
+password or a key can be marked secret: the help then says only whether it is
+set. For a setting, a line of its
 own says which values it takes: =t, nil= for one that is on or off, the words
 it understands, or a kind of value such as a whole number or text. The
 description below it says what each value does.
@@ -476,8 +478,9 @@ feature needs, and is nothing to worry about. Further down, a table has a row
 for each language, with a tick when its colours, indentation and selections
 work, and then the major modes and the files they take. In a window, the
 report also measures how quickly each way of drawing is on your machine and
-which is faster. In a window of a daemon's client it is measured where the
-client runs.
+which is faster. In a window of a daemon's client it is measured too, unless
+the daemon is on another machine: each measuring opens a window on your
+desktop, which an editor elsewhere may not do, and the report says so.
 
 In the report ~r~ checks again and ~q~ closes it. Run it first when something
 does not work, and send it with a report of a fault.

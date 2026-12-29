@@ -817,6 +817,9 @@ reads none there."
     ("links and notes" "\\href{https://example.org/MARK}{MARK} \\url{https://example.org/MARK} a\\footnote{MARK \\emph{MARK}}")
     ("an environment not known" "\\begin{keabox}~MARK~\\end{keabox}")
     ("an environment never ended" "\\begin{center} MARK")
+    ("a list of a command's own items" "\\begin{itemize}\\keaitem{MARK}\\end{itemize}~\\begin{enumerate} MARK \\item MARK\\end{enumerate}")
+    ("words above, below and quoted" "a\\textsuperscript{MARK} a\\textsubscript{MARK} \\enquote{MARK \\enquote{MARK}}")
+    ("words beside marked ones" "\\textbf{MARK }MARK \\'{\\emph{MARK}} \\~{}MARK \\^{}MARK \\verb|MARK")
     ("coloured words" "\\textcolor{red}{MARK} \\colorbox{red}{MARK}")
     ("a group never closed" "\\textbf{MARK MARK"))
   "The ways a LaTeX document can hold words, each (NAME LATEX), ~ a line's end.")
@@ -854,6 +857,150 @@ reads none there."
     (is equal '("what stands in square brackets after these left out of the note: keacommand (1), section (1)")
         (says "\\section[Short]{Long} \\keacommand[moa]{kea} \\keacommand[2]{kea}"))
     (is equal '() (says "\\textbf{kea} moa"))))
+
+(define-test (foreign-words latex-words-between-columns-are-said)
+  ;; what a table sets between its columns is counted when it shows something, looks alone are not
+  (flet ((says (columns) (rest (latex-import-says (format nil "\\begin{tabular}{~a}a & b\\end{tabular}" columns)))))
+    (dolist (columns '("l@{ : }r" "l@{.}r" ">{No.~}lr" "l<{ kr}r" "l!{\\textbf{kea}}r" "l@{\\,\\%}r" "l@{\\textendash}r"
+                       "*{2}{l@{ kea}}" "l@{\\hspace{1cm}kea}r" "l @ {kea}r" "lD{.}{kea}{2}" "D {.} {,} {2}l"))
+      (is equal '("what these set between the columns left out of the note: tabular (1)") (says columns) "~a" columns))
+    (is equal '("what these set between the columns left out of the note: tabular (2)") (says "@{a}l@{b}r@{}"))
+    (dolist (columns '("@{}lr@{}" "l@{\\hspace{1cm}}r" ">{\\raggedright\\arraybackslash}p{3cm}r" "l@{\\extracolsep{\\fill}}r"
+                       ">{\\hsize=.5\\hsize}lr" "l!{\\vrule width 1pt}r" ">{\\columncolor{red}}lr" "l@{\\hskip 1em}r"
+                       ">{\\centering\\let\\newline\\\\\\arraybackslash\\hspace{0pt}}lr" "l@" "l@{ ~ }r"
+                       "lD{.}{}{2}" "lDr" "lD{.}"))
+      (is equal '() (says columns) "~a" columns)))
+  (is equal '("what these set between the columns left out of the note: multicolumn (1), tabularx (1)")
+      (rest (latex-import-says "\\begin{tabularx}{9cm}{l@{ kea }r}a & \\multicolumn{1}{l@{ moa}}{b}\\end{tabularx}"))))
+
+(define-test (foreign-words latex-gaps-keep-words-apart)
+  ;; a command of space parts the words it stands between, one of no width or less does not
+  (loop for (latex note) in '(("Kea\\hfill{}Moa" "Kea Moa") ("Kea\\hfill Moa" "Kea Moa") ("Kea \\hfill{} Moa" "Kea  Moa")
+                              ("Kea\\hspace{1cm}Moa" "Kea Moa") ("Kea\\hspace*{.5em}Moa" "Kea Moa")
+                              ("Kea\\hspace{0pt}Moa" "KeaMoa") ("Kea\\hspace{-1em}Moa" "KeaMoa")
+                              ("Kea\\hspace{0.5em}Moa" "Kea Moa") ("Kea\\hspace{1cm}" "Kea")
+                              ("Kea\\hskip1em{}Moa" "Kea Moa") ("Kea\\dotfill{}5" "Kea 5") ("Kea\\hrulefill{}Moa" "Kea Moa"))
+        do (is string= note (latex-note-of latex) "~a" latex)))
+
+(define-test (foreign-words latex-tab-stops-are-no-accents)
+  ;; in a tabbing environment \\= and its like go to a tab stop, and an accent is written \\a=
+  (flet ((note (inside) (cl-ppcre:regex-replace-all "\\s+" (latex-note-of (format nil "\\begin{tabbing}~a\\end{tabbing}" inside)) " ")))
+    (loop for (latex note) in '(("Kea\\=one\\=two" "Kea one two") ("Kea\\>one" "Kea one") ("Kea\\'one\\`end" "Kea one end")
+                                ("\\+Kea\\<\\-one" "Keaone") ("K\\a'ea \\a={o}\\a`{\\i}" "Kéa ōì"))
+          do (is string= note (string-trim " " (note latex)) "~a" latex))
+    (is equal '() (rest (latex-import-says "\\begin{tabbing}Kea\\=one\\end{tabbing}"))))
+  (is string= "ōne" (latex-note-of "\\=one")))
+
+(define-test (foreign-words latex-characters-come-out-of-their-commands)
+  ;; each command that writes a letter, ended by a blank, by an empty group and by a line's end
+  (loop for (name . letter) in tuatara.defaults::*latex-letter-commands*
+        do (dolist (ending '(" " "{}" "{} " "~"))
+             (is string= (format nil "Ma~a~:[~; ~]nn" letter (string= ending "{} "))
+                 (latex-note-of (substitute #\Newline #\~ (format nil "Ma\\~a~ann" name ending)))
+                 "\\~a~a" name ending)))
+  (loop for (latex note) in '(("Gro\\ss{}mann, Stra\\ss e" "Großmann, Straße") ("S\\o ren \\AE rial" "Søren Ærial")
+                              ("a \\textbackslash{} b \\textbackslash" "a \\​ b \\​")
+                              ("a \\textendash{} b\\textemdash c" "a – b—c") ("a\\textbar{}\\textless{}\\textgreater" "a|<>")
+                              ("\\EUR{5} \\euro 5 \\texteuro{}5" "€5 €5 €5") ("\\S 4 \\P{} 5 \\S*" "§4 ¶ 5 §*")
+                              ("a\\textasciitilde{}b \\~{}c \\^{}d" "a~b ~c ^d") ("\\textquotesingle\\textquotesingle" "''")
+                              ("a\\quad b\\qquad{}c" "a b c") ("shelf\\/ful, NASA\\@. x\\!y" "shelfful, NASA. xy")
+                              ("-\\/- a\\ b" "-- a b") ("one\\ldots{} two\\dots" "one… two…")
+                              ("\\dag \\ddag{} \\copyright 2026 10\\textdegree C" "†‡ ©2026 10°C")
+                              ("\\rightarrow{} \\alpha" "→ α") ("a\\ss
+
+b" "aß
+
+b"))
+        do (is string= note (latex-note-of latex) "~a" latex))
+  ;; one that is not known is told in both forms
+  (dolist (form '("\\keaname{}" "\\keaname " "\\keaname{ }" "\\keaname\\ "))
+    (is equal '("commands left out of the note with their words: keaname (1)")
+        (rest (latex-import-says (format nil "We at ~a agree." form))) "~a" form))
+  (is equal '() (rest (latex-import-says "Gro\\ss{}mann \\ss \\S{} \\textbackslash{} \\mbox{} \\~{}"))))
+
+(define-test (foreign-words latex-accents)
+  (loop for (latex note) in '(("\\k{a}\\k e \\d{u} \\b{o} \\t{oo} \\h{a}" "ąę ụ o̱ o͡o ả")
+                              ("\\'{\\i} \\'\\i \\\"{\\i} \\v{\\j} \\u\\i" "í íï ǰ ĭ") ("\\'{\\ae} \\'{\\^e} \\'{\\^{e}}" "ǽ ế ế")
+                              ("\\'{ab} \\H{o}s \\.I \\r a" "áb ős İ å") ("\\c{c}\\c c\\v{s}" "ççš")
+                              ("\\'{\\emph{ab}}" "/ab/"))
+        do (is string= note (latex-note-of latex) "~a" latex))
+  (is equal '("commands left out of the note with their words: ' (1)") (rest (latex-import-says "\\'{\\emph{ab}}")))
+  ;; accents over accents without end, and groups never closed, are read to their end
+  (dolist (piece '("\\'" "\\'{" "\\c " "\\'{\\"))
+    (true (stringp (latex-note-of (apply #'concatenate 'string (make-list 3000 :initial-element piece)))))))
+
+(define-test (foreign-words latex-long-lines-and-options-take-time-in-step)
+  ;; a line of many \verb, and the options of a list as long as the file, are read in time that grows with their length,
+  ;; not with its square, and a stop of the job is looked for meanwhile
+  (flet ((many (text n) (with-output-to-string (out) (loop repeat n do (write-string text out))))
+         (in-step (what work size)
+           (multiple-value-bind (in-step-p seconds) (time-in-step-p work size) (true in-step-p "~a: ~a" what seconds))))
+    (dolist (piece '("\\verb|a| " "\\verb"))
+      (in-step piece
+               (lambda (n) (let ((text (many piece n))) (lambda () (tuatara.defaults::latex-document-end text 0))))
+               20000))
+    (dolist (option (list "a" "1" " " "a " "nosep "))
+      (in-step (format nil "[~a...,b=]" option)
+               (lambda (n)
+                 (let ((option (format nil "~a,b=" (many option n))))
+                   (lambda () (cl-ppcre:scan tuatara.defaults::*latex-list-label* option))))
+               4000)))
+  (let ((text (format nil "~{~a~}" (make-list 100 :initial-element "\\verb|a| "))))
+    (true (<= 100 (nth-value 1 (counting-calls (tuatara.runtime:job-check-stop)
+                                 (tuatara.defaults::latex-document-end text 0))))))
+  (is equal '(nil t t t nil nil nil t t)
+      (mapcar (lambda (option) (and (cl-ppcre:scan tuatara.defaults::*latex-list-label* option) t))
+              '("nosep" "Step 1:" "label=(a)" "(a)" "leftmargin=2cm" " resume " "1." "a,b" "nosep, before=Kea")))
+  (is equal '(t t t t nil nil nil)
+      (mapcar (lambda (option) (and (cl-ppcre:scan tuatara.defaults::*latex-list-label* option) t))
+              '("Step, start=2" "(a), nosep" "leftmargin=2cm, first=Kea" "ref=Kea" "1., leftmargin=2cm"
+                "nosep, left=0pt" "=, a")))
+  (is equal '(6 nil 22 15)
+      (mapcar (lambda (text) (tuatara.defaults::latex-document-end (substitute #\Newline #\~ text) 0))
+              '("Kea ~~\\end{document}" "Kea" "\\verb|\\end{document}| \\end{document}" "\\verb|a~\\verb*~\\end{document}"))))
+
+(define-test (foreign-words latex-words-in-a-later-group)
+  ;; commands whose words stand after a place, a width, a language or colours, and words above the line at a line's start
+  (loop for (latex note) in '(("\\hyperlink{sec}{Kea \\emph{moa}}" "Kea /moa/") ("\\parbox[t]{3cm}{Kea}" "Kea")
+                              ("\\raisebox{1ex}[0pt][0pt]{Kea}" "Kea") ("\\foreignlanguage{french}{Kea}" "Kea")
+                              ("\\fcolorbox{red}{white}{Kea}" "Kea")
+                              ("\\textsuperscript{1}Kea" "1Kea") ("a, \\textsuperscript{1}Kea" "a, 1Kea")
+                              ("Kea\\textsuperscript{1}" "Kea^{1}") ("(\\textsuperscript{1})" "(^{1})")
+                              ("\\noindent\\textsuperscript{1}Kea" "1Kea") ("\\hspace{1cm}\\textsuperscript{1}Kea" "1Kea")
+                              ("\\emph{Kea}\\textsubscript{1}" "/Kea/​_{1}"))
+        do (is string= note (latex-note-of latex) "~a" latex))
+  (is equal (format nil "a\\\\~%2Kea") (latex-note-of "a\\\\[1ex]\\textsuperscript{2}Kea")))
+
+(define-test (foreign-words latex-words-of-commands-are-said)
+  ;; what a command or an environment writes itself is not in the note, though the words given to it are
+  (flet ((says (body) (rest (latex-import-says body))))
+    (is equal '("commands and environments the note has only the words given to: ref (2), theorem (1)")
+        (says "\\ref{a} \\ref{b} \\begin{theorem}Kea\\end{theorem} \\begin{center}\\textrm{moa}\\end{center}"))
+    (is equal '("what stands in square brackets after these left out of the note: enumerate (1), includegraphics (1)")
+        (says "\\begin{enumerate}[Step 1]\\item a\\end{enumerate}\\begin{itemize}[nosep]\\item b\\end{itemize}\\includegraphics[alt=Kea]{x}"))
+    (is equal '("what stands in square brackets after these left out of the note: \\\\ (1)")
+        (mapcar (lambda (said) (remove (char tuatara.defaults::*org-zero-width-space* 0) said)) (says "a \\\\[2pt] b \\\\[Kea] c")))
+    (is equal '("commands left out of the note with their words: verb (1)") (says "\\verb|kea"))
+    (is equal '("1 command of looks and places left out of the note") (says "\\parskip 3pt plus 1pt kea"))
+    (is equal '("commands left out of the note with their words: textcolor (1)") (says "\\textcolor{red} kea"))))
+
+(define-test (foreign-words latex-words-beside-marks-stay-apart)
+  (let ((space tuatara.defaults::*org-zero-width-space*))
+    (loop for (latex note) in `(("\\textbf{Name: }Kea" "*Name:* Kea") ("a\\emph{ b}" "a /b/")
+                                ("\\textbf{a }\\emph{b}" ,(format nil "*a* ~a/b/" space))
+                                ("\\textbf{a}\\emph{b}" ,(format nil "*a*~a/b/" space))
+                                ("10\\textsuperscript{5} m H\\textsubscript{2}O" "10^{5} m H_{2}O")
+                                ("\\enquote{Kea} \\enquote*{Moa}" "“Kea” “Moa”")
+                                ("\\href{https://example.org/}{} \\href{https://example.org/}"
+                                 "[[https://example.org/][https://example.org/]] [[https://example.org/][https://example.org/]]")
+                                ("\\begin{itemize}\\itemsep0pt \\item a\\end{itemize}" "- a"))
+          do (is string= note (latex-note-of latex) "~a" latex))))
+
+(define-test (foreign-words latex-documents-end-where-they-end)
+  ;; an \end{document} the text shows is not the document's
+  (dolist (shown (list "\\verb|\\end{document}|" (format nil "\\begin{verbatim}~%\\end{document}~%\\end{verbatim}")))
+    (true (search "after it" (latex-imported-note (format nil "\\section{Kea}~%~a~%after it" shown))) "~a" shown))
+  (true (search "kea" (latex-imported-note (format nil "\\section{Moa}~%\\begin{verbatim} kea")))))
 
 (define-test (foreign-words latex-formulas-with-marks-stay-words)
   ;; $ [[..]] $ is no formula to Org for its blanks: the link in it would be one
@@ -989,11 +1136,76 @@ reads none there."
     ;; one cut in two by a group or a command that writes nothing
     (dolist (mark (append marks '("[cite/t:@forged]")))
       (loop for at from 1 below (length mark)
-            do (dolist (between '("{}" "\\relax{}" "\\-"))
+            do (dolist (between '("{}" "\\relax{}" "\\-" "\\/"))
                  (let ((latex (format nil "~a~a~a" (subseq mark 0 at) between (subseq mark at))))
                    (is equal '() (marks-made (latex-note-of latex) '()) "~a" latex)))))))
 
 ;;; Fonts, places in a sheet, and characters that hide
+
+(defun xlsx-sheet-note (cells &optional (after ""))
+  "The note of an Excel workbook of one sheet of CELLS, rows as XML, with AFTER them."
+  (xlsx-words-note (format nil "~a</sheetData>~a<sheetData>" cells after)))
+
+(define-test (foreign-words covered-cells-are-said-to-be-hidden)
+  ;; a cell another is joined over does not show its words, in whatever kind of file
+  (note-holds (odf-test-note "spreadsheet" "<table:table table:name='A'><table:table-row><table:table-cell table:number-columns-spanned='2'><text:p>kea</text:p></table:table-cell><table:covered-table-cell><text:p>moa</text:p></table:covered-table-cell><table:covered-table-cell/></table:table-row></table:table>")
+              "| kea | [hidden: moa] |")
+  (note-holds (docx-test-note (docx-test-body "<w:tbl><w:tr><w:tc><w:tcPr><w:vMerge w:val=\"restart\"/></w:tcPr><w:p><w:r><w:t>kea</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p><w:r><w:t>moa</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"))
+              "| kea |" "| [hidden: moa] |")
+  ;; in Word, only under a cell of a merge: one that goes on with none above it covers nothing
+  (flet ((note (&rest rows)
+           (docx-test-note
+            (docx-test-body
+             (format nil "<w:tbl>~{<w:tr>~{<w:tc><w:tcPr>~a</w:tcPr><w:p><w:r><w:t>~a</w:t></w:r></w:p></w:tc>~}</w:tr>~}</w:tbl>" rows)))))
+    (let ((goes-on "<w:vMerge/>") (begins "<w:vMerge w:val='restart'/>") (wide "<w:gridSpan w:val='2'/>"))
+      (note-holds (note (list goes-on "kea" "" "moa")) "| kea | moa |")
+      (note-holds (note (list "" "kea" begins "moa") (list goes-on "weka" goes-on "tui")) "| weka | [hidden: tui] |")
+      (note-holds (note (list wide "kea" begins "moa") (list "" "weka" "" "kiwi" goes-on "tui")) "| weka | kiwi | [hidden: tui] |")
+      (note-holds (note (list goes-on "kea") (list goes-on "moa") (list "" "tui")) "| kea |" "| [hidden: moa] |" "| tui |")
+      ;; and in a table within a cell
+      (flet ((cell (merge words) (format nil "<w:tc><w:tcPr>~a</w:tcPr>~a</w:tc>" merge words))
+             (words (text) (format nil "<w:p><w:r><w:t>~a</w:t></w:r></w:p>" text)))
+        (note-holds (docx-test-note
+                     (docx-test-body
+                      (format nil "<w:tbl><w:tr>~a</w:tr></w:tbl>"
+                              (cell "" (format nil "~a<w:tbl><w:tr>~a~a</w:tr><w:tr>~a~a</w:tr></w:tbl>~a" (words "one")
+                                               (cell begins (words "kea")) (cell "" (words "moa"))
+                                               (cell goes-on (words "tui")) (cell "" (words "weka")) (words "two"))))))
+                    "kea moa [hidden: tui] weka two"))))
+  (note-holds (pptx-words-note '("<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr><a:tc gridSpan='2'><a:txBody><a:p><a:r><a:t>kea</a:t></a:r></a:p></a:txBody></a:tc><a:tc hMerge='1'><a:txBody><a:p><a:r><a:t>moa</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>"))
+              "| kea | [hidden: moa] |")
+  ;; a workbook's merged cells come after its cells, in any order, one over another, some of them none
+  (let ((cells "<row r='2'><c r='B2'><v>3</v></c><c r='A2'><v>2</v></c><c r='C2'><v>4</v></c></row><row r='1'><c r='A1'><v>1</v></c><c r='B1'><f>1+1</f></c></row>"))
+    (flet ((note (&rest ranges) (xlsx-sheet-note cells (format nil "<mergeCells>~{<mergeCell ref='~a'/>~}</mergeCells>" ranges))))
+      (note-holds (note "A1:B2" "A1:B2" "kea" "" "C2" "ZZZZ1:A1" "B2:A1")
+                  "| 2 | [hidden: 2] | [hidden: 3] | 4 |" "| 1 | 1 |  |")
+      (note-holds (note "A1:XFD1048576") "| 2 | [hidden: 2] | [hidden: 3] | [hidden: 4] |")
+      (note-holds (note "B2:C2") "| 2 | 2 | 3 | [hidden: 4] |")
+      (false (search "| [hidden: " (note "D4:E9" "A1:A1")))
+      ;; more than there is time for are told of
+      (let ((tuatara.defaults::*sheet-cover-work* 3))
+        (note-holds (note "A1:C2" "A1:C2" "A1:C2") "2 more merged cells not looked at"))))
+  (true (< (nth-value 1 (measuring (xlsx-sheet-note
+                                    (format nil "~{<row r='~d'><c><v>1</v></c><c><v>2</v></c></row>~}" (loop for n from 1 to 2000 collect n))
+                                    (format nil "<mergeCells>~{<mergeCell ref='~a'/>~}</mergeCells>"
+                                            (make-list 20000 :initial-element "A1:B2000")))))
+           20)))
+
+(define-test (foreign-words words-parted-by-a-placed-tab-stay-apart)
+  (let ((body "<w:p><w:r><w:t>kea</w:t><w:ptab w:relativeTo=\"margin\" w:alignment=\"right\"/><w:t>moa</w:t></w:r><w:ins w:author=\"a\"><w:r><w:t>one</w:t><w:ptab/><w:t>two</w:t></w:r></w:ins></w:p>"))
+    (note-holds (docx-test-note (docx-test-body body)) (format nil "kea~cmoa" #\Tab) "one[tab]two")))
+
+(define-test (foreign-words described-by-very-many-words-is-read)
+  ;; on a thread with a stack of the usual size: a word for each argument of a call would not fit there
+  (flet ((note (body)
+           (sb-thread:join-thread
+            (sb-thread:make-thread (lambda () (docx-test-note (docx-test-body (format nil "<w:p><w:r><w:t>kea</w:t>~a</w:r></w:p>" body))))))))
+    (let ((names (with-output-to-string (s) (dotimes (i 300000) (format s "<w:name w:val=\"n~d\"/>" i))))
+          (links (with-output-to-string (s) (dotimes (i 300000) (format s "<a:hlinkClick tooltip=\"t~d\"/>" i)))))
+      (note-holds (note (format nil "<w:fldChar w:fldCharType=\"begin\"><w:ffData>~a</w:ffData></w:fldChar>" names))
+                  "kea" "[form field: n0; n1;")
+      (note-holds (note (format nil "<w:drawing><wp:inline><wp:docPr id=\"1\" name=\"x\" descr=\"moa\">~a</wp:docPr></wp:inline></w:drawing>" links))
+                  "kea" "moa; t0; t1"))))
 
 (define-test (foreign-words word-documents-with-a-table-of-fonts-open)
   ;; every document Word writes has one: a font missing here is shown with the one it says stands in for it

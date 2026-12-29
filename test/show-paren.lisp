@@ -97,7 +97,7 @@ comments count for nothing; M-x show-matching-bracket-mode switches it.")
       (let* ((f (fresh-start (format nil "M-x ~a RET o ~a" (key-string "show-matching-bracket-mode") (key-string "(a)"))
                              :width 80))
              (row (row-showing f "(a)")))
-        (true (showing f "Matching brackets not shown"))
+        (true (showing f "Matching brackets off"))
         (false (member :paren-match (faces-at f row 0)))))))
 
 (define-test (show-paren brackets-inside-a-node)

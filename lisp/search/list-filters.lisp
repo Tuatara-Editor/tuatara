@@ -179,20 +179,24 @@ O(filters)."
 (defun filters-over (filtering)
   "The matches of FILTERING's filters that run from one entry or record into the
 next (SEARCH-FILTER-OVER), together, or NIL. O(filters)."
-  (let ((overs (remove nil (mapcar #'search-filter-over (search-filter-chain filtering)))))
-    (and overs (cons (reduce #'+ overs :key #'car)
-                     (and (list-filtering-lines filtering) (reduce #'min overs :key #'cdr))))))
+  (let ((over (reduce #'overs-together (search-filter-chain filtering) :key #'search-filter-over :initial-value nil)))
+    ;; where one starts in a list's text is no place in the buffer
+    (if (list-filtering-lines filtering) over (and over (list (car over))))))
 
 (defun filters-noun (filtering)
   "What one of the things FILTERING narrows is called: a record or an entry."
   (if (list-filtering-lines filtering) "record" "entry"))
 
-(defun over-ends-words (over noun)
-  "Words saying how many matches OVER, a cons whose car is their number
-\(LINES-FOUND), run over a NOUN's end, a line's or a record's: 3 matches run over
-a line's end."
-  (format nil "~:d match~:*~[es run~; runs~:;es run~] over ~:[a~;an~] ~a's end"
-          (car over) (find (char noun 0) "aeiou") noun))
+(defun over-ends-words (over noun &optional buffer)
+  "Words saying how many matches OVER, as LINES-FOUND gives them, run over a
+NOUN's end, a line's or a record's: 3 matches run over a line's end, the first on
+line 12. The line is that of the first in the text of BUFFER, left out without
+BUFFER, where OVER does not have it, and while the lines are not counted, which
+is not waited for."
+  (format nil "~:d match~:*~[es run~; runs~:;es run~] over ~:[a~;an~] ~a's end~@[, the first on line ~:d~]"
+          (car over) (find (char noun 0) "aeiou") noun
+          (and buffer (cdr over) (tuatara.buffer:buffer-indexed-p buffer)
+               (user-count-number (tuatara.text:byte->line (tuatara.buffer:buffer-text buffer) (cdr over)) :line))))
 
 (defun filters-over-words (buffer filtering)
   "What is said of the matches of BUFFER's filters, FILTERING's, that run over
@@ -200,12 +204,9 @@ the end of a record or entry, both of which they take; NIL when none does. For a
 file of records the line the first starts on is named."
   (let ((over (filters-over filtering)))
     (and over
-         (format nil "~a~@[, the first on line ~:d~]" (over-ends-words over (filters-noun filtering))
-                 ;; the text the filters were worked out for, whose lines are counted by now
-                 (and (cdr over) (tuatara.buffer:buffer-indexed-p buffer)
-                      (text-unchanged-since (list-filtering-source filtering) buffer)
-                      (user-count-number (tuatara.text:byte->line (tuatara.buffer:buffer-text buffer) (cdr over))
-                                         :line))))))
+         (over-ends-words over (filters-noun filtering)
+                          ;; while its text is the one the filters were worked out for
+                          (and (cdr over) (text-unchanged-since (list-filtering-source filtering) buffer) buffer)))))
 
 (defun filter-count-words (filtering total)
   "What FILTERING's filters leave of TOTAL entries or records (NIL while not
@@ -345,6 +346,14 @@ records they were (FILTERS-HIDE-LINES-P)."
         (tuatara.display:hide-ranges buffer nil)
         (setf *buffers-filtered-by-lines* (remove buffer *buffers-filtered-by-lines*)
               (tuatara.buffer:buffer-local buffer 'list-filtering) nil)))))
+
+(defmethod mode-exit :before ((mode fundamental-mode) buffer)
+  "A file of records leaving its mode: its search filters, its header lock and
+what \\[list-toggle-header] said of its first line are let go."
+  (when (filters-hide-lines-p mode buffer)
+    (set-header-lock buffer nil)
+    (drop-search-filters buffer)
+    (setf (tuatara.buffer:buffer-local buffer :list-header) :mode)))
 
 (defun list-filters-on-p (buffer)
   "True when search filters narrow BUFFER, a list: it is then made with the

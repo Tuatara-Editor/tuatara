@@ -97,6 +97,34 @@ image_stale() {
     [ -n "$(find "$1/syntax" "$1/data" "$1/tools/build-image.lisp" "$1/tools/build-image.sh" -type f -newer "$image" \
               -print -quit)" ]
 }
+# found_name_in_files NAME PATTERN GREP-OPTION...: true, and where on the error output, when a line of the files in
+# readable, a list the caller has, holds PATTERN, which stands for NAME, as grep given the options looks for it, or
+# when one cannot be read
+found_name_in_files() {
+  local name="$1" pattern="$2" file count line lines status found=1
+  shift 2
+  # FILE:COUNT for each file, from as many greps as the system's limit on a command line needs (no name is
+  # missed for a colon in a file's name: the count is after the last one); a grep that fails, as one that
+  # could not be started would, is a file that cannot be read
+  status=0
+  lines="$(printf '%s\0' "${readable[@]}" |
+           xargs -0 -r sh -c 'grep -a -c -H "$@"; [ $? -le 1 ]' sh "$@" -- "$pattern")" || status=$?
+  if [ "$status" != 0 ]; then
+    echo "the files could not all be read to look for $name" >&2; found=0
+  fi
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    file="${line%:*}"; count="${line##*:}"
+    [ "$count" != 0 ] || continue
+    echo "$file names $name on $count lines, at:" >&2
+    grep -a -o -b "$@" -- "$pattern" "$file" | head -n 10 | while IFS=: read -r at _; do
+      echo "  $at: $(dd if="$file" bs=1 skip=$((at > 40 ? at - 40 : 0)) count=120 status=none |
+                     tr -c '[:print:]' '.')" >&2
+    done
+    found=0
+  done <<<"$lines"
+  return $found
+}
 # names_this_machine FILE...: true, and where (the lines, and the octet each is
 # found at with the text around it), when a FILE names this machine's home directory ($HOME,
 # or the directory it leads to), the account's name ($USER) or the machine's
@@ -109,7 +137,7 @@ image_stale() {
 # before a colon (program:work, as ssh and scp take it). Names under three
 # characters, and localhost, are not looked for.
 names_this_machine() {
-  local home real user name found=1 match pattern file count line lines status readable=() looked=" "
+  local home real user name found=1 match pattern file readable=() looked=" "
   [ $# -gt 0 ] || return 1
   home="${HOME%/}"; real="$(realpath -m "$home")"; user="${USER:-$(id -un)}"
   for file in "$@"; do
@@ -132,26 +160,12 @@ names_this_machine() {
         match=(-E); pattern="(@|//)$name([^[:alnum:]_]|\$)|(^|[^[:alnum:]_.-])$name:"
       fi
     fi
-    # FILE:COUNT for each file, from as many greps as the system's limit on a command line needs (no name is
-    # missed for a colon in a file's name: the count is after the last one); a grep that fails, as one that
-    # could not be started would, is a file that cannot be read
-    status=0
-    lines="$(printf '%s\0' "${readable[@]}" |
-             xargs -0 -r sh -c 'grep -a -c -H "$@"; [ $? -le 1 ]' sh "${match[@]}" -- "$pattern")" || status=$?
-    if [ "$status" != 0 ]; then
-      echo "the files could not all be read to look for $name" >&2; found=0
+    found_name_in_files "$name" "$pattern" "${match[@]}" && found=0
+    # the home directory and the account again as SBCL keeps text not of its base characters, 32 bits to each
+    if [ "$name" = "$home" ] || [ "$name" = "$real" ] || [ "$name" = "$user" ]; then
+      pattern="$(printf %s "$name" | iconv -t UTF-32LE | od -An -v -tx1 | tr -d '\n' | sed 's/ /\\x/g')"
+      LC_ALL=C found_name_in_files "$name" "$pattern" -P && found=0
     fi
-    while IFS= read -r line; do
-      [ -n "$line" ] || continue
-      file="${line%:*}"; count="${line##*:}"
-      [ "$count" != 0 ] || continue
-      echo "$file names $name on $count lines, at:" >&2
-      grep -a -o -b "${match[@]}" -- "$pattern" "$file" | head -n 10 | while IFS=: read -r at _; do
-        echo "  $at: $(dd if="$file" bs=1 skip=$((at > 40 ? at - 40 : 0)) count=120 status=none |
-                       tr -c '[:print:]' '.')" >&2
-      done
-      found=0
-    done <<<"$lines"
   done
   return $found
 }

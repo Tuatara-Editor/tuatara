@@ -37,6 +37,15 @@ time ran out first."
   "The seconds since TIME, in internal time units, as a ratio."
   (/ (- (get-internal-real-time) time) internal-time-units-per-second))
 
+(defun waited-microseconds ()
+  "The microseconds this thread has spent waiting since the system started, for
+anything but its own computing: a lock, another thread, a program, the disk, a
+key. Only the difference of two readings means something. Makes no garbage."
+  (flet ((microseconds (clock)
+           (multiple-value-bind (seconds nanoseconds) (sb-unix:clock-gettime clock)
+             (+ (* seconds 1000000) (floor nanoseconds 1000)))))
+    (- (microseconds sb-unix:clock-monotonic) (microseconds sb-unix:clock-thread-cputime-id))))
+
 (defun milliseconds-since (time)
   "The milliseconds since TIME, in internal time units, as a number with a fraction."
   (/ (* 1000.0 (- (get-internal-real-time) time)) internal-time-units-per-second))
@@ -112,23 +121,26 @@ started it without leave."
       (unless (= wanted (%getpriority 0 tid))
         (%setpriority 0 tid wanted)))))
 
-(defun make-guarded-thread (function &rest keys &key name (niceness *background-niceness*)
-                                                   (secret *secret-at-hand*) &allow-other-keys)
+(defun make-guarded-thread (function &rest keys &key name (niceness *background-niceness*) kept
+                                                   (secret (and (not kept) *secret-at-hand*)) &allow-other-keys)
   "A thread running FUNCTION as SB-THREAD:MAKE-THREAD runs it, with KEYS (its
 :NAME, its :ARGUMENTS), whatever goes wrong in it, a lack of memory too,
 ending its work alone (WITH-THREAD-GUARD), never the editor. It stands
 NICENESS below the editor's thread for the processor, whichever thread makes
 it (*BACKGROUND-NICENESS*, STAND-BELOW-EDITOR): 0 for a thread whose work is
-looked at as it comes, as a terminal's output is. SECRET is *SECRET-AT-HAND*
-in it, as standard whether a secret is at hand where it is made: NIL for a
-thread kept for all work, whoever happens to make it first. FUNCTION lends
-scratch vectors from a store of the thread's own (WITH-SCRATCH-STORE)."
+looked at as it comes, as a terminal's output is. What it does stays part of
+the work it is made in (HOST-WORK-HERE): what it says and hands on goes where
+that work is done. SECRET is *SECRET-AT-HAND* in it, as standard whether a
+secret is at hand where it is made. With KEPT, for a thread kept for all work,
+whoever happens to make it first, it carries neither. FUNCTION lends scratch
+vectors from a store of the thread's own (WITH-SCRATCH-STORE)."
   (let ((keys (loop for (key value) on keys by #'cddr
-                    unless (member key '(:niceness :secret)) append (list key value))))
+                    unless (member key '(:niceness :kept :secret)) append (list key value)))
+        (work (unless kept (host-work-here *host*))))
     (apply #'sb-thread:make-thread
            (lambda (&rest arguments)
-             ;; a secret at hand where the thread is made is at hand in it
-             (let ((*secret-at-hand* secret))
+             (let ((*secret-at-hand* secret)
+                   (*work-carried* work))
                (stand-below-editor niceness)
                (with-thread-guard ((or name "a thread"))
                  (with-scratch-store (apply function arguments)))))

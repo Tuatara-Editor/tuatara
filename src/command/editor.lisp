@@ -24,8 +24,8 @@ began, and ENDED, when it ended or NIL, in universal time. STARTUP-BUFFERS
 are the buffers of the files it was started with, in order: those a program
 running it as its editor waits on. EXIT-CODE and EXIT-WORDS are the code it
 ends with and what it says then; ENDINGS, functions of it called as it ends,
-before those are given. An ended client keeps only what names its directory:
-its number, directory and times."
+before those are given. HEIR is the client that took up its group. An
+ended client keeps only what names its directory: its number, directory and times."
   (frontend nil
             :documentation "The remote frontend CLIENT paints, or NIL for the
 editor's own screen or once CLIENT has ended.")
@@ -44,11 +44,17 @@ a program running it as its editor waits on.")
   (exit-code 0 :documentation "The code CLIENT ends with: 0, or 1 for a program
 running it as its editor to give up.")
   (exit-words nil :documentation "What CLIENT says as it ends, or NIL.")
-  (endings '() :documentation "Functions of CLIENT called as it ends, newest first."))
+  (endings '() :documentation "Functions of CLIENT called as it ends, newest first.")
+  (heir nil :documentation "The client that took up CLIENT's group once it ended, or NIL."))
 
 (setf (documentation 'make-client 'function)
       "A CLIENT on FRONTEND (NIL: the editor's own screen), started in DIRECTORY; REMOTE for one that showed an
 editor running in the background, by default when it has a FRONTEND.")
+
+(defvar *work-of-no-one* nil
+  "True while the editor does what no client began: a tick function runs, or a
+job begun in one is taken in. A buffer made then is every client's until a
+client shows it (CLAIM-BUFFER-MADE).")
 
 (define-record (frame (:constructor make-frame (frontend)) (:copier nil))
   "One screen of the editor. FRONTEND paints it and reads its events. WINDOW
@@ -123,6 +129,9 @@ typed there too, or names another that is yet to be painted (PAINT-FRAMES-NAMED)
   (deferred '()
             :documentation "Events that ended a command's question in FRAME, the window closed or files dropped, to be
 handled once it is done, oldest first.")
+  (given-up '()
+            :documentation "The questions given up in FRAME as nobody could answer them (GIVE-UP-UNANSWERABLE), the last
+first, their words, NIL for one not to be told.")
   (last-command nil :documentation "The command run before the current one in FRAME.")
   (repeatable nil
               :documentation "The last command run in FRAME other than repeat, the prefix argument it had and the key
@@ -639,6 +648,12 @@ showing its end goes on showing it."
   "The messages said while a secret was at hand (TUATARA.RUNTIME:*SECRET-AT-HAND*),
 shown but never kept in *Messages* (LOG-MESSAGE).")
 
+(defun may-hold-secret-p (text)
+  "True when TEXT, words shown in the echo area, may hold a secret: one is at
+hand (TUATARA.RUNTIME:*SECRET-AT-HAND*), or was as TEXT was said. Such words are
+kept nowhere, and told to nobody but the one they were shown to."
+  (or tuatara.runtime:*secret-at-hand* (nth-value 1 (gethash text *secret-messages*))))
+
 (defvar *messages-gathered* nil
   "While work runs on a thread away from the editor's: a list cell whose first
 element gathers the messages it says, the newest first and each as (AT . TEXT),
@@ -689,17 +704,35 @@ and while no editor runs."
   "True on the editor's own thread (ON-EDITOR-THREAD-P)."
   (on-editor-thread-p))
 
-(defmethod tuatara.runtime:host-wake ((host editor-host))
-  "Wake the running editor (WAKE-EDITOR) from another thread."
+(sb-ext:defglobal **work-to-show** '()
+  "What work done on other threads, a text parsed or coloured for one, woke
+the editor to show (HOST-WAKE) and its thread has not looked at since: a list
+of (BUFFERS . RANGES), BUFFERS those that may show differently, or T for any,
+and RANGES the octets of them that may, NIL for all (SHOW-WORK-DONE).")
+
+(defmethod tuatara.runtime:host-wake ((host editor-host) &optional (buffers t) ranges)
+  "Wake the running editor (WAKE-EDITOR) from another thread, noting that work
+done there has something to show (**WORK-TO-SHOW**), in the RANGES of BUFFERS
+when they are given."
   (let ((running (away-from-editor-p)))
-    (when running (wake-editor (car running)))))
+    (when running
+      (sb-ext:atomic-update (symbol-value '**work-to-show**)
+                            (lambda (noted) (adjoin (cons buffers ranges) noted :test #'equal)))
+      (wake-editor (car running)))))
 
 (defun thread-frame ()
-  "The frame what is said or handed on from this thread is for: on the thread
-of a job, the frame the job was begun in (TUATARA.RUNTIME:JOB-FRAME); NIL
-elsewhere, for the frame you are in."
-  (let ((job tuatara.runtime:*job*))
-    (and job (tuatara.runtime:job-frame job))))
+  "The frame what is said or handed on from this thread is for: the one in which
+the work the thread was made for is done (TUATARA.RUNTIME:*WORK-CARRIED*); NIL on
+a thread kept for all work and on the editor's own, for the frame you are in."
+  (car tuatara.runtime:*work-carried*))
+
+(defmethod tuatara.runtime:host-work-here ((host editor-host))
+  "The work done here as (FRAME . OF-NO-ONE), the frame it is done in and whether
+it is no client's (*WORK-OF-NO-ONE*): on the editor's thread the frame worked in,
+on another what the thread carries (TUATARA.RUNTIME:*WORK-CARRIED*), NIL when it
+carries nothing. Part of a job is part of the work the job was begun in."
+  (or tuatara.runtime:*work-carried*
+      (and *editor* (not (away-from-editor-p)) (cons (editor-frame *editor*) *work-of-no-one*))))
 
 (defmacro hand-to-editor-thread (item place)
   "Push ITEM onto PLACE, *MESSAGES-FROM-THREADS*, *ACTIONS-FROM-THREADS* or *LOGS-FROM-THREADS*,
@@ -718,11 +751,13 @@ none): a line of its own after the time it was said (STAMPED), or the last line
 counted up, with this time, when it says the same (\"Saved [2 times]\"). The
 buffer keeps *MESSAGES-KEPT* lines (ADD-TO-LOG).
 A message said while a secret is, or was, at hand is not kept: its words may
-hold the secret. Called on a thread other than the running editor's, TEXT is
+hold the secret. A text held by a variable marked secret is left out
+\(TUATARA.RUNTIME:SECRETS-HIDDEN). Called on a thread other than the running editor's, TEXT is
 handed to the editor's thread, which keeps it when it is next woken
 \(TAKE-IN-THREAD-MESSAGES)."
   (when (and *messages-kept* (plusp (length text))
-             (not tuatara.runtime:*secret-at-hand*) (not (gethash text *secret-messages*)))
+             (not (may-hold-secret-p text)))
+    (setf text (tuatara.runtime:secrets-hidden text))
     (when (away-from-editor-p)
       (hand-to-editor-thread (cons (tuatara.runtime:clock-milliseconds) text) *logs-from-threads*)
       (return-from log-message nil))
@@ -746,9 +781,10 @@ handed to the editor's thread, which keeps it when it is next woken
                            buffer size (format nil "~a~%" (tuatara.runtime:stamped text at))))))))))
 
 (defun frame-or-current (editor frame)
-  "FRAME while it is one of EDITOR's frames, else the frame EDITOR works in:
-where what was meant for FRAME goes once FRAME has gone."
-  (if (and frame (not (frame-deleted frame))) frame (editor-frame editor)))
+  "FRAME while it is one of EDITOR's frames, else another of its client's
+\(FRAME-IN-PLACE-OF), else the frame EDITOR works in: where what was meant for
+FRAME is said once FRAME has gone."
+  (or (frame-in-place-of editor frame) (editor-frame editor)))
 
 (defun take-in-thread-messages (editor)
   "Show and keep in *Messages*, on EDITOR's thread, the messages said on other
@@ -756,7 +792,9 @@ threads since last time, in the order they were said, and have the functions
 given to DEFER-ACTION there run as EDITOR's next commands, in that order too.
 Each message shows in the frame it is for while that frame is open, else in the
 frame you are in, but only in *Messages* while a question of one key waits in
-that frame, the question staying in view; each function waits among the things
+that frame, the question staying in view. One that may hold a secret
+\(MAY-HOLD-SECRET-P) is shown to its own client alone, to nobody once that has
+gone. Each function waits among the things
 to be done in that frame likewise (FRAME-DEFERRED), to run with it the one
 worked in. The texts only to be kept (*LOGS-FROM-THREADS*) go into *Messages*
 first. True when there was anything to take in."
@@ -770,14 +808,17 @@ first. True when there was anything to take in."
             do (let ((*said-at* at))
                  (tuatara.runtime:ignoring-errors-reported ("keeping a message in *Messages*") (log-message text))))
       (loop for (frame at . text) in (reverse texts)
-            do (let ((shown (frame-or-current editor frame)))
-                 (unless (frame-key-question-p shown)
+            do (let ((shown (if (may-hold-secret-p text)
+                                (frame-in-place-of editor frame)
+                                (frame-or-current editor frame))))
+                 (unless (or (null shown) (frame-key-question-p shown))
                    (setf (frame-message shown) text
                          (frame-painted shown) nil)))
                (let ((*said-at* at))
                  (tuatara.runtime:ignoring-errors-reported ("keeping a message in *Messages*") (log-message text))))
       (loop for (frame . action) in (reverse actions)
             do (let ((done-in (frame-or-current editor frame)))
+                 (mark-unseen-action editor frame action)
                  (setf (frame-deferred done-in) (append (frame-deferred done-in) (list action)))))
       t)))
 
@@ -801,10 +842,14 @@ widened to show where it went), whatever the command goes on to say."
 (defun with-command-notes-said (text)
   "TEXT, a message, as the echo area shows it: followed by what the command
 running had said too (SAY-WITH-COMMAND-MESSAGES), its first letter lower
-case, when TEXT does not hold it already."
+case, when TEXT does not hold it already. When either may hold a secret, so may
+the two joined (MAY-HOLD-SECRET-P)."
   (let ((also (and *command-notes* (getf (car *command-notes*) :said-too))))
     (if (and also (not (search also text)))
-        (format nil "~a; ~a~a" text (string-downcase (subseq also 0 1)) (subseq also 1))
+        (let ((joined (format nil "~a; ~a~a" text (string-downcase (subseq also 0 1)) (subseq also 1))))
+          (when (or (may-hold-secret-p text) (may-hold-secret-p also))
+            (setf (gethash joined *secret-messages*) t))
+          joined)
         text)))
 
 (defun own-marks-in-p (argument)
@@ -897,9 +942,16 @@ whose printed form may hold one."
 
 (defun echo-area-text (control arguments)
   "CONTROL formatted with ARGUMENTS (FORMAT-WITH-KEYS) as the echo area shows
-it: its control and direction characters written out (ESCAPE-CONTROLS), so
-that it takes one line and hides nothing, and its keys in their face."
-  (unmark-keys (escape-controls (keys-formatted control arguments))))
+it: a text held by a variable marked secret left out
+\(TUATARA.RUNTIME:SECRETS-HIDDEN), its control and direction characters written
+out (ESCAPE-CONTROLS), so that it takes one line and hides nothing, and its
+keys in their face. Made with a secret at hand it is one that may hold it from
+then on (MAY-HOLD-SECRET-P)."
+  ;; the secret first, as written out it is found no more
+  (let ((text (unmark-keys (escape-controls (tuatara.runtime:secrets-hidden (keys-formatted control arguments))))))
+    (when tuatara.runtime:*secret-at-hand*
+      (setf (gethash text *secret-messages*) t))
+    text))
 
 (defun message (control &rest arguments)
   "Show a formatted message in the echo area until the next command, and keep
@@ -912,10 +964,8 @@ is woken. What the command running said too (SAY-WITH-COMMAND-MESSAGES) is
 shown after it. Said while a secret is at hand, it is shown but not kept.
 Control and direction characters in it, from a name or text from elsewhere,
 are written out (ESCAPE-CONTROLS), so that it takes one line and hides
-nothing."
+nothing, and (secret) stands for a text held by a variable marked secret."
   (let ((text (echo-area-text control arguments)))
-    (when tuatara.runtime:*secret-at-hand*
-      (setf (gethash text *secret-messages*) t))
     (cond (*messages-gathered*
            (push (cons (tuatara.runtime:clock-milliseconds) text) (car *messages-gathered*)))
           ((away-from-editor-p)
@@ -935,6 +985,10 @@ while the init file is read; or NIL.")
 *PROBLEM-NOTED* note it."
   (message "~a" text)
   (when *problem-noted* (funcall *problem-noted* text)))
+
+(defmethod tuatara.runtime:host-keep-note ((host editor-host) text)
+  "Keep TEXT in *Messages* while an editor runs (LOG-MESSAGE), else in the debug log."
+  (if (running-editor) (log-message text) (call-next-method)))
 
 (defun echo (control &rest arguments)
   "Show a formatted text in the echo area, as MESSAGE does, without keeping it
@@ -983,17 +1037,11 @@ and \\`C-g' gives up. The second gone, the text kept before the change. Two
 values: the text and true; NIL and true when \\`C-g' gave up; NIL and NIL
 when KEPT keeps nothing (nothing read yet, or kept no more), for the frontend
 to read the clipboard itself."
-  (let ((deadline (tuatara.runtime:deadline-in 1))
-        (lock (tuatara.frontend:clipboard-kept-lock kept)))
+  (let ((deadline (tuatara.runtime:deadline-in 1)))
     (if (wait-until-interruptibly (lambda ()
-                                    (sb-thread:with-mutex (lock)
-                                      (or (zerop (tuatara.frontend:clipboard-kept-reads kept))
-                                          (tuatara.frontend:clipboard-kept-ended kept)
-                                          (not (plusp (tuatara.runtime:seconds-left deadline))))))
+                                    (or (tuatara.frontend:clipboard-kept-settled-p kept)
+                                        (not (plusp (tuatara.runtime:seconds-left deadline)))))
                                   :message "Waiting for the clipboard..." :grace 1/5
                                   :wake (tuatara.frontend:clipboard-kept-wake kept))
-        (sb-thread:with-mutex (lock)
-          (if (and (tuatara.frontend:clipboard-kept-known kept) (not (tuatara.frontend:clipboard-kept-ended kept)))
-              (values (tuatara.frontend:clipboard-kept-text kept) t)
-              (values nil nil)))
+        (tuatara.frontend:clipboard-kept-value kept)
         (values nil t))))

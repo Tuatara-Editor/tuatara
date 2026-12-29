@@ -48,27 +48,19 @@ others are not hindered."
   (declare (ignore buffer))
   (and *editor* (editor-minibuffer-active *editor*) t))
 
-(defun core-commands (&rest names)
-  "The commands of the core's own package (TUATARA.COMMAND) called NAMES,
-strings in capitals; an error, as this file loads, for a name that is no
-command there."
-  (mapcar (lambda (name)
-            (let ((symbol (find-symbol name '#:tuatara.command)))
-              (unless (and symbol (tuatara.command:find-command symbol))
-                (error "No command ~a in tuatara.command" name))
-              symbol))
-          names))
+(defun core-commands (prefix)
+  "The commands of the core's own package (TUATARA.COMMAND) whose names begin
+with PREFIX, a string in capitals; an error, as this file loads, when none does."
+  (let ((commands '()))
+    (do-symbols (symbol '#:tuatara.command)
+      (when (and (uiop:string-prefix-p prefix (symbol-name symbol)) (tuatara.command:find-command symbol))
+        (pushnew symbol commands)))
+    (or commands (error "No command of tuatara.command begins with ~a" prefix))))
 
 (apply #'commands-for-mode 'minibuffer-active-p "the minibuffer, while it asks something"
-       (core-commands "MINIBUFFER-NEXT-CANDIDATE" "MINIBUFFER-PREVIOUS-CANDIDATE" "MINIBUFFER-COMPLETE"
-                      "MINIBUFFER-SUBMIT-INPUT" "MINIBUFFER-FINISH" "MINIBUFFER-CANCEL"
-                      "MINIBUFFER-BACKWARD-DELETE-CHAR" "MINIBUFFER-BACKWARD-CHAR" "MINIBUFFER-FORWARD-CHAR"
-                      "MINIBUFFER-BEGINNING" "MINIBUFFER-END" "MINIBUFFER-KILL-LINE" "MINIBUFFER-CLEAR"
-                      "MINIBUFFER-BACKWARD-KILL-WORD"))
+       (core-commands "MINIBUFFER-"))
 
-(apply #'commands-for-mode 'menu-open-p "an open menu"
-       (core-commands "MENU-TOGGLE-SWITCH" "MENU-SET-OPTION" "MENU-ENTRY-LEFT-OUT" "MENU-ENTRY-REFUSED"
-                      "MENU-DESCRIBE"))
+(apply #'commands-for-mode 'menu-open-p "an open menu" (core-commands "MENU-"))
 
 (defvar *file-changing-commands* '()
   "Commands that change files, refused in a buffer opened safely (a rimu list

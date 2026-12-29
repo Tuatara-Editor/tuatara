@@ -29,20 +29,28 @@ the first time in a process compiling a package apart (:APART)."
             (finish-output)
             (setf *package-compiling* :apart-said))))
 
+(defun request-text (request)
+  "REQUEST, what another Tuatara is given to do, as text READ-REQUEST-TEXT reads
+back the same: every symbol written with its package."
+  (with-standard-io-syntax
+    (let ((*print-readably* t) (*package* (find-package :keyword))) (prin1-to-string request))))
+
+(defun read-request-text (text)
+  "What TEXT, written by REQUEST-TEXT, holds, nothing in it evaluated."
+  (with-standard-io-syntax
+    (let ((*read-eval* nil)) (read-from-string text))))
+
 (defun package-request-text (directory name file token)
   "What a process compiling the package NAME in DIRECTORY apart is given to do
 \(COMPILE-PACKAGE-CHILD), as text read back without evaluating anything: the
 package, FILE its entry when named; the packages loaded so far, to load
 first, oldest first; where this Tuatara keeps compiled packages; and TOKEN,
 which the process is given apart too (PACKAGE-REQUEST-ALLOWED-P)."
-  (with-standard-io-syntax
-    (let ((*print-readably* t))
-      (prin1-to-string
-       (list :token token :name name :directory (tuatara.io:native directory) :file file
-             :prelude (reverse (remove name *loaded-package-directories* :key #'first :test #'string=))
-             :cache (tuatara.io:native (tuatara.io:cache-directory))
-             :packages (packages-directory)
-             :identity (tuatara-identity))))))
+  (request-text (list :token token :name name :directory (tuatara.io:native directory) :file file
+                      :prelude (reverse (remove name *loaded-package-directories* :key #'first :test #'string=))
+                      :cache (tuatara.io:native (tuatara.io:cache-directory))
+                      :packages (packages-directory)
+                      :identity (tuatara-identity))))
 
 (defparameter *package-child-environment*
   '("PATH" "HOME" "USER" "LOGNAME" "LANG" "LC_ALL" "LC_CTYPE" "TZ" "TMPDIR"
@@ -118,7 +126,9 @@ its path, or NIL when it could not be made, why in *Messages*."
                                         temporary))
                  :seconds 600 :environment (package-child-environment nil nil))
               (cond ((and ok (native-path-exists-p temporary))
-                     (tuatara.io:set-path-mode temporary #o600)
+                     ;; its directory is yours alone already
+                     (ignoring-errors-reported ("changing the permissions of ~a" temporary)
+                       (tuatara.io:set-path-mode temporary #o600))
                      (tuatara.io:rename-path temporary core :replace t)
                      core)
                     (t (delete-if-there temporary)
@@ -174,10 +184,10 @@ is refused for names this Tuatara lacks only as it loads in the editor
                               while line
                               do
                               (cond ((string= line *package-compiling-line*)
-                                     ;; PACKAGE-FETCH is defined in a later file: called, not inlined
-                                     (locally (declare (notinline package-fetch-compiled (setf package-fetch-compiled)))
-                                       (unless (package-fetch-compiled job)
-                                         (setf (package-fetch-compiled job) t)
+                                     ;; PACKAGE-LOAD is defined in a later file: called, not inlined
+                                     (locally (declare (notinline package-load-compiled (setf package-load-compiled)))
+                                       (unless (package-load-compiled job)
+                                         (setf (package-load-compiled job) t)
                                          (message "Compiling the package ~a in the background..." name))))
                                     (t (push line said)
                                        ;; cut back to the last lines only when twice as many are held
@@ -339,8 +349,7 @@ failed, why printed, 2 when the request was not taken."
       (format t "~&Not a request of the editor's: nothing compiled~%")
       (return-from compile-package-child 2))
     (handling-errors-reported ("compiling as ~a asks" request)
-        (let ((plist (with-standard-io-syntax
-                       (let ((*read-eval* nil)) (read-from-string (tuatara.io:file-text request))))))
+        (let ((plist (read-request-text (tuatara.io:file-text request))))
           (unless (and (listp plist) (equal (getf plist :token) token))
             (format t "~&Not a request of the editor's: nothing compiled~%")
             (return-from compile-package-child 2))
@@ -352,12 +361,13 @@ failed, why printed, 2 when the request was not taken."
                   do (handling-errors-reported ("loading the package ~a" name)
                          (load-package-entry (tuatara.io:directory-pathname directory) name
                                              file)
-                       (error (e) (format t "~&~a was left out: ~a~%" name e))))
+                       (error (e)
+                         (format t "~&~a was left out: ~a~%" name (tuatara.runtime:failure-words e :said t)))))
             (let ((before (structure-definitions)))
               (load-package-entry (tuatara.io:directory-pathname (getf plist :directory)) (getf plist :name)
                                   (getf plist :file))
               (write-structures-file (structures-file request) (structures-made-since before))))
           0)
       (serious-condition (e)
-        (format t "~&~a~%" e)
+        (format t "~&~a~%" (tuatara.runtime:failure-words e :said t))
         1))))

@@ -236,8 +236,9 @@ does.")
   "What ASK, a function of no arguments that puts a question in the
 minibuffer, gives on the editor's thread: run at once on that thread, else as
 its next command, waited for as long as it takes, the job asking stopping the
-wait, as does the car of *QUESTIONS-GIVEN-UP* turning true. NIL when the
-question was given up; an answer that comes as it is given up is wiped."
+wait, as does the car of *QUESTIONS-GIVEN-UP* turning true or the editor being
+ended (EDITOR-ENDS-P). NIL when the question was given up; an answer that comes
+as it is given up is wiped."
   (if (away-from-editor-p)
       (let ((awaited (make-awaited-answer))
             (given-up *questions-given-up*)
@@ -247,7 +248,8 @@ question was given up; an answer that comes as it is given up is wiped."
              (progn (tuatara.runtime:wait-until (lambda ()
                                                   (tuatara.runtime:job-check-stop)
                                                   (or (eq :answered (awaited-answer-state awaited))
-                                                      (and given-up (car given-up))))
+                                                      (and given-up (car given-up))
+                                                      (editor-ends-p)))
                                                 nil)
                     (sb-thread:with-mutex ((awaited-answer-lock awaited))
                       (when (eq :answered (awaited-answer-state awaited))
@@ -321,7 +323,7 @@ them."
          (values "Passphrase of your key (stays here): " kind nil
                  (details (format nil "Your key's passphrase, which stays here: ~a" question))))
         (:server
-         (values (format nil "The server asks: ~a: " (tuatara.display:shorten-string question +ssh-most-shown+))
+         (values (format nil "The server asks: ~a: " (tuatara.display:shorten-told question +ssh-most-shown+))
                  kind nil
                  (details (format nil "The server asks, and what you type goes to the server: ~a" question))))))))
 

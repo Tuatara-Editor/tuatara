@@ -675,8 +675,9 @@ text, START, END and TREE, gives them, and as a second value a function to
 call on the editor's thread when they are taken in, or NIL; those are
 gathered in THEN. RESULTS holds for each once FINISHED (TREE WHY), as
 PARSE-TEXTS gives them, or a KEPT-LAYER of the colours, :FAILED, or :SKIPPED
-for one no longer wanted (ITEM-WANTED-P); HOST is woken then; THREAD does
-the work, between items stopping once STOP is true."
+for one no longer wanted (ITEM-WANTED-P), as SHOWN, what the windows show of
+the text, tells; HOST is woken then; THREAD does the work, between items
+stopping once STOP is true."
   (generation nil :read-only t :documentation "What the buffer's text was when the work was asked for.")
   (helper nil :read-only t :documentation "The helper the work is done in.")
   (rope nil :read-only t :documentation "The buffer's text the work is on.")
@@ -686,6 +687,7 @@ the work, between items stopping once STOP is true."
   (results '() :documentation "The result for each of the items once done.")
   (stop nil :documentation "True once the work is to stop, given up or for a text since changed.")
   (then '() :documentation "The functions to call on the editor's thread when the results are taken in.")
+  (shown '() :documentation "The octets the windows showed when a frame showing the text was last drawn.")
   (finished nil :documentation "True once the work is done."))
 
 (setf (documentation 'make-injected-parse 'function)
@@ -924,7 +926,7 @@ trees parsed too when the work does not end."
                                              ;; given up, or the text changed: what is left not done
                                              ((injected-parse-stop job) (failed-result item))
                                              ;; scrolled away: what is in view comes sooner
-                                             ((not (item-wanted-p item)) :skipped)
+                                             ((not (item-wanted-p item (injected-parse-shown job))) :skipped)
                                              (t (multiple-value-bind (kept then) (later-colours rope item)
                                                   (when then (push then (injected-parse-then job)))
                                                   kept))))))
@@ -935,12 +937,31 @@ trees parsed too when the work does not end."
       (dolist (item items)
         (when (fifth item) (free-tree (fifth item)))))))
 
-(defun item-wanted-p (item)
+(defgeneric host-shown-ranges (host buffer)
+  (:documentation "The octets of BUFFER's text the windows show now, in every frame, a list of
+\(START . END) in no order: the colours of what is shown are not let go.
+Asked on the editor's thread. On the core's own host, none.")
+  (:method ((host tuatara.runtime:host) buffer)
+    (declare (ignore buffer))
+    '()))
+
+(defun item-wanted-p (item shown)
   "True when the colours ITEM, as INJECTED-PARSE has them, is to work out are
 still wanted: its LAYER-WORK-WANTED is NIL, or the frame it names is one of
-the last two drawn (**OWN-FRAMES**). Any thread may ask."
+the last two drawn (**OWN-FRAMES**), or they are of some of the octets SHOWN,
+an INJECTED-PARSE's, however many frames were drawn since. Any thread may
+ask."
   (let ((wanted (layer-work-wanted (first item))))
-    (or (null wanted) (>= wanted (1- (current-own-frame))))))
+    (or (null wanted) (>= wanted (1- (current-own-frame)))
+        (tuatara.text:ranges-overlap-p shown (third item) (fourth item)))))
+
+(defun item-span (item)
+  "The octets of the text that ITEM's work, as INJECTED-PARSE has it, is for,
+as (START . END): those it colours, else those of the text it parses."
+  (if (rest item)
+      (cons (third item) (fourth item))
+      (let ((ranges (layer-work-ranges (first item))))
+        (cons (car (first ranges)) (cdr (first (last ranges)))))))
 
 (defun failed-result (item)
   "The result of ITEM, as INJECTED-PARSE has them, when the work in the
@@ -977,7 +998,8 @@ it was started. Returns at once."
             (helper (injected-parse-helper job))
             (rope (injected-parse-rope job))
             (items (injected-parse-items job)))
-        (setf (injections-kept-job kept) job)
+        (setf (injections-kept-job kept) job
+              (injected-parse-shown job) (host-shown-ranges tuatara.runtime:*host* buffer))
         (setf (injected-parse-thread job)
               (handler-case
                   (tuatara.runtime:make-guarded-thread
@@ -1008,7 +1030,8 @@ it was started. Returns at once."
                                     (tuatara.runtime:ignoring-errors-reported
                                         ("waking the editor after working on text in ~a"
                                          (tuatara.buffer:buffer-name buffer))
-                                      (tuatara.runtime:host-wake (injected-parse-host job))))
+                                      (tuatara.runtime:host-wake (injected-parse-host job) (list buffer)
+                                                                 (mapcar #'item-span items))))
                                   ;; given up on meanwhile: nobody takes the trees in
                                   (free-job-trees job)))))))
                     :name "tuatara work on text in another language")
@@ -1062,7 +1085,7 @@ thread."
                           (when (equal key (injections-kept-own-key kept))
                             (keep-own kept (third item) (fourth item) result)))
                          ((rest item)
-                          (keep-placed placed key (third item) (fourth item) result))
+                          (keep-placed placed key (third item) (fourth item) result (injections-kept-buffer kept)))
                          (t
                            (destructuring-bind (tree why) result
                              (note-parse-failure (layer-work-grammar (first item)) why (injected-parse-helper job))
@@ -1081,27 +1104,43 @@ thread."
 
 (defparameter *placed-kept* 4
   "The most stretches of one text in another language whose colours worked out
-in the background are kept (PLACED-COLOURS): the latest.")
+in the background are kept (PLACED-COLOURS): the latest, and those shown
+besides, however many.")
 
-(defun keep-placed (placed key from to result)
+(defun keep-placed (placed key from to result buffer)
   "Keep RESULT, the colours of the text kept by KEY worked out in the
 background from octet FROM below TO, a KEPT-LAYER, in PLACED, as
-PLACED-COLOURS finds them: the latest *PLACED-KEPT* stretches of the text.
-For :FAILED, the failures for that stretch are counted instead."
+PLACED-COLOURS finds them: the latest *PLACED-KEPT* stretches of the text,
+and past them those a window shows of BUFFER, whose text it is in
+\(HOST-SHOWN-RANGES). For :FAILED, the failures for that stretch are counted
+instead."
   (let* ((entries (gethash key placed))
          (old (find-if (lambda (entry) (and (eql from (first entry)) (eql to (second entry)))) entries))
          (value (if (eq result :failed)
                     (if (numberp (third old)) (1+ (third old)) 1)
-                    result)))
+                    result))
+         (others (remove old entries))
+         (past (nthcdr (1- *placed-kept*) others))
+         (shown (and past (host-shown-ranges tuatara.runtime:*host* buffer))))
     (setf (gethash key placed)
           (cons (list from to value)
-                (loop for entry in (remove old entries) repeat (1- *placed-kept*) collect entry)))))
+                (append (ldiff others past)
+                        (remove-if-not (lambda (entry)
+                                         (tuatara.text:ranges-overlap-p shown (first entry) (second entry)))
+                                       past))))))
 
 (defparameter *own-colours-most* (* 256 1024)
   "The most colours of a buffer's own text worked out in the background kept
-for it (KEEP-OWN): past them, those of the stretches not shown in the last
-two frames are let go, the oldest first. Those shown are kept however many,
-so a stretch in view is never worked out twice for one text.")
+for it (KEEP-OWN): past them, those of the stretches neither shown in the
+last two frames drawn nor in a window now are let go, the oldest first. Those
+shown are kept however many, so a stretch in view is never worked out twice
+for one text.")
+
+(defparameter *own-colours-most-together* (* 1024 1024)
+  "The most colours of their own text worked out in the background kept for
+all buffers together, about 64 MB: past them, those of the buffers drawn
+longest ago are let go (HOLD-OWN-COLOURS-DOWN), so that they do not grow with
+the number of files open.")
 
 (defparameter *own-stretches-most* 256
   "The most stretches of a buffer's own text whose colours worked out in the
@@ -1151,13 +1190,35 @@ O(entries)."
     (when (and entry frame) (setf (fourth entry) frame))
     entry))
 
+(defun hold-own-colours-down (kept)
+  "Past *OWN-COLOURS-MOST-TOGETHER* colours of their own text kept for all
+buffers, let go of all those of a buffer at a time, the one drawn longest ago
+first, but never those of KEPT, an INJECTIONS-KEPT, nor of a buffer shown in a
+window; they are worked out again when it is shown. On the editor's thread.
+Complexity: O(buffers)."
+  (let ((total (injections-kept-own-size kept)) (others '()))
+    (dolist (buffer tuatara.buffer:*buffers*)
+      (let ((other (tuatara.buffer:buffer-local buffer :injections-kept)))
+        (when (and other (not (eq other kept)) (plusp (injections-kept-own-size other)))
+          (incf total (injections-kept-own-size other))
+          (push other others))))
+    (when (> total *own-colours-most-together*)
+      (dolist (other (sort others #'< :key (lambda (other) (reduce #'max (injections-kept-own other) :key #'fourth))))
+        (when (<= total *own-colours-most-together*) (return))
+        (unless (host-buffer-shown-p tuatara.runtime:*host* (injections-kept-buffer other))
+          (decf total (injections-kept-own-size other))
+          (setf (injections-kept-own other) '() (injections-kept-own-size other) 0))))))
+
 (defun keep-own (kept from to result)
   "Keep RESULT, the colours of the own text of KEPT, an INJECTIONS-KEPT,
 from octet FROM below TO worked out in the background, a KEPT-LAYER, in its
 OWN-ENTRIES; for :FAILED, count a failure there instead. Then, past
 *OWN-COLOURS-MOST* colours or *OWN-STRETCHES-MOST* entries, let go of the
-oldest not shown in the last two frames (*OWN-FRAME*). On the editor's
-thread. Complexity: O(entries)."
+oldest shown neither in the last two frames drawn (*OWN-FRAME*) nor in a
+window now (HOST-SHOWN-RANGES), as a frame in view is drawn only when what it
+shows changes, and hold those of all buffers down (HOLD-OWN-COLOURS-DOWN). On
+the editor's thread. Complexity: O(entries + buffers), and past the most kept
+O(rows shown) besides."
   (let* ((frame (if *own-frame* (second *own-frame*) 0))
          (entries (injections-kept-own kept))
          (old (loop for entry in entries
@@ -1168,25 +1229,38 @@ thread. Complexity: O(entries)."
          (size (if (kept-layer-p value) (length (kept-layer-colours value)) 0))
          (total (+ size (- (injections-kept-own-size kept) (if old (fifth old) 0)))))
     (setf entries (cons (list from to value frame size) (remove old entries)))
-    (loop for victim = (and (or (> total *own-colours-most*) (> (length entries) *own-stretches-most*))
-                            (find-if (lambda (entry) (< (fourth entry) (1- frame))) entries :from-end t))
-          while victim
-          do (decf total (fifth victim))
-             (setf entries (remove victim entries)))
+    (flet ((too-many-p () (or (> total *own-colours-most*) (> (length entries) *own-stretches-most*))))
+      (when (too-many-p)
+        (let ((shown (host-shown-ranges tuatara.runtime:*host* (injections-kept-buffer kept))))
+          (loop for victim = (and (too-many-p)
+                                  (find-if (lambda (entry)
+                                             (and (< (fourth entry) (1- frame))
+                                                  (not (tuatara.text:ranges-overlap-p
+                                                        shown (first entry) (second entry)))))
+                                           entries :from-end t))
+                while victim
+                do (decf total (fifth victim))
+                   (setf entries (remove victim entries))))))
     (setf (injections-kept-own kept) entries
-          (injections-kept-own-size kept) total)))
+          (injections-kept-own-size kept) total)
+    (hold-own-colours-down kept)))
 
 (defun note-own-shown (kept start end)
   "Mark the colours of the own text of KEPT, an INJECTIONS-KEPT, worked out
 in the background for octets START below END as shown in the frame drawn
 \(*OWN-FRAME*), so that they are kept (KEEP-OWN) even when the answer of a
 part is kept elsewhere, and the work on them in the background as wanted
-\(ITEM-WANTED-P). Complexity: O(entries + items)."
+\(ITEM-WANTED-P). Complexity: O(entries + items), and while work is under way
+O(rows shown) besides."
   (let ((frame (and *own-frame* (second *own-frame*))))
     (when frame
       (dolist (entry (injections-kept-own kept))
         (when (and (< (first entry) end) (< start (second entry)))
           (setf (fourth entry) frame)))
+      (let ((job (injections-kept-job kept)))
+        (when job
+          (setf (injected-parse-shown job)
+                (host-shown-ranges tuatara.runtime:*host* (injections-kept-buffer kept)))))
       (flet ((mark (item)
                (when (and (rest item) (layer-work-wanted (first item)) (< (third item) end) (< start (fourth item)))
                  (setf (layer-work-wanted (first item)) frame))
@@ -1455,7 +1529,8 @@ of LAYERS-HIGHLIGHTS."
                                          (unless all-settled (setf settled nil))
                                          colours))
                                      start end)))
-    (values (apply #'mapcar (lambda (&rest lists) (apply #'append lists)) pieces) settled)))
+    ;; each piece has a list for each layer; the pieces are as many as the part is long
+    (values (loop for nil in layers collect (loop for rest on pieces append (pop (first rest)))) settled)))
 
 (defun layer-origin (layer)
   "The octets of the buffer's text before the one LAYER, a LAYER-WORK, lies in:
@@ -2426,7 +2501,7 @@ one frame's budget for their own colours unless a frame is drawn
       (loop for (start . end) in parts
             ;; on the editor's thread a part longer than a stretch piece by piece, each of its own
             for colours = (if (and pieces (stretches-apart-p start end))
-                              (apply #'append (map-stretch-pieces #'colours start end))
+                              (loop for piece in (map-stretch-pieces #'colours start end) append piece)
                               (colours start end))
             when colours collect colours))))
 

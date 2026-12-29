@@ -27,6 +27,22 @@ def lisp_list(items):
     return "(" + " ".join(lisp_string(x) for x in items) + ")"
 
 
+def fill_words(words, room, first="", rest="", last=0):
+    """WORDS as lines of at most ROOM columns, each as full as it goes, with a
+space between two words: the first line begins with FIRST, the others with REST,
+and the last leaves LAST columns free. A word too long for a line has one to
+itself."""
+    lines, line, empty = [], first, True
+    for k, word in enumerate(words):
+        free = last if k == len(words) - 1 else 0
+        if not empty and len(line) + 1 + len(word) + free > room:
+            lines.append(line)
+            line, empty = rest, True
+        line += word if empty else " " + word
+        empty = False
+    return lines + [line]
+
+
 def lisp_option(key, items, indent=2, width=119):
     """The option KEY (a keyword's name) with ITEMS, strings, as a list, in a
 form indented INDENT columns: on one line when it fits WIDTH columns (one
@@ -37,16 +53,7 @@ the first set in under the first item."""
     one = head + " ".join(words) + ")"
     if indent + len(one) <= width:
         return one
-    lines, line = [], head
-    for k, word in enumerate(words):
-        tail = ")" if k == len(words) - 1 else ""
-        if line.strip() != head.strip() and indent + len(line) + 1 + len(word) + len(tail) > width:
-            lines.append(line)
-            line = " " * len(head) + word
-        else:
-            line += ("" if line.endswith("(") else " ") + word
-    lines.append(line + ")")
-    return ("\n" + " " * indent).join(lines)
+    return ("\n" + " " * indent).join(fill_words(words, width - indent, head, " " * len(head), 1)) + ")"
 
 
 def lisp_string_option(key, text, indent=5, width=120):
@@ -74,14 +81,6 @@ after a comma, else after a brace, a bracket or a colon."""
 
 def language_options(options, indent=2, width=120):
     """The OPTIONS of a language's definition, strings, as lines in a form
-indented INDENT columns, each as full as WIDTH columns allow, the last with
-room for the closing bracket."""
-    lines, line = [], ""
-    for option in options:
-        if line and indent + len(line) + 1 + len(option) + 1 > width:
-            lines.append(line)
-            line = option
-        else:
-            line = line + " " + option if line else option
-    lines.append(line)
-    return ("\n" + " " * indent).join(lines)
+indented INDENT columns, each as full as WIDTH columns allow with one left for
+a closing bracket."""
+    return ("\n" + " " * indent).join(fill_words(options, width - indent - 1))

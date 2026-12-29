@@ -136,13 +136,13 @@ TIMES is a table of how many had each. Complexity: O(1), however many share one.
                                            (list (office-related-part "/endnotes" "word/endnotes.xml")
                                                  "w:endnote" :endnote))
           do (let ((notes (office-reading-part part)))
-               (dolist (note (and notes (office-elements-read notes element #'docx-alternate-read)))
+               (dolist (note (and notes (office-elements-read notes element #'office-alternate-shown)))
                  (unless (xml-attribute note "w:type")
                    (docx-keep-note (docx-read-note-label kind (xml-attribute note "w:id")) note
                                    (docx-reading-footnotes r) times)))))
     (clrhash times)
     (let ((comments (office-reading-part (office-related-part "/comments" "word/comments.xml"))))
-      (dolist (comment (and comments (office-elements-read comments "w:comment" #'docx-alternate-read)))
+      (dolist (comment (and comments (office-elements-read comments "w:comment" #'office-alternate-shown)))
         (docx-keep-note (xml-attribute comment "w:id") comment (docx-reading-comments r) times)))))
 
 ;;; Runs and paragraphs as Org text
@@ -257,18 +257,13 @@ with f before it when that begins with c, e or f. No two kinds share a label."
   "What a note has for EQUATION, one of *DOCX-EQUATIONS*: [equation: ITS LINE] (DOCX-READ-MATH)."
   (format nil (if *office-read-writing* "~a" "[equation: ~a]") (docx-read-math equation)))
 
-(defun docx-alternate-read (alternate)
-  "Which of the forms ALTERNATE, an mc:AlternateContent, gives its content in is
-read, an element: the newer one, else the one for older programs; NIL for none."
-  (or (xml-child alternate "mc:Choice") (xml-child alternate "mc:Fallback")))
-
 ;;; What Word shows only when asked
 
-(defun docx-words-aside (label &rest words)
-  "WORDS, strings or NIL, of a Word document that no page shows, as the note has
-them where they stand: [LABEL: WORDS], each once; NIL when they say nothing or the
-document is read to write in."
-  (let ((said (and (not *office-read-writing*) (apply #'office-described words))))
+(defun docx-words-aside (label words)
+  "WORDS, a list of strings or NIL, of a Word document that no page shows, as the
+note has them where they stand: [LABEL: WORDS], each once; NIL when they say
+nothing or the document is read to write in."
+  (let ((said (and (not *office-read-writing*) (office-described words))))
     (and said (format nil "[~a: ~a]" label (office-line said)))))
 
 (defun docx-child-values (element &rest names)
@@ -289,36 +284,36 @@ whether its box is checked, and the macros it names, none run; NIL for no such f
   (let ((data (xml-child character "w:ffData")))
     (when data
       (let ((box (xml-child data "w:checkBox")) (choices (xml-child data "w:ddList")))
-        (flet ((labelled (label words) (and (office-words-p words) (format nil "~a ~a" label words))))
-          (apply #'docx-words-aside "form field"
-                 (append (docx-child-values data "w:name" "w:helpText" "w:statusText")
-                         (list (labelled "at first"
-                                         (first (docx-child-values (xml-child data "w:textInput") "w:default")))
-                               (docx-choices-words (docx-child-values choices "w:listEntry"))
-                               (and box
-                                    (let ((state (or (xml-child box "w:checked") (xml-child box "w:default"))))
-                                      (if (and state (member (xml-attribute state "w:val") '(nil "1" "true" "on")
-                                                             :test #'equal))
-                                          "checked"
-                                          "not checked"))))
-                         (mapcar (lambda (macro) (labelled "macro when entered, not run:" macro))
-                                 (docx-child-values data "w:entryMacro"))
-                         (mapcar (lambda (macro) (labelled "macro when left, not run:" macro))
-                                 (docx-child-values data "w:exitMacro")))))))))
+        (flet ((labelled (label words) (and (office-words-p words) (format nil "~a ~a" label words)))
+               (value (name) (docx-child-values data name)))
+          (docx-words-aside
+           "form field"
+           (append (docx-child-values data "w:name" "w:helpText" "w:statusText")
+                   (list (labelled "at first" (first (docx-child-values (xml-child data "w:textInput") "w:default")))
+                         (docx-choices-words (docx-child-values choices "w:listEntry"))
+                         (let ((state (and box (or (xml-child box "w:checked") (xml-child box "w:default")))))
+                           (cond ((null box) nil)
+                                 ((and state
+                                       (member (xml-attribute state "w:val") '(nil "1" "true" "on") :test #'equal))
+                                  "checked")
+                                 (t "not checked"))))
+                   (mapcar (lambda (macro) (labelled "macro when entered, not run:" macro)) (value "w:entryMacro"))
+                   (mapcar (lambda (macro) (labelled "macro when left, not run:" macro)) (value "w:exitMacro")))))))))
 
 (defun docx-control-words (control)
   "What CONTROL, a w:sdt, says of itself, as [control: ...]: its title, its tag and its choices; NIL for nothing."
   (let ((properties (xml-child control "w:sdtPr")))
-    (apply #'docx-words-aside "control"
-           (append (docx-child-values properties "w:alias" "w:tag")
-                   (list (docx-choices-words
-                          (loop for item in (and properties (xml-find-all properties "w:listItem"))
-                                append (list (xml-attribute item "w:displayText") (xml-attribute item "w:value")))))))))
+    (docx-words-aside "control"
+                      (append (docx-child-values properties "w:alias" "w:tag")
+                              (list (docx-choices-words
+                                     (loop for item in (and properties (xml-find-all properties "w:listItem"))
+                                           collect (xml-attribute item "w:displayText")
+                                           collect (xml-attribute item "w:value"))))))))
 
 (defun docx-table-described (table)
   "The title and the description TABLE, a w:tbl, has for who cannot see it, as [table: ...]; NIL for none."
-  (apply #'docx-words-aside "table"
-         (docx-child-values (xml-child table "w:tblPr") "w:tblCaption" "w:tblDescription")))
+  (docx-words-aside "table"
+                    (docx-child-values (xml-child table "w:tblPr") "w:tblCaption" "w:tblDescription")))
 
 (defparameter *docx-table-contents*
   '("w:tr" "w:tc" "w:p" "w:r" "w:tbl" "w:altChunk" "m:oMath" "m:oMathPara")
@@ -336,7 +331,7 @@ programs (DOCX-OLDER-WORDS); NIL for none."
                               (and (string/= name "w:tr") (member name *docx-table-contents* :test #'string=))))
                          ((string= name "mc:AlternateContent")
                           (push (docx-older-words child) pieces)
-                          (walk (docx-alternate-read child)))
+                          (walk (office-alternate-shown child)))
                          (t (when (string= name "w:sdt") (push (docx-control-words child) pieces))
                             (walk child)))))))
       (unless *office-read-writing* (walk table)))
@@ -347,9 +342,9 @@ programs (DOCX-OLDER-WORDS); NIL for none."
 mc:AlternateContent, than the note has would show (OFFICE-ALTERNATE-WORDS), as
 \[for other programs: WORDS], those not compared said before them; NIL for none."
   (unless *office-read-writing*
-    (multiple-value-bind (words uncompared) (office-alternate-words alternate (docx-alternate-read alternate))
+    (multiple-value-bind (words uncompared) (office-alternate-words alternate (office-alternate-shown alternate))
       (if words
-          (docx-words-aside (format nil "for other programs~@[, ~a~]" uncompared) words)
+          (docx-words-aside (format nil "for other programs~@[, ~a~]" uncompared) (list words))
           (and uncompared (format nil "[for other programs, ~a]" uncompared))))))
 
 (defun docx-current-relations ()
@@ -617,14 +612,14 @@ NIL for none. To write in, the drawing's own alone."
              (loop for element in (xml-outermost part names :except except)
                    append (loop for attribute in attributes collect (xml-attribute element attribute)))))
       (let ((shapes '("v:shape" "v:rect" "v:roundrect" "v:oval" "v:line" "v:group")))
-        (apply #'office-described
-               (append (values-of '("wp:docPr") '("title" "descr"))
-                       (values-of shapes '("alt"))
-                       (unless *office-read-writing*
-                         (append (values-of shapes '("title"))
-                                 (values-of '("pic:cNvPr" "wps:cNvPr") '("title" "descr"))
-                                 (values-of '("a:hlinkClick" "a:hlinkHover") '("tooltip"))
-                                 (values-of '("v:imagedata") '("o:title"))))))))))
+        (office-described
+         (append (values-of '("wp:docPr") '("title" "descr"))
+                 (values-of shapes '("alt"))
+                 (unless *office-read-writing*
+                   (append (values-of shapes '("title"))
+                           (values-of '("pic:cNvPr" "wps:cNvPr") '("title" "descr"))
+                           (values-of '("a:hlinkClick" "a:hlinkHover") '("tooltip"))
+                           (values-of '("v:imagedata") '("o:title"))))))))))
 
 (defun docx-picture-words (target alt)
   "How the picture of the part TARGET of a Word document (or NIL), described by
@@ -644,9 +639,13 @@ reference, a picture, a text box, a field's instruction), to OUT as Org text."
       (cond ((member pn '("w:t" "w:delText") :test #'string=)
              (write-string (org-escaped-next-words (xml-all-text part)) out))
             ;; one put in or taken out, which no mark would show, by its name
-            ((and (docx-change-marks) (member pn '("w:tab" "w:br" "w:cr") :test #'string=))
-             (write-string (org-own-next-words (if (string= pn "w:tab") "[tab]" "[line break]")) out))
-            ((string= pn "w:tab") (write-char #\Tab out))
+            ((and (docx-change-marks) (member pn '("w:tab" "w:ptab" "w:br" "w:cr") :test #'string=))
+             (write-string (org-own-next-words (if (member pn '("w:tab" "w:ptab") :test #'string=)
+                                                   "[tab]"
+                                                   "[line break]"))
+                           out))
+            ;; w:ptab is one to a place of the line, as between the parts of a header
+            ((member pn '("w:tab" "w:ptab") :test #'string=) (write-char #\Tab out))
             ((member pn '("w:br" "w:cr") :test #'string=)
              (if (equal (xml-attribute part "w:type") "page") (write-string " " out) (format out "\\\\~%")))
             ((string= pn "w:noBreakHyphen") (write-char #\- out))
@@ -671,7 +670,7 @@ reference, a picture, a text box, a field's instruction), to OUT as Org text."
                (write-string (docx-note-reference :comment id) out)))
             ;; Word's newer form and an older one for other programs: the newer read, never both
             ((string= pn "mc:AlternateContent")
-             (let ((choice (docx-alternate-read part)))
+             (let ((choice (office-alternate-shown part)))
                (when choice (dolist (c (xml-children choice)) (docx-read-run-part c out)))
                (format out "~@[ ~a~]" (docx-older-words part))))
             ((member pn '("w:drawing" "w:pict") :test #'string=) (docx-read-drawn part out))
@@ -797,14 +796,14 @@ OUT as DOCX-READ-INLINE-CHILDREN does."
                                         words)
                          out)
            (write-string words out))
-       (format out "~@[ ~a~]" (docx-words-aside "tip" (xml-attribute child "w:tooltip")
-                                                (xml-attribute child "w:docLocation")))))
+       (format out "~@[ ~a~]" (docx-words-aside "tip" (list (xml-attribute child "w:tooltip")
+                                                            (xml-attribute child "w:docLocation"))))))
     ((docx-change-did child) (docx-read-changed (list child) (lambda () (docx-read-inline child out))))
     ((member name *docx-equations* :test #'string=)
      ;; its own words are read apart from those before it
      (write-string (org-own-next-words (let ((*org-words-before* (list ""))) (docx-equation-words child))) out))
     ((string= name "mc:AlternateContent")
-     (let ((choice (docx-alternate-read child)))
+     (let ((choice (office-alternate-shown child)))
        (when choice (docx-read-inline choice out))
        (format out "~@[ ~a~]" (docx-older-words child))))
     ((string= name "w:fldSimple")
@@ -915,7 +914,7 @@ the end of the paragraph but not all of its words."
 of a Word document, holds itself, in order: right in it, or in what stands around
 its rows and cells there, one within another: a tracked change, as which it is read
 \(DOCX-READ-CHANGED), the form of an mc:AlternateContent that is read
-\(DOCX-ALTERNATE-READ), or any other element. Words in no such element (a paragraph
+\(OFFICE-ALTERNATE-SHOWN), or any other element. Words in no such element (a paragraph
 between two rows) are given in one of their own."
   (labels ((walk (n)
              (dolist (child (xml-children n))
@@ -925,17 +924,54 @@ between two rows) are given in one of their own."
                        ((member child-name *docx-table-contents* :test #'string=)
                         (funcall function (list name '() child)))
                        ((docx-change-did child) (docx-read-changed (list child) (lambda () (walk child))))
-                       ((string= child-name "mc:AlternateContent") (walk (docx-alternate-read child)))
+                       ((string= child-name "mc:AlternateContent") (walk (office-alternate-shown child)))
                        (t (walk child)))))))
     (walk node)))
+
+(defvar *docx-covered-cells* nil
+  "While a table of a Word document is read, those of its cells the one above is joined
+over (DOCX-COVERED-CELLS), a hash table.")
+
+(defun docx-cell-span (cell)
+  "How many columns CELL of a table of a Word document takes, 63 at most."
+  (max 1 (min 63 (or (xml-number (first (xml-find-all (xml-child cell "w:tcPr") "w:gridSpan")) "w:val") 1))))
+
+(defun docx-covered-cells (table)
+  "A hash table of the cells of TABLE, a table of a Word document, that the one above is
+joined over, which no page shows: those that go on with a merge (w:vMerge) in a column where
+the row above has a cell of one. Complexity: O(the elements around its rows and cells)."
+  (let ((covered (make-hash-table :test 'eq)) (above '()))
+    (docx-read-held
+     table "w:tr"
+     (lambda (row)
+       (let ((column (or (xml-number (xml-child (xml-child row "w:trPr") "w:gridBefore") "w:val") 0))
+             (merged '()))
+         (docx-read-held
+          row "w:tc"
+          (lambda (cell)
+            (let ((merge (xml-child (xml-child cell "w:tcPr") "w:vMerge")))
+              ;; ABOVE has the first column and the one after the last of each, in order, as those met here
+              (loop while (and above (<= (cdr (first above)) column)) do (pop above))
+              (when merge
+                (when (and above (<= (car (first above)) column)
+                           (member (xml-attribute merge "w:val") '(nil "continue") :test #'equal))
+                  (setf (gethash cell covered) t))
+                (push (cons column (+ column (docx-cell-span cell))) merged)))
+            (incf column (docx-cell-span cell))))
+         (setf above (nreverse merged)))))
+    covered))
+
+(defun docx-covered-p (part)
+  "True when PART, a row or a cell of the table of a Word document being read, is a cell
+that the one above it is joined over (DOCX-COVERED-CELLS)."
+  (and *docx-covered-cells* (gethash part *docx-covered-cells*)))
 
 (defun docx-read-within (part function)
   "Call FUNCTION, of no arguments, as PART of a table of a Word document, a row or
 a cell, is read: its words marked as put in or taken out with it by a tracked
 change, and those of a cell covered by the one above it known as such."
   (let* ((properties (xml-child part (if (string= (xml-name part) "w:tr") "w:trPr" "w:tcPr")))
-         (merge (xml-child properties "w:vMerge"))
-         (*docx-number-doubts* (if (and merge (member (xml-attribute merge "w:val") '(nil "continue") :test #'equal))
+         (*docx-number-doubts* (if (docx-covered-p part)
                                    (cons :merged *docx-number-doubts*)
                                    *docx-number-doubts*)))
     (docx-read-changed (remove-if-not #'docx-change-did (and properties (xml-children properties))) function)))
@@ -948,9 +984,13 @@ change, and those of a cell covered by the one above it known as such."
 (defun docx-read-cell (cell)
   "The words of CELL of a table of a Word document, on one line as Org text: each
 of its paragraphs, those of a table in it too, an item of a list after what the
-document shows before it."
+document shows before it; as hidden when the cell above is joined over it, and so
+too the words of such a cell of a table in it."
   (let ((words '()))
-    (labels ((walk (node)
+    (labels ((joined (cell)
+               (office-marked-text (format nil "~{~a~^ ~}" (nreverse (shiftf words '())))
+                                   (and (docx-covered-p cell) (not *office-read-writing*) '(:hidden))))
+             (walk (node)
                (dolist (child (xml-children node))
                  (let ((name (xml-name child)))
                    (cond ((null name))
@@ -962,13 +1002,16 @@ document shows before it."
                                           text)
                                   words)))
                          ((member name '("w:tr" "w:tc") :test #'string=)
-                          (docx-read-within child (lambda () (walk child))))
+                          (let ((before (shiftf words '())))
+                            (docx-read-within child (lambda () (walk child)))
+                            (when words (push (joined child) before))
+                            (setf words before)))
                          ((docx-change-did child) (docx-read-changed (list child) (lambda () (walk child))))
                          ((member name *docx-equations* :test #'string=)
                           (push (docx-equation-words child) words))
                          ((string= name "w:altChunk") (push (docx-chunk-words child) words))
                          ((string= name "mc:AlternateContent")
-                          (let ((choice (docx-alternate-read child)) (older (docx-older-words child)))
+                          (let ((choice (office-alternate-shown child)) (older (docx-older-words child)))
                             (when choice (walk choice))
                             (when older (push older words))))
                          ((string= name "w:r") (push (docx-read-paragraph-words (list "w:p" '() child)) words))
@@ -976,13 +1019,15 @@ document shows before it."
                          (t (let ((said (cond ((string= name "w:tbl") (docx-table-described child))
                                               ((string= name "w:sdt") (docx-control-words child)))))
                               (when said (push said words)))
-                            (walk child)))))))
-      (docx-read-within cell (lambda () (walk cell))))
-    (format nil "~{~a~^ ~}" (nreverse words))))
+                            (if (string= name "w:tbl")
+                                (let ((*docx-covered-cells* (docx-covered-cells child))) (walk child))
+                                (walk child))))))))
+      (docx-read-within cell (lambda () (walk cell)))
+      (joined cell))))
 
 (defun docx-read-table (table out)
   "Write the table TABLE to OUT as an Org table, a rule under its first row."
-  (let ((rows '()))
+  (let ((rows '()) (*docx-covered-cells* (docx-covered-cells table)))
     (docx-read-held
      table "w:tr"
      (lambda (row)
@@ -996,9 +1041,7 @@ document shows before it."
                ;; a cell spanning columns, empty ones after it, so that the columns line up;
                ;; each cell takes room in the note, an empty one too
                (let ((text (docx-read-cell cell))
-                     (span (max 1 (min 63 (or (xml-number (first (xml-find-all (xml-child cell "w:tcPr") "w:gridSpan"))
-                                                          "w:val")
-                                              1)))))
+                     (span (docx-cell-span cell)))
                  (office-spend (+ (length text) span))
                  (push text cells)
                  (loop repeat (1- span) do (push "" cells)))))))
@@ -1099,7 +1142,7 @@ of it (DOCX-FIELD-STEP)."
              (when in-list (terpri out) (setf in-list nil))
              (docx-write-block-words (org-guarded-lines (docx-equation-words child)) out))
             ((string= name "mc:AlternateContent")
-             (let ((choice (docx-alternate-read child)) (older (docx-older-words child)))
+             (let ((choice (office-alternate-shown child)) (older (docx-older-words child)))
                (when choice (docx-read-block choice out))
                (when older (docx-write-block-words older out))))
             ;; paragraphs put in or taken out whole

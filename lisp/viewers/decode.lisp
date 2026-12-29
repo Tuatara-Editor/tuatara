@@ -31,9 +31,9 @@ buffer, such as a picture drawn or a PDF's text taken out: \\[keyboard-quit]
 in that buffer stops it (STOP-DECODING), its programs ended with all they
 started, as killing the buffer or leaving does.")
 
-(defmethod tuatara.runtime:job-at-exit ((job decoding-job))
-  "Decoding only shows something: stopped without asking."
-  :quiet)
+;; decoding only shows something: stopped without asking
+(tuatara.runtime:define-job-words decoding-job
+  :at-exit :quiet)
 
 (define-record (drawing-job (:include decoding-job) (:constructor nil) (:copier nil))
   "A decoding job drawing the picture of the file at PATH (START-DRAWING-JOB):
@@ -241,7 +241,7 @@ part of it, without the program's name and where in its source it said it
   (let ((line (find-if (lambda (line)
                          (cl-ppcre:scan
                           "(?i)premature end|corrupt|truncat|damaged|unexpected end|insufficient image data" line))
-                       (uiop:split-string (or said "") :separator '(#\Newline)))))
+                       (uiop:split-string (tuatara.runtime:secrets-hidden (or said "")) :separator '(#\Newline)))))
     (and line (escape-controls
                (string-trim " " (cl-ppcre:regex-replace "(?: [`'(].*| @ .*)$"
                                                         ;; magick:, convert-im6.q16:, gm convert:
@@ -280,7 +280,7 @@ another field of its own words, or one pdfinfo is not known to write. When no
 field pdfinfo finds is read, debug mode says so."
   (destructuring-bind (own found) *pdf-info-fields*
     (let* ((lines (coerce (uiop:split-string info :separator '(#\Newline)) 'vector))
-           (end (or (position "" lines :test-not #'string= :from-end t) -1))
+           (end (or (position-if-not (lambda (line) (string= line "")) lines :from-end t) -1))
            (limit (length found))
            (tail '())
            (fields '())
@@ -556,14 +556,20 @@ is not where it says."
         (let ((jpeg (tuatara.io:read-fd-exactly fd length offset)))
           (and jpeg (tuatara.text:octets-at-p jpeg '(#xFF #xD8 #xFF)) jpeg))))))
 
+(defun tiff-directory-count (fd at big)
+  "How many entries the directory at octet AT of the TIFF open as file descriptor (FD) says it
+has, its numbers BIG-endian or not; NIL when that cannot be read. An entry takes 12 octets, and where
+the next directory is, after the last, 4."
+  (let ((octets (tuatara.io:read-fd-exactly fd 2 at)))
+    (and octets (tuatara.text:octets-integer octets 0 2 :big-endian big))))
+
 (defun tiff-file-size (fd head)
   "The width and height of the first image of the TIFF open as file descriptor
 (FD), whose first octets are HEAD, its first directory read where it
 stands, as two values; NIL when it cannot be."
   (let* ((little (= (aref head 0) 73))
          (ifd (tuatara.text:octets-integer head 4 4 :big-endian (not little)))
-         (count-octets (and ifd (tuatara.io:read-fd-exactly fd 2 ifd)))
-         (count (and count-octets (tuatara.text:octets-integer count-octets 0 2 :big-endian (not little))))
+         (count (and ifd (tiff-directory-count fd ifd (not little))))
          (directory (and count (plusp count) (tuatara.io:read-fd-exactly fd (+ 2 (* 12 count)) ifd)))
          (entries (and directory (tuatara.io:tiff-entries directory :ifd 0 :little little)))
          (width (fourth (assoc 256 entries)))

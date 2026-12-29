@@ -102,15 +102,72 @@ cl-ppcre tries each in turn for every character of a text."
                      (t (mapcar #'walk node)))))
       (walk tree))))
 
+(defun start-passed-over-p (tree)
+  "True when cl-ppcre, given the parse TREE, would pass over places where a match
+starts. Of a pattern that begins with .* it tries the text's start and the
+places after a newline alone, or in single-line mode the first place alone. It
+takes one for such a pattern too when something of no width stands before the
+.*, as \\b does in \\b.*b, though the match may start wherever that holds. And
+a .* that a group takes, for the pattern to meet again, as in (.*)b\\1, may
+match only from further on, and so may one round a group that a condition asks
+for, as in (.)*b(?(1)a|c). After ^ the starts of lines are right, but not in
+single-line mode."
+  (let ((elsewhere nil) (single (tree-has tree :single-line-mode-p)) (groups 0) (asked '()) (conditions '()))
+    ;; the parts in turn, as cl-ppcre reads them, up to the first that takes text or that it stops at;
+    ;; INSIDE: the numbers and names of the groups a part stands in
+    (labels ((note-asked (part)
+               ;; ASKED: the groups a :BACK-REFERENCE or a :BRANCH in PART asks for, CONDITIONS those of a :BRANCH
+               (when (consp part)
+                 (when (member (first part) '(:back-reference :branch)) (push (second part) asked))
+                 (when (eq (first part) :branch) (push (second part) conditions))
+                 (mapc #'note-asked (rest part))))
+             (walk (part inside)
+               (case (if (consp part) (first part) part)
+                 ((:word-boundary :non-word-boundary :end-anchor :modeless-end-anchor
+                   :modeless-end-anchor-no-newline)
+                  (setf elsewhere t))
+                 (:start-anchor (if single (setf elsewhere t) (return-from start-passed-over-p nil)))
+                 ((:void :flags :case-insensitive-p :case-sensitive-p :multi-line-mode-p :not-multi-line-mode-p
+                   :single-line-mode-p :not-single-line-mode-p))
+                 ((:sequence :group) (dolist (each (rest part)) (walk each inside)))
+                 (:register (walk (second part) (cons (incf groups) inside)))
+                 (:named-register (walk (third part) (list* (incf groups) (second part) inside)))
+                 ((:greedy-repetition :non-greedy-repetition)
+                  (destructuring-bind (least most repeated) (rest part)
+                    (when (and (eql least 1) (eql most 1))
+                      (return-from walk (walk repeated inside)))
+                    (note-asked tree)
+                    (return-from start-passed-over-p
+                      (and (eql least 0) (null most)
+                           (or elsewhere
+                               (intersection inside asked :test #'equal)
+                               (let ((last (+ groups (tree-group-count repeated))))
+                                 (some (lambda (group) (and (integerp group) (< groups group (1+ last))))
+                                       conditions)))
+                           t))))
+                 (t (unless (equal part "") (return-from start-passed-over-p nil))))))
+      (walk tree '())
+      nil)))
+
+(defun every-start-scanner (tree &key case-fold multi-line)
+  "The cl-ppcre scanner of the parse TREE that finds a match wherever one starts
+\(START-PASSED-OVER-P), ignoring case with CASE-FOLD, ^ and $ matching at lines
+with MULTI-LINE. Every pattern somebody writes is compiled by it, so the tree is
+weighed here as cl-ppcre is given it, whatever was added to the pattern before
+\(CHECK-PATTERN-WEIGHT)."
+  (check-pattern-weight tree)
+  ;; cl-ppcre looks for no start to go by inside a choice, and drops a choice of one
+  (handler-case (with-pattern-syntax
+                  (cl-ppcre:create-scanner (if (start-passed-over-p tree) (list :alternation tree) tree)
+                                           :case-insensitive-mode case-fold :multi-line-mode multi-line))
+    ;; it counts the characters of the shortest match in a fixnum
+    (type-error () (refuse-pattern "too large: a match would be longer than any text"))))
+
 (defun tree-scanner (tree filtered case-fold)
   "The cl-ppcre scanner of TREE, a parse tree ready for it, FILTERED and CASE-FOLD
-as ENGINE-SCANNERS takes them. The tree is weighed as it is given to cl-ppcre,
-whatever was added to the pattern before (CHECK-PATTERN-WEIGHT)."
+as ENGINE-SCANNERS takes them."
   ;; card numbers: read by code as they are matched
-  (let ((tree (check-pattern-weight (quick-sets (if filtered (filter-tree tree) tree)))))
-    ;; cl-ppcre counts the characters of the shortest match in a fixnum
-    (handler-case (cl-ppcre:create-scanner tree :case-insensitive-mode case-fold :multi-line-mode t)
-      (type-error () (refuse-pattern "too large: a match would be longer than any text")))))
+  (every-start-scanner (quick-sets (if filtered (filter-tree tree) tree)) :case-fold case-fold :multi-line t))
 
 (defun engine-scanners (tree filtered case-fold &key (guarded t))
   "The scanners of TREE, a cl-ppcre parse tree with its case folded
@@ -245,12 +302,17 @@ of its parse tree, gives the one compiled, as COMPILE-LOOK-ALIKES widens it."
                                      :reach reach))))))
     scanner))
 
+(defun pattern-tree (pattern)
+  "The parse tree of PATTERN, a regular expression as every search reads one; NIL
+when it cannot be used."
+  (handler-case (engine-tree (engine-pattern pattern))
+    ((or cl-ppcre:ppcre-syntax-error pattern-refused) () nil)))
+
 (defun pattern-group-count (pattern)
   "How many numbered groups PATTERN, a regular expression, has, its named
 groups among them; 0 for a pattern that cannot be used."
   (tree-group-count (tuatara.runtime:ignoring-errors-reported ("counting the groups of ~s" pattern)
-                      (handler-case (with-pattern-syntax (engine-tree (engine-pattern pattern)))
-                        ((or cl-ppcre:ppcre-syntax-error pattern-refused) () nil)))))
+                      (pattern-tree pattern))))
 
 (defun pattern-goes-on-p (old new)
   "True when NEW, a regular expression, is OLD with characters standing for
@@ -259,18 +321,17 @@ It is read off the two as they are parsed, so that anything else typed at the
 end of OLD, such as a repeat, a choice or the rest of an escape, is not taken
 for that. Whether each ignores case is not looked at. NIL when one of them
 cannot be used."
-  (labels ((parsed (pattern)
-             (parts (with-pattern-syntax (engine-tree (engine-pattern pattern)))))
-           (parts (tree)
+  (labels ((parts (tree)
              (cond ((stringp tree) (coerce tree 'list))
                    ((and (consp tree) (eq (first tree) :sequence)) (mapcan #'parts (rest tree)))
                    ((eq tree :void) '())
                    (t (list tree)))))
     (tuatara.runtime:ignoring-errors-reported ("reading what was added to ~s" old)
-      (handler-case (let* ((old (parsed old)) (new (parsed new)) (end (mismatch old new :test #'equal)))
-                      (or (null end)
-                          (and (= end (length old)) (every #'characterp (nthcdr end new)))))
-        ((or cl-ppcre:ppcre-syntax-error pattern-refused) () nil)))))
+      (let ((old (pattern-tree old)) (new (pattern-tree new)))
+        (and old new
+             (let* ((old (parts old)) (new (parts new)) (end (mismatch old new :test #'equal)))
+               (or (null end)
+                   (and (= end (length old)) (every #'characterp (nthcdr end new))))))))))
 
 (defparameter *repeat-bound-most* 10
   "The largest bound of a repeat taken as bounded by NESTED-REPEAT-TREE-P: a
@@ -395,9 +456,12 @@ and are not refused."
 without bound a part that itself repeats, a back-reference to a group that
 repeats or a choice whose choices may start alike; the true value says which,
 as NESTED-REPEAT-TREE-P's does."
-  (nested-repeat-tree-p (handler-case (with-pattern-syntax (engine-tree (engine-pattern pattern)))
-                          ((or cl-ppcre:ppcre-syntax-error pattern-refused) () nil))
-                        :alternations t))
+  (nested-repeat-tree-p (pattern-tree pattern) :alternations t))
+
+(defun literal-scanner (string case-fold)
+  "A scanner for STRING's text, nothing in it special, ignoring case when
+CASE-FOLD (COMPILE-REGEX)."
+  (compile-regex (cl-ppcre:quote-meta-chars string) :case-fold case-fold))
 
 (defun compile-pattern (pattern &key (regex t) (case-fold nil fold-given) or-text untrusted)
   "A scanner for PATTERN as every search reads it (COMPILE-REGEX): a regular
@@ -416,8 +480,7 @@ for with FILE-PATTERN-TEST. With UNTRUSTED :OWN, for a pattern of a setting,
 which nobody is there to stop, only the repeat of a repeat is refused: it may be
 as long and as large as a typed one."
   (labels ((text ()
-             (compile-regex (cl-ppcre:quote-meta-chars pattern)
-                            :case-fold (if fold-given case-fold (case-fold-p pattern))))
+             (literal-scanner pattern (if fold-given case-fold (case-fold-p pattern))))
            (regex ()
              (when (and untrusted (not (eq untrusted :own)))
                (let ((text (engine-pattern pattern)))

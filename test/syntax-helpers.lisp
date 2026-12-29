@@ -983,6 +983,20 @@ int main(void) {
                  (sb-posix:unlink program))
                (tuatara.syntax:grammar-directories :fresh t)
                (look-often nil)
+               ;; one put there meanwhile: found once the seconds after which it is looked for again are over
+               (let ((tuatara.syntax::*helper-look-again* 1/20)
+                     (program (merge-pathnames tuatara.syntax::*helper-program* empty)))
+                 (tuatara.syntax:grammar-directories :fresh t)
+                 (false (tuatara.syntax::usable-helper-program (tuatara.syntax:grammar-directories)))
+                 (put-file program "")
+                 ;; not written when the one of another protocol was
+                 (sb-posix:utimes program 1000000001 1000000001)
+                 (true (tuatara.runtime:wait-until (lambda () (not (tuatara.syntax::helper-program-missing-p))) 20))
+                 (true (tuatara.syntax::usable-helper-program (tuatara.syntax:grammar-directories)))
+                 (false (tuatara.syntax::helper-program-missing-p))
+                 (sb-posix:unlink program))
+               (tuatara.syntax:grammar-directories :fresh t)
+               (look-often nil)
                ;; the directories changed to those that have it
                (setf tuatara.syntax:*grammar-directories* there)
                (false (tuatara.syntax::helper-program-missing-p))
@@ -1203,6 +1217,40 @@ int main(void) {
            (false (gethash "toml" tuatara.syntax::**grammars**))
            (true (tuatara.syntax:find-grammar "toml")))
       (if kept (setf (gethash "toml" tuatara.syntax::**grammars**) kept) (remhash "toml" tuatara.syntax::**grammars**)))))
+
+(define-test (syntax slow-grammar-load-not-waited-for)
+  ;; a grammar slow to load does not hold the editor's thread: loaded in the background, asked for once however often
+  ;; it is looked for meanwhile, and there once it has come
+  (uiop:with-temporary-file (:pathname file :type "so")
+    (let* ((name "loadingslowly") (gate (sb-thread:make-semaphore)) (asked 0)
+           (tuatara.syntax:*grammar-directories* (list (uiop:native-namestring (uiop:pathname-directory-pathname file))))
+           (there (merge-pathnames (format nil "~a.so" name) file))
+           (tuatara.runtime:*host* (make-answering-host 'tuatara.syntax:host-must-not-wait-p (this-thread-only))))
+      (unwind-protect
+           (progn
+             (put-file there "")
+             (tuatara.syntax:grammar-directories :fresh t)
+             (sb-int:encapsulate 'tuatara.syntax:kept-helper 'there (constantly t))
+             (sb-int:encapsulate 'tuatara.syntax::load-grammar 'slow
+                                 (lambda (function name)
+                                   (declare (ignore function))
+                                   (incf asked)
+                                   (sb-thread:wait-on-semaphore gate :timeout 20)
+                                   (tuatara.syntax::make-grammar name (vector) (vector))))
+             (let ((began (get-internal-real-time)))
+               (loop repeat 3 do (false (tuatara.syntax:find-grammar name)))
+               (true (< (- (get-internal-real-time) began) (* 10 internal-time-units-per-second))))
+             (true (tuatara.syntax:grammar-pending-p name))
+             (is = 1 asked)
+             (sb-thread:signal-semaphore gate)
+             (true (tuatara.runtime:wait-until (lambda () (tuatara.syntax:find-grammar name)) 20))
+             (is = 1 asked)
+             (false (tuatara.syntax:grammar-pending-p name)))
+        (sb-thread:signal-semaphore gate 3)
+        (sb-int:unencapsulate 'tuatara.syntax::load-grammar 'slow)
+        (sb-int:unencapsulate 'tuatara.syntax:kept-helper 'there)
+        (remhash name tuatara.syntax::**grammars**)
+        (uiop:delete-file-if-exists there)))))
 
 (define-test (syntax slow-grammar-load-not-counted)
   ;; a grammar slow to load is given up on this time, not counted against it
@@ -1532,11 +1580,13 @@ int main(void) {
   ;; reads last
   (let ((slow (tuatara.buffer:make-buffer "*slow*" :text "a"))
         (quick (tuatara.buffer:make-buffer "*quick*" :text "a"))
+        (awaited (copy-structure (language-named 'rust)))
         (now (get-internal-real-time)))
     (unwind-protect
          (progn
+           (setf (slot-value awaited 'tuatara.defaults::grammar) "nobodyanswers")
            (loop for (buffer seconds) in (list (list slow 100) (list quick 2))
-                 do (setf (tuatara.buffer:buffer-local buffer :syntax-pending) 'some-language
+                 do (setf (tuatara.buffer:buffer-local buffer :syntax-pending) awaited
                           (tuatara.buffer:buffer-local buffer :syntax-pending-next)
                           (+ now (* seconds internal-time-units-per-second))))
            (dolist (order (list (list slow quick) (list quick slow)))
@@ -1545,6 +1595,22 @@ int main(void) {
                (true (and wait (< wait 3)) "~a" wait))))
       (tuatara.buffer:kill-buffer slow)
       (tuatara.buffer:kill-buffer quick))))
+
+;; The first tick after a grammar's load, which wakes the editor, starts the parse of a buffer that waits for it,
+;; though the pause between two tries is not over.
+(define-test (syntax grammar-loaded-parses-at-the-next-tick)
+  (with-test-buffer (b "*grammar-awaited*" :text "fn main() {}")
+    (tuatara.modes:set-major-mode b 'tuatara.defaults::rust-mode)
+    (true (tuatara.syntax:find-grammar "rust"))
+    (tuatara.syntax:detach-syntax b)
+    (let ((tuatara.buffer:*buffers* (list b)))
+      (setf (tuatara.buffer:buffer-local b :syntax-pending) (language-named 'rust)
+            (tuatara.buffer:buffer-local b :syntax-pending-tries) 6
+            (tuatara.buffer:buffer-local b :syntax-pending-next)
+            (+ (get-internal-real-time) (* 100 internal-time-units-per-second)))
+      (tuatara.defaults::syntax-refresh-tick nil)
+      (true (tuatara.syntax:buffer-syntax b))
+      (false (tuatara.buffer:buffer-local b :syntax-pending)))))
 
 (define-test (syntax faults-noted-at-once-all-kept)
   ;; grammars gone wrong noted on several threads at once, for a helper and for a buffer, are
@@ -1598,3 +1664,35 @@ int main(void) {
              (true (< polls 6) "~d looks in 0.3 s" polls))
         (tuatara.syntax::close-call call)
         (tuatara.runtime:close-fd-quietly theirs)))))
+
+(define-test (syntax start-in-the-background-names-its-buffer)
+  ;; a helper started in the background for one buffer has the editor paint the frames showing that buffer alone
+  (let* ((named '())
+         (tuatara.runtime:*host* (make-answering-host 'tuatara.runtime:host-wake
+                                                      (lambda (buffers ranges)
+                                                        (declare (ignore ranges))
+                                                        (push buffers named)))))
+    (tuatara.syntax::start-in-background (constantly nil) (constantly nil) '(:a-buffer))
+    (true (wait-until (lambda () named) 10))
+    (is equal '((:a-buffer)) named)))
+
+(define-test (syntax own-helper-started-names-its-buffer)
+  ;; a buffer whose own helper is started in the background, the sandbox not yet known, is the one named
+  (let* ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*own-helper*") :text "x"))
+         (named '())
+         (tuatara.runtime:*host* (make-answering-host 'tuatara.runtime:host-wake
+                                                      (lambda (buffers ranges)
+                                                        (declare (ignore ranges))
+                                                        (push buffers named)))))
+    (unwind-protect
+         (with-functions-replaced ((tuatara.syntax::waiting-allowed-p (constantly nil))
+                                   (tuatara.syntax::buffer-text-trusted-p (constantly nil))
+                                   (tuatara.syntax::helpers-refused-p (constantly nil))
+                                   (tuatara.syntax::helper-program-missing-p (constantly nil))
+                                   (tuatara.syntax::usable-helper-program (constantly t))
+                                   (tuatara.io:sandbox-status-now (constantly :unknown))
+                                   (tuatara.syntax::buffer-helper (constantly nil)))
+           (false (tuatara.syntax::buffer-helper-soon buffer))
+           (true (wait-until (lambda () named) 10))
+           (is equal (list (list buffer)) named))
+      (tuatara.buffer:kill-buffer buffer))))

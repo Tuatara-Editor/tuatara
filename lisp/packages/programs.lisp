@@ -239,7 +239,9 @@ unless the setting names another program than the package does. Refused, saying
 what is the matter, for a setting that holds no name, a relative path or a path
 that leads to no program (USER-PROGRAM-PATH)."
   (let* ((setting (getf need :setting)) (name (symbol-value setting)))
-    (unless (stringp name) (refuse "~(~a~) is ~s, not the name of a program" setting name))
+    (unless (stringp name)
+      (refuse "~(~a~) is ~a, not the name of a program" setting
+              (tuatara.runtime:variable-value-words setting #'prin1-to-string)))
     (or (need-own-path need name)
         (and (member name (alexandria:ensure-list (getf need :programs)) :test #'equal)
              (fetched-program-path need)))))
@@ -442,7 +444,7 @@ that comes by itself while you may be typing, the answer is typed and ended with
                                                  (tuatara.text:octets-words (third file))))
                                  (details (program-question-details need path file)))
                              (if typed
-                                 (yes-or-no-p* prompt :details details)
+                                 (yes-or-no-p* prompt :fresh t :details details)
                                  (y-or-n-p* prompt :fresh t :details details)))
                            (let ((job (make-program-fetch need path file)))
                              (tuatara.runtime:start-job-thread

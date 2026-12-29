@@ -251,6 +251,7 @@ when it says none this reads."
 (defun zoneinfo-file-octets (path)
   "The octets of the zoneinfo file at PATH, NIL when it cannot be read or is larger than *ZONEINFO-LARGEST*."
   (tuatara.runtime:ignoring-errors-reported ("reading the zoneinfo file ~a" path)
+    ;; no such file is no such zone, as a name from a file's text may be: nothing to report
     (handler-case (tuatara.io:file-octets path :limit *zoneinfo-largest*)
       (tuatara.io:file-system-error () nil))))
 

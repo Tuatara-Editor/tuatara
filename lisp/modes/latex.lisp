@@ -161,7 +161,9 @@ kept."
   (let* ((version (tuatara.buffer:buffer-version buffer))
          (kept (tuatara.buffer:buffer-local buffer 'latex-skipped-spans)))
     (multiple-value-bind (low high growth)
-        (and kept (if (eq (first kept) version) most-positive-fixnum (unchanged-before (first kept) version)))
+        (and kept (if (eq (first kept) version)
+                      most-positive-fixnum
+                      (tuatara.text:unchanged-before (first kept) version)))
       (unless low
         (setf kept (setf (tuatara.buffer:buffer-local buffer 'latex-skipped-spans)
                          (list version 0 (make-array 16 :adjustable t :fill-pointer 0)))
@@ -438,13 +440,10 @@ preamble, what is between its \\documentclass line and that, as two values;
 in), or one further than *LATEX-ENVIRONMENT-REACH* from the start. Kept
 while the text up to the body is unchanged (UNCHANGED-BEFORE): typing in the
 body reads it no more."
-  (let ((version (tuatara.buffer:buffer-version buffer))
-        (kept (tuatara.buffer:buffer-local buffer 'latex-preamble)))
-    (when (and kept (not (eq (car kept) version))
-               (let ((low (unchanged-before (car kept) version)))
-                 (and low (>= low (if (plusp (second kept)) (second kept) *latex-environment-reach*)))))
-      (setf (car kept) version))
-    (unless (and kept (eq (car kept) version))
+  (values-list
+   (kept-from-head
+    buffer 'latex-preamble nil
+    (lambda ()
       (let* ((text (tuatara.buffer:buffer-string
                     buffer :end (tuatara.text:rope-char-start
                                  (tuatara.buffer:buffer-text buffer)
@@ -452,12 +451,10 @@ body reads it no more."
              (begin (cl-ppcre:scan "(?m)^[^%\\n]*?\\\\begin\\{document\\}" text))
              (body (and begin (search "\\begin{document}" text :start2 begin)))
              (class (and body (cl-ppcre:scan "(?m)^[^%\\n]*?\\\\documentclass" text :end body)))
-             (after-class (if class (or (position #\Newline text :start class) body) 0)))
-        (setf kept (setf (tuatara.buffer:buffer-local buffer 'latex-preamble)
-                         (list version
-                               (if body (tuatara.text:string-octet-length text :end (+ body 16)) 0)
-                               (and body (string-trim '(#\Newline) (subseq text (min after-class body) body))))))))
-    (values (second kept) (third kept))))
+             (after-class (if class (or (position #\Newline text :start class) body) 0))
+             (starts (if body (tuatara.text:string-octet-length text :end (+ body 16)) 0)))
+        (values (list starts (and body (string-trim '(#\Newline) (subseq text (min after-class body) body))))
+                (if body starts *latex-environment-reach*)))))))
 
 (defun latex-formula-end (text from close limit)
   "Where the formula of TEXT that begins at FROM ends, after its CLOSE (a

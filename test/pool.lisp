@@ -407,3 +407,64 @@ asleep), as Linux counts it."
     (sb-thread:with-mutex (tuatara.runtime::**stop-lock**)
       (false (gethash inner tuatara.runtime::**stop-entries**) "the inner work's entry is gone")
       (false (gethash outer tuatara.runtime::**stop-entries**) "the outer work's entry is gone"))))
+
+(defun tasks-on-workers (function)
+  "What FUNCTION, of no arguments, returned in tasks run on the pool's own threads,
+none where the calling thread ran them all."
+  (let ((here sb-thread:*current-thread*))
+    (loop for (thread . value) across (tuatara.runtime:run-tasks
+                                       (coerce (loop repeat 64
+                                                     collect (lambda ()
+                                                               (sleep 0.005)
+                                                               (cons sb-thread:*current-thread* (funcall function))))
+                                               'simple-vector))
+          unless (eq thread here) collect value)))
+
+(define-test (pool tasks-hold-the-secret-at-hand)
+  ;; a task run by a worker works with the secret at hand where it was handed over, and the worker with none after,
+  ;; though the pool was made while there was one
+  (let ((tuatara.runtime::*pool* nil))
+    (flet ((secrets () (remove-duplicates (tasks-on-workers (lambda () tuatara.runtime:*secret-at-hand*)))))
+      (unwind-protect
+           (progn
+             (let ((tuatara.runtime:*secret-at-hand* t)) (is equal '(t) (secrets)))
+             (is equal '(nil) (secrets)))
+        (when tuatara.runtime::*pool*
+          (mapc #'sb-thread:terminate-thread (tuatara.runtime::pool-threads tuatara.runtime::*pool*)))))))
+
+(define-test (pool tasks-let-go-once-run)
+  ;; an idle worker keeps the last batch it helped with, but not its tasks nor what they were given
+  (let ((batch (tuatara.runtime::make-batch (vector (lambda () 1) (lambda () (error "boom"))))))
+    (tuatara.runtime::work-on batch)
+    (true (sb-thread:wait-on-semaphore (tuatara.runtime::batch-done batch) :timeout 5))
+    (is equalp #() (tuatara.runtime::batch-tasks batch))
+    (is = 1 (aref (tuatara.runtime::batch-results batch) 0))
+    (true (typep (aref (tuatara.runtime::batch-errors batch) 1) 'error))
+    ;; a worker coming late finds nothing to do
+    (tuatara.runtime::work-on batch)
+    (is = 0 (sb-thread:semaphore-count (tuatara.runtime::batch-done batch)))))
+
+(define-test (pool idle-workers-keep-nothing-of-a-task)
+  ;; what tasks were given is garbage once they have run, though the workers that ran them only wait
+  (let ((pool nil) (given '()))
+    (flet ((hand-over ()
+             ;; on a thread of its own, whose stack goes with it
+             (let ((tuatara.runtime::*pool* nil))
+               (loop repeat 20
+                     do (let ((thing (make-array 100 :initial-element 0)))
+                          (push (sb-ext:make-weak-pointer thing) given)
+                          (tuatara.runtime:run-tasks
+                           (coerce (loop repeat 16 collect (lambda () (sleep 0.001) (incf (aref thing 0)) nil))
+                                   'simple-vector))))
+               (setf pool tuatara.runtime::*pool*)
+               nil)))
+      (unwind-protect
+           (progn
+             (sb-thread:join-thread (sb-thread:make-thread #'hand-over))
+             (true pool)
+             (true (wait-until (lambda ()
+                                 (sb-ext:gc :full t)
+                                 (notany #'sb-ext:weak-pointer-value given))
+                               10)
+                   "~d of ~d kept" (count-if #'sb-ext:weak-pointer-value given) (length given)))
+        (when pool (mapc #'sb-thread:terminate-thread (tuatara.runtime::pool-threads pool)))))))

@@ -224,7 +224,7 @@ class Session:
         if record:
             self.record = open(record, "w")
             self.record.write(json.dumps({"version": 2, "width": columns, "height": rows,
-                                          "timestamp": int(time.time()), "title": argv[0]}) + "\n")
+                                          "timestamp": int(time.time()), "title": os.path.basename(argv[0])}) + "\n")
             self._record_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         pid, fd = pty.fork()
         if pid == 0:

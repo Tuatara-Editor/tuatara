@@ -13,7 +13,7 @@
 
 ;;; Kinds and bounds
 
-(defconstant +protocol+ 12
+(defconstant +protocol+ 13
   "The number of the messages' format, said first both ways: a client and an
 editor of different numbers, or of different builds, do not talk.")
 
@@ -372,6 +372,7 @@ them."
   (images nil :documentation "True when the client shows pictures.")
   (reorders nil :documentation "True when the client turns right-to-left text round itself.")
   (style nil :documentation "The desktop's style the client knows, :dark, :light or NIL.")
+  (style-words nil :documentation "What the client says of how it knows the desktop's style, or NIL.")
   (font-steps nil :documentation "The steps the client's font is scaled by, or NIL.")
   (description nil :documentation "Where the client shows the editor, in words, or NIL.")
   (self-check '() :documentation "What the client says of itself for \\[self-check],
@@ -455,7 +456,9 @@ families without their variants, :NO-FONTS for its self-check alone."
         (put-number box (if cell-height (min 65535 (max 1 (round cell-height))) 0) 2)
         (put-flags box 1 *facts-flags* :images (frontend-images-p frontend)
                                        :reorders (frontend-reorders-text-p frontend))
-        (put-number box (or (position (frontend-desktop-style frontend) *styles*) 0) 1)
+        (multiple-value-bind (style words) (frontend-desktop-style frontend)
+          (put-number box (or (position style *styles*) 0) 1)
+          (put-text box (or words "") +most-description+))
         (put-number box (if steps (max (- +most-font-steps+) (min +most-font-steps+ steps)) 0) 2)
         (put-text box (or (frontend-description frontend) "") +most-description+)
         (when whole
@@ -491,6 +494,8 @@ families without their variants, :NO-FONTS for its self-check alone."
       (setf (facts-images facts) (flag-set-p *facts-flags* :images flags)
             (facts-reorders facts) (flag-set-p *facts-flags* :reorders flags)))
     (setf (facts-style facts) (svref *styles* (take-bounded inbox 1 0 (1- (length *styles*)) "a style")))
+    (let ((words (take-text inbox +most-description+)))
+      (setf (facts-style-words facts) (and (plusp (length words)) words)))
     (let ((steps (take-signed inbox 2)))
       (unless (<= (- +most-font-steps+) steps +most-font-steps+) (malformed "font steps ~d" steps))
       (when (facts-window facts) (setf (facts-font-steps facts) steps)))
@@ -864,9 +869,9 @@ when more follows in the next."
   "True when what the message being read from INBOX carries goes on in the next."
   (= 1 (take-bounded inbox 1 0 1 "a flag saying more follows")))
 
-(defun take-event (inbox frame)
-  "Read an event from INBOX, as PUT-EVENT-MESSAGE put it, naming FRAME; a
-paste as two values, its text's piece and true when more of it follows, the
+(defun take-event (inbox)
+  "Read an event from INBOX, as PUT-EVENT-MESSAGE put it, naming no frame;
+a paste as two values, its text's piece and true when more of it follows, the
 event then made by the caller once it has all; files dropped likewise as an
 event of the files this message names, and true when more follow."
   (let ((kind (svref *event-kinds* (take-bounded inbox 1 0 (1- (length *event-kinds*)) "an event kind"))))
@@ -883,11 +888,9 @@ event of the files this message names, and true when more follow."
                   (make-event :key :key (make-key base :ctrl (flag-set-p *key-flags* :ctrl flags)
                                                        :meta (flag-set-p *key-flags* :meta flags)
                                                        :shift (flag-set-p *key-flags* :shift flags)
-                                                       :column column :row row)
-                                   :frame frame)))
+                                                       :column column :row row))))
           (:resize (make-event :resize :width (take-bounded inbox 2 1 +most-columns+ "a width")
-                                       :height (take-bounded inbox 2 1 +most-rows+ "a height")
-                                       :frame frame))
+                                       :height (take-bounded inbox 2 1 +most-rows+ "a height")))
           (:paste (let ((more (take-more inbox)))
                     (values (take-text inbox +text-piece+) more)))
           (:drop (let* ((more (take-more inbox))
@@ -896,8 +899,8 @@ event of the files this message names, and true when more follow."
                                      collect (take-text inbox +most-dropped-name+))))
                    (unless (every #'dropped-name-p files)
                      (malformed "a file dropped whose name is empty or holds a control character"))
-                   (values (make-event :drop :files files :column column :row row :frame frame) more)))
-          ((:close :focus) (make-event kind :frame frame)))
+                   (values (make-event :drop :files files :column column :row row) more)))
+          ((:close :focus) (make-event kind)))
       (message-read inbox))))
 
 ;;; Answers, from a client
@@ -974,7 +977,7 @@ piece of it, MORE true when more follows) or an integer."
       (integer (put-number box 2 1) (put-number box (max (- +most-font-steps+) (min +most-font-steps+ answer)) 2)))
     (end-message box at)))
 
-(defun take-answer (inbox)
+(defun take-answer-message (inbox)
   "Read an answer from INBOX, as PUT-ANSWER put it: its request's number, the
 answer, and true when it is a piece of text with more to follow. An integer
 is taken within the bounds of a font's steps (+MOST-FONT-STEPS+ either way),

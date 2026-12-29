@@ -18,12 +18,16 @@
   (:import-from #:tuatara.defaults
                 #:*display-toggles* #:*global-keymap* #:*init-file-stop* #:init-file-trouble
                 #:*init-form-line* #:note-unsettled-directories #:settle-directories
-                #:init-form-failure-words #:init-form-failure-kind #:note-init-file-failure #:*mode-commands*
+                #:init-form-failure-words #:init-form-failure-kind #:note-init-file-failure
+                #:forget-package-init-failures
+                #:evaluate-form-of-init-file #:*load-package-gave-nil* #:*mode-commands*
                 #:act-on-list #:ask-list-question #:buffer-in-mode #:call-with-ssh-directory
                 #:commands-for-mode #:config-file
                 #:define-state-list #:delete-entries #:delete-private-directory #:memory-bases #:new-memory-directory
                 #:display-toggle-name #:editor-package-p #:name-near-p
                 #:entry-list-keys #:entry-preview-again #:entry-preview-keys #:entry-preview-width
+                #:data-file-text #:after-key-import #:gpg-failure-words #:gpg-home #:gpg-in-background #:gpg-run
+                #:*gpg-listing-seconds*
                 #:escape-path #:field-line-key #:gpg-signatures #:gpg-status-lines #:gpg-vouched-names
                 #:init-file-text #:keep-shown-current
                 #:list-entry-at

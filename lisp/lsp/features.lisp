@@ -780,13 +780,8 @@ O(log uses + those shown)."
   (let* ((buffer (tuatara.display:window-buffer window))
          (placed (tuatara.buffer:buffer-local buffer 'lsp-symbol-highlights)))
     (when (and placed (plusp (length rows)))
-      (let ((from (tuatara.display:row-start (aref rows 0)))
-            (to (tuatara.display:row-end (aref rows (1- (length rows))))))
-        (loop for i from (placed-first placed buffer (lambda (h) (> (second h) from)))
-                below (length (placed-items placed))
-              for (start end face) = (placed-item placed i buffer)
-              while (< start to)
-              when (< start end) collect (list start end face))))))
+      (placed-between placed buffer (tuatara.display:row-start (aref rows 0))
+                      (tuatara.display:row-end (aref rows (1- (length rows))))))))
 
 (defvar *lsp-rest* nil
   "Where the cursor last stopped in a buffer open in a language server, as
@@ -943,14 +938,15 @@ the prompt, and the details beside it naming the files, those outside the
 project first."
   (let* ((root (lsp-server-root server))
          (paths (remove-duplicates paths :test #'equal :from-end t))
-         (outside (remove-if (lambda (p) (tuatara.io:really-within-p p root)) paths))
+         (outside (remove-if (lambda (p) (lsp-server-holds-p server p)) paths))
          (inside (remove-if (lambda (p) (member p outside :test #'equal)) paths)))
-    (values (format nil "Change ~d file~:p for ~a?" (length paths) (lsp-server-name server))
-            (format nil "It ~:[would change them~;asks to change them of itself~]~@[, ~d outside its project~].~%~
-                         ~{~{~a ~a:~%~{  ~a~^~%~}~}~^~%~}"
-                    asked (and outside (length outside))
-                    (loop for (where files) in (list (list "Outside" outside) (list "In" inside))
-                          when files collect (list where (abbreviated-path root) (mapcar #'abbreviated-path files)))))))
+    (flet ((shown (path) (values (escape-controls (abbreviated-path path)))))
+      (values (format nil "Change ~d file~:p for ~a?" (length paths) (lsp-server-name server))
+              (format nil "It ~:[would change them~;asks to change them of itself~]~@[, ~d outside its project~].~%~
+                           ~{~{~a ~a:~%~{  ~a~^~%~}~}~^~%~}"
+                      asked (and outside (length outside))
+                      (loop for (where files) in (list (list "Outside" outside) (list "In" inside))
+                            when files collect (list where (shown root) (mapcar #'shown files))))))))
 
 (defun lsp-texts-sent (server)
   "The number of the text last sent of each document SERVER has, each (URI .
@@ -971,7 +967,7 @@ what was left alone, or NIL."
   (multiple-value-bind (changes others) (workspace-edit-changes edit)
     (let ((paths (remove nil (mapcar (lambda (change) (uri-path (car change))) changes))))
       (when (or (null paths)
-                (not (or asked (notevery (lambda (p) (tuatara.io:really-within-p p (lsp-server-root server))) paths)))
+                (not (or asked (notevery (lambda (p) (lsp-server-holds-p server p)) paths)))
                 (multiple-value-bind (prompt details) (workspace-edit-question server paths asked)
                   (y-or-n-p* prompt :fresh asked :details details)))
         (let ((done 0) (left '()))
@@ -985,21 +981,26 @@ what was left alone, or NIL."
           (values done (and left (format nil "left alone: ~{~a~^; ~}" (nreverse left)))))))))
 
 (define-lsp-request "workspace/applyEdit" (server params)
-  ;; asked as the next command; the server answered once that is done
+  ;; asked as the next command, where the command that makes the change was chosen; the server answered once that is
+  ;; done
   (let ((answer *lsp-answer*)
-        (asked (not (lsp-acting-p server)))
+        (acting (lsp-acting-p server))
         (texts (lsp-texts-sent server)))
-    (defer-action
-        (lambda ()
-          (multiple-value-bind (files left)
-              (lsp-apply-workspace-edit server (tuatara.text:json-get params "edit") :asked asked :texts texts)
-            (cond ((null files) (message "~a's change not made" (lsp-server-name server)))
-                  ((or (plusp files) left)
-                   (message "~a changed ~d file~:p~@[ (~a)~]~@[; ~a~]"
-                            (lsp-server-name server) files (tuatara.text:json-text params "label") left)))
-            (funcall answer (if (and files (null left))
-                                (tuatara.text:json-object "applied" t)
-                                (tuatara.text:json-object "applied" :false "failureReason" (or left "not made")))))))
+    (flet ((change ()
+             ;; C-g is no: the server waits for its answer all the same
+             (multiple-value-bind (files left)
+                 (undone-said ()
+                   (lsp-apply-workspace-edit server (tuatara.text:json-get params "edit")
+                                             :asked (not acting) :texts texts))
+               (cond ((null files) (message "~a's change not made" (lsp-server-name server)))
+                     ((or (plusp files) left)
+                      (message "~a changed ~d file~:p~@[ (~a)~]~@[; ~a~]"
+                               (lsp-server-name server) files (tuatara.text:json-text params "label") left)))
+               (funcall answer (if (and files (null left))
+                                   (tuatara.text:json-object "applied" t)
+                                   (tuatara.text:json-object "applied" :false
+                                                             "failureReason" (or left "not made")))))))
+      (funcall (or acting #'funcall) (lambda () (defer-action #'change))))
     :later))
 
 (define-command lsp-rename (:cursors :once)
@@ -1028,7 +1029,8 @@ change files outside the project."
                                    (defer-action
                                        (lambda ()
                                          (multiple-value-bind (files left)
-                                             (lsp-apply-workspace-edit server result :texts texts)
+                                             (undone-said ()
+                                               (lsp-apply-workspace-edit server result :texts texts))
                                            (if files
                                                (message "Renamed in ~d file~:p; not saved~@[; ~a~]" files left)
                                                (message "Not renamed")))))))))))))))
@@ -1048,7 +1050,7 @@ vector of the kinds wanted, or NIL for all."
                                              (setf (gethash "range" sent)
                                                    (doc-range doc server (diagnostic-start d) (diagnostic-end d)))
                                              sent))
-                                 (remove server diagnostics :key #'diagnostic-server :test-not #'eq))
+                                 (remove-if-not (lambda (of) (eq of server)) diagnostics :key #'diagnostic-server))
               "only" (or only :omit))))
 
 (define-command lsp-code-actions (:cursors :once)
@@ -1105,7 +1107,8 @@ said so."
                    (cond ((hash-table-p c) c) ((stringp c) action))))
         (left nil))
     (when edit
-      (multiple-value-bind (files why) (lsp-apply-workspace-edit server edit :texts texts)
+      (multiple-value-bind (files why)
+          (undone-said () (lsp-apply-workspace-edit server edit :texts texts))
         (setf left why)
         ;; an edit of nothing, as some servers send with their command, is made
         (when (or (null files) (and (zerop files) why))
@@ -1121,7 +1124,8 @@ said so."
                                       "arguments" (tuatara.text:json-items command "arguments"))
                                      (lambda (result error)
                                        (declare (ignore result))
-                                       (setf (lsp-server-acting server) (remove id (lsp-server-acting server)))
+                                       (setf (lsp-server-acting server)
+                                             (remove id (lsp-server-acting server) :key #'car))
                                        (when error
                                          (message "~a could not ~a: ~a" (lsp-server-name server)
                                                   (title-in-a-sentence (or (tuatara.text:json-text action "title")
@@ -1130,7 +1134,8 @@ said so."
                                                                          :setting nil))))
                                      :seconds *lsp-command-seconds*))
                ;; what the server changes meanwhile (workspace/applyEdit) is what was chosen
-               (push id (lsp-server-acting server))))))
+               (when (gethash id (lsp-server-waiting server))
+                 (push (cons id (carrying-work #'funcall)) (lsp-server-acting server)))))))
     (message "~a~@[; ~a~]" (tuatara.text:json-text action "title") left)))
 
 (define-lsp-client-command "rust-analyzer.showReferences" (server arguments)

@@ -380,7 +380,7 @@ the file begins.")
 how much further than the octets read ahead a match is followed
 \(LINES-ON-DISK). What is read at a time grows by up to this to hold such a
 line or such a match. A longer line is searched in pieces of this size, and a
-match across their edge is missed.")
+match across their edge is missed: such a file counts as not searched whole.")
 
 (defun open-text-to-search (path)
   "The file at PATH opened for reading to be searched, as a file descriptor
@@ -396,6 +396,12 @@ link; NIL when it is no text or cannot be opened, which is said."
 LINE number moved on by BY."
   (mapcar (lambda (line) (list* (first line) (+ by (second line)) (cddr line))) lines))
 
+(defun size-to-search (fd path)
+  "How many octets the file at PATH, open at the file descriptor FD, holds; NIL
+when that cannot be told."
+  (let ((stamp (ignoring-errors-reported ("examining ~a" path) (tuatara.io:fd-stamp fd path))))
+    (and stamp (tuatara.io:stamp-size stamp))))
+
 (defun lines-on-disk
     (path relative root input &key (regex t) cancel (most *search-files-lines-limit*) (inside "") (parallel t))
   "Completion candidates for the lines of the file at PATH matching INPUT (a
@@ -406,23 +412,21 @@ INSIDE left off). The file is read from disk and searched a piece of
 before the next, so that a gigantic file is never held in memory whole. The
 octets after a piece are read with it, a match running on into them seen whole
 and the next piece searched on from where it ends, so that the lines are those
-one scan of the whole file finds (what is read grows for a longer line or
-match, up to *SEARCH-DISK-LONGEST-LINE* more). The octets before a piece
-are read with it too (*SEARCH-DISK-BEFORE*), so that a lookbehind sees them
-and \\A matches only where the file begins. Nothing for a file that is no
-text (READ-TEXT-FILE). At most MOST; CANCEL, a cons, stops it when its car
-turns true. A second value is true when the file, within INSIDE, was not
-searched, being no text or not readable, and a third when it was not searched
-through, the pattern TUATARA.RUNTIME:TOO-DEEP for it."
+one scan of the whole file finds (what is read grows for a longer line or match,
+up to *SEARCH-DISK-LONGEST-LINE* more). The octets before a piece are read with
+it too (*SEARCH-DISK-BEFORE*), so that a lookbehind sees them and \\A matches
+only where the file begins. Nothing for a file that is no text (READ-TEXT-FILE).
+At most MOST; CANCEL, a cons, stops it when its car turns true. A second value
+is true when the file, within INSIDE, was not searched whole, being no text or
+not readable, or having a line longer than *SEARCH-DISK-LONGEST-LINE*, and a
+third when it was not searched through, the pattern TUATARA.RUNTIME:TOO-DEEP."
   (let ((found '()) (count 0) (unread nil) (deep nil))
     (when (uiop:string-prefix-p inside relative)
       (let ((fd (open-text-to-search path)))
         (if (null fd)
             (setf unread t)
             (unwind-protect
-                 (let* ((size (let ((stamp (ignoring-errors-reported ("examining ~a" path)
-                                             (tuatara.io:fd-stamp fd path))))
-                                (if stamp (tuatara.io:stamp-size stamp) *search-disk-piece*)))
+                 (let* ((size (or (size-to-search fd path) *search-disk-piece*))
                         (ahead (max *search-disk-piece* tuatara.syntax:*regex-longest-match*))
                         (limit (+ *search-disk-before* *search-disk-longest-line* ahead))
                         ;; no larger than the file, so that a small one costs little
@@ -470,6 +474,8 @@ through, the pattern TUATARA.RUNTIME:TOO-DEEP for it."
                                                            inside))
                                          (push candidate found)
                                          (incf count))
+                                       ;; cut within a line longer than is read at once
+                                       (unless (or whole newline) (setf unread t))
                                        (setf endings (corpus-crlf corpus))
                                        (incf lines-before (tuatara.text:octets-line-ends buffer back end got))
                                        (incf offset (- end back))
@@ -486,8 +492,9 @@ through, the pattern TUATARA.RUNTIME:TOO-DEEP for it."
 it takes them, searched a file to a core at once, a batch after another: their
 candidates, in the order of FILES, at most MOST; CANCEL, a cons, stops it when
 its car turns true. A second value counts the files looked at that were not
-searched, being no text or not readable, and a third lists the paths from ROOT
-of those not searched through, the pattern TUATARA.RUNTIME:TOO-DEEP for them."
+searched whole, for what LINES-ON-DISK says, and a third lists the paths from
+ROOT of those not searched through, the pattern TUATARA.RUNTIME:TOO-DEEP for
+them."
   (let ((found '()) (count 0) (unread 0) (deep '())
         (batch (* 2 (tuatara.runtime:cpu-count))))
     (loop for rest on files by (lambda (list) (nthcdr batch list))
@@ -672,7 +679,7 @@ more lines than these, having stopped at its most or not ended."
 (defmethod places-name ((places found-lines))
   "The search for what was searched for, shortened to a few words: the search for kiwi."
   (format nil "the search for ~a"
-          (tuatara.display:shorten-string (escape-controls (found-lines-words places)) 40 :one-line t)))
+          (tuatara.display:shorten-told (escape-controls (found-lines-words places)) 40)))
 
 (defmethod step-place ((places found-lines) direction)
   "Visit the file of the line found after the one gone to last (DIRECTION 1),
@@ -711,7 +718,7 @@ back into their files."
   "What to say of COUNT lines found by a search of files as they are listed, NIL
 when there is nothing to say: that it stopped at MOST
 \(*SEARCH-FILES-LINES-LIMIT* when it began), or had not ENDED; that UNREAD files
-were not searched, being no text or not readable, when there were any; how many
+were not searched whole (LINES-ON-DISK), when there were any; how many
 entries were LEFT-OUT, five counts as LEFT-OUT-UNDER gives them, when any were
 \(LEFT-OUT-WORDS), directories that cannot be read among them; that longer
 matches were not looked for, when SHORT, as there may be some; and which files
@@ -722,8 +729,9 @@ were not searched through, DEEP the paths of those the pattern is too deep for."
                      ((not ended)
                       (format nil "Only the ~:d line~:p found so far: the search had not ended" count))))
         (files (and (plusp unread)
-                    (format nil "~:d file~:p not searched: no text (binary, UTF-16, a picture, an archive, ~
-encrypted) or not readable" unread))))
+                    (format nil "~:d file~:p not searched whole: no text (binary, UTF-16, a picture, an archive, ~
+encrypted), not readable or with a line longer than ~a"
+                            unread (tuatara.text:octets-words *search-disk-longest-line* :binary t)))))
     (let ((said (remove nil (list lines files
                                   (let ((words (unread-directories-words left-out)))
                                     (and words (format nil "~a, as ~:[they~;it~] cannot be read"
@@ -760,15 +768,15 @@ it read them all."
   "What the question of a search of files says in brackets of the COUNT lines
 found so far: that they are the first MOST only, when the search stops there,
 that the pattern was given up as too SLOW on these files, how many files,
-UNREAD, and how many directories were not searched, how many entries were
-LEFT-OUT, five counts as LEFT-OUT-UNDER gives them, that longer matches were
-not looked for, when SHORT, as there may be some, how many files were not
-searched through, DEEP the paths of those the pattern is too deep for, a single
-one named, and while LONG, that the search goes on and why it takes long; NIL
-when none of these."
+UNREAD, were not searched whole, and how many directories not at all, how many
+entries were LEFT-OUT, five counts as LEFT-OUT-UNDER gives them, that longer
+matches were not looked for, when SHORT, as there may be some, how many files
+were not searched through, DEEP the paths of those the pattern is too deep for,
+a single one named, and while LONG, that the search goes on and why it takes
+long; NIL when none of these."
   (let ((notes (remove nil (list (cond (slow "slow pattern: search stopped")
                                        ((>= count most) (format nil "first ~:d lines only" most)))
-                                 (and (plusp unread) (format nil "~:d file~:p not searched" unread))
+                                 (and (plusp unread) (format nil "~:d file~:p not searched whole" unread))
                                  (unread-directories-words left-out)
                                  (let ((others (- (reduce #'+ left-out) (fourth left-out))))
                                    (and (plusp others) (format nil "~:d left out" others)))
@@ -1120,21 +1128,6 @@ meanwhile, at that line, opened safely (CALL-WITH-WINDOW-PREVIEW)."
                (declare (ignore text))
                (show-file-line path line :offset offset))))
       (files-search-stop search))))
-
-(define-setting *project-root-markers* '(".git" ".project")
-  "The names of the files or directories that mark the root of a project.
-\\[search-in-files] searches all of the project a buffer's file is in, from
-the nearest directory above the file holding one of them. Your home
-directory, and those above it, are never a project's root.
-- a list of names: the markers; (\".git\" \".project\") as standard."
-  :values (list-of string))
-
-(defun project-root (directory)
-  "The root of the project DIRECTORY is in: the nearest directory from it up
-holding one of *PROJECT-ROOT-MARKERS* (MARKED-DIRECTORY, as REPOSITORY-TOP
-finds a repository), below the home directory (by any of its names); NIL when
-there is none."
-  (marked-directory directory *project-root-markers* :below-home t))
 
 (define-command search-in-files (:cursors :once)
   "Find text in the files of the project the current buffer's file is in (see

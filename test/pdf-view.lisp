@@ -15,7 +15,7 @@ not shown, the text. A safe visit opens its octets.")
   "True while a PDF's view draws its pages, takes its text out or does other work in the background."
   (or (some (lambda (b) (let ((view (tuatara.defaults::pdf-view-of b)))
                           (and view
-                               (or (tuatara.defaults::pdf-view-job view)
+                               (or (tuatara.defaults::pdf-view-jobs view)
                                    (tuatara.defaults::pdf-view-text-job view)))))
             tuatara.defaults::*pdf-views*)
       (some #'tuatara.defaults::pdf-view-task-p tuatara.runtime:*jobs*)))
@@ -211,7 +211,7 @@ and zooms kept for the next time."
         (declare (ignore f))
         (let ((view (tuatara.defaults::pdf-view-of (tuatara.display:window-buffer (tuatara.command:editor-window editor)))))
           (loop repeat 200
-                while (tuatara.defaults::pdf-view-job view)
+                while (tuatara.defaults::pdf-view-jobs view)
                 do (sleep 0.02) (tuatara.defaults::pdf-view-tick nil))
           (true (subsetp '(4 5 6 7 8) (mapcar #'tuatara.defaults::pdf-page-picture-page
                                               (tuatara.defaults::pdf-view-images view))))
@@ -260,7 +260,7 @@ and zooms kept for the next time."
           (true (< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second)))
           (true (tuatara.frontend.fake:fake-frame-showing f "Page 1 could not be drawn"))
           (let ((view (tuatara.defaults::pdf-view-of (tuatara.display:window-buffer (tuatara.command:editor-window editor)))))
-            (false (tuatara.defaults::pdf-view-job view))
+            (false (tuatara.defaults::pdf-view-jobs view))
             (true (find 1 (tuatara.defaults::pdf-view-images view) :key #'tuatara.defaults::pdf-page-picture-page)))))
       ;; where the pages begin in the text, in octets, characters of more than one octet before; a page's own
       ;; words reading as the line that marks a page are no page's start
@@ -536,6 +536,31 @@ and zooms kept for the next time."
       (pdf-forget)
       (let ((f (pdf-session file "a" nil :cell-pixels '(10 20) :width 160)))
         (false (tuatara.frontend.fake:fake-frame-showing f "1 embedded file")))
+      (pdf-forget))))
+
+(define-test (pdf-view embedded-files-need-the-decoders-program)
+  ;; a decoder set with no program for embedded files is refused in words, whatever else it has
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "report.pdf" dir))
+          (tuatara.defaults::*pdf-decoders*
+            (let ((poppler (copy-list (first tuatara.defaults::*pdf-decoders*))))
+              (remf poppler :detach)
+              (list poppler))))
+      (alexandria:write-byte-vector-into-file (pdf-octets '("Hello") :attachment '("note.txt" "secret inside")) file)
+      (pdf-forget)
+      (let ((f (pdf-session file "a" nil :cell-pixels '(10 20) :width 160)))
+        (true (message-says f "no program for embedded files"))
+        ;; a document shown as a PDF made of it has none there, and says where they are named, whatever the decoder
+        (pdf-forget)
+        (let ((f (pdf-session file "a" (list (lambda ()
+                                               (let ((buffer (tuatara.buffer:find-buffer "report.pdf")))
+                                                 (setf (tuatara.defaults::pdf-view-maker
+                                                        (tuatara.defaults::pdf-view-of buffer))
+                                                       #'identity)))
+                                             "a")
+                              :cell-pixels '(10 20) :width 160)))
+          (true (message-says f "holds none of its files")))
+        (false (tuatara.frontend.fake:fake-frame-showing f "note.txt")))
       (pdf-forget))))
 
 (define-test (pdf-view embedded-file-replaced-refused)
@@ -829,7 +854,7 @@ and zooms kept for the next time."
          (false (tuatara.defaults::zlib-octets packed 0 (length packed)))
          (fail (tuatara.defaults::zlib-octets packed 0 (length packed) :errors t) 'tuatara.io:zip-error)
          (is string= (format nil "Kea~chut" (code-char 233)) (tuatara.defaults::octets-text text 0 (length text)))
-         (true (sb-concurrency:queue-empty-p tuatara.runtime:*debug-reports*)))
+         (is equal '() (debug-texts)))
     (drain-debug-reports)))
 
 (define-test (pdf-view stopped-by-quit)
@@ -861,7 +886,7 @@ and zooms kept for the next time."
                (true (tuatara.frontend.fake:fake-frame-showing f "report.pdf was not read, stopped"))
                (let ((view (tuatara.defaults::pdf-view-of (tuatara.display:window-buffer
                                                           (tuatara.command:editor-window editor)))))
-                 (false (tuatara.defaults::pdf-view-job view))))
+                 (false (tuatara.defaults::pdf-view-jobs view))))
           (pdf-forget)
           (true (gone-within mark 5)))))))
 
@@ -999,7 +1024,7 @@ and zooms kept for the next time."
                  (let* ((window (tuatara.command:editor-window editor))
                         (view (tuatara.defaults::pdf-view-of (tuatara.display:window-buffer window))))
                    (loop repeat 300
-                         while (tuatara.defaults::pdf-view-job view)
+                         while (tuatara.defaults::pdf-view-jobs view)
                          do (sleep 0.02) (tuatara.defaults::pdf-view-tick nil))
                    (let* ((drawn (find 2 (tuatara.defaults::pdf-view-images view)
                                        :key #'tuatara.defaults::pdf-page-picture-page))

@@ -592,7 +592,7 @@ window draws them with (set-face :org-level-1 :height 2)."
                   (let ((old (tuatara.buffer:find-buffer "cycle.org"))) (when old (tuatara.buffer:kill-buffer old)))
                   (tuatara.buffer:make-buffer "cycle.org" :text text)))
              (differences '()) (compared 0))
-        (when crlf (setf (tuatara.buffer:buffer-local b :line-ending) :crlf))
+        (when crlf (setf (tuatara.buffer:buffer-line-ending b) :crlf))
         (tuatara.defaults::set-major-mode b 'tuatara.defaults::org-mode)
         (tuatara.frontend.fake:fake-queue-event
          f (lambda ()
@@ -609,7 +609,9 @@ window draws them with (set-face :org-level-1 :height 2)."
                                                                      (tuatara.defaults::org-parse-tree parse)
                                                                      (tuatara.defaults::org-parse-text parse)
                                                                      (tuatara.defaults::org-parse-char parse line))))
-                                                     (tuatara.defaults::org-cycle-headline parse headline)))))
+                                                     (tuatara.defaults::org-cycle-node
+                                                      parse headline
+                                                      (tuatara.defaults::org-child-headlines headline))))))
                                   (read (steps (lambda () (tuatara.defaults::org-cycle-headline-at b line)))))
                               (when (some #'identity parsed) (incf compared))
                               (unless (equal parsed read) (push (list line parsed read) differences))))))))
@@ -1064,6 +1066,9 @@ window draws them with (set-face :org-level-1 :height 2)."
       (is string= (format nil "* H~%- a~%- b~%- b1~%  - b2~%- c~%  text of c~%- d~%") (after "j j j M-h"))
       (is string= (format nil "* H~%- a~%- b~%  - b1~%  - b2~%  - c~%    text of c~%- d~%") (after "j j j j j M-l"))
       (is string= list (after "j j M-l M-h"))
+      ;; the items of another list under the headline are counted with those left
+      (is string= (format nil "* H [1/2]~%- [X] a~%  - [X] b~%~%Text~%~%1. [ ] z~%")
+          (org-text-after "j j M-l" (format nil "* H [1/3]~%- [ ] a~%- [X] b~%~%Text~%~%1. [ ] z~%")))
       ;; M-L and M-H take the items under it along; at a list's first item, the whole list
       (is string= (format nil "* H~%- a~%  - b~%    - b1~%    - b2~%- c~%  text of c~%- d~%") (after "j j M-L"))
       (is string= (format nil "* H~%- a~%- b~%- b1~%  - b2~%- c~%  text of c~%- d~%") (after "j j j M-H"))
@@ -1223,3 +1228,18 @@ window draws them with (set-face :org-level-1 :height 2)."
                                                      (tuatara.defaults::org-item-signs buffer 0 size)))
           (true (> (length signs) 80))
           (true (<= calls 3) "~d calls" calls))))))
+
+(define-modal-test (org counts-follow-items-set-in-and-out)
+  ;; the counts and boxes of the items an item leaves and comes under, and those above, are brought up to date
+  (flet ((after (keys &rest lines) (nth-value 0 (org-text-and-message keys (format nil "~{~a~%~}" lines))))
+         (text (&rest lines) (format nil "~{~a~%~}" lines)))
+    (is string= (text "* H [1/1]" "- [X] a [1/1]" "  - [X] b")
+        (after "j j M-l" "* H [1/2]" "- [ ] a [0/0]" "- [X] b"))
+    (is string= (text "* H [0/2]" "- [ ] a [0/1]" "  - [ ] b" "- [ ] c")
+        (after "j j j M-h" "* H [0/1]" "- [-] a [1/2]" "  - [ ] b" "  - [ ] c"))
+    ;; a box above the one an item comes under follows too
+    (is string= (text "* H [50%]" "- [-] a [0/1]" "  - [-] b [1/2]" "    - [ ] c" "    - [X] d" "- [X] e")
+        (after "j j j j M-l" "* H [50%]" "- [-] a [1/2]" "  - [ ] b [0/1]" "    - [ ] c" "  - [X] d" "- [X] e"))
+    ;; a headline counting its tasks is left to them
+    (is string= (text "* H [0/1]" "- [X] a" "  - [X] b" "** TODO T")
+        (after "j j M-l" "* H [0/1]" "- [ ] a" "- [X] b" "** TODO T"))))

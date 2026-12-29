@@ -75,29 +75,29 @@ MEMORY-SHORT-TICK to note."
            (let ((content (tuatara.buffer:buffer-content-number buffer)))
              (when (and (tuatara.buffer:buffer-modified-p buffer) (auto-save-wanted-p buffer)
                         (not (eql content (tuatara.buffer:buffer-local buffer 'auto-save-written))))
-               (let* ((file (tuatara.io:native (tuatara.buffer:buffer-file buffer)))
+               (let* ((file (buffer-visited-name buffer))
                       (copy (auto-save-path file (auto-save-directory)))
                       (mark (copy-changes-apart buffer)))
                  (when mark
                    (push (list buffer content file copy mark) (memory-alarm-copies alarm))))))))
     (setf (memory-alarm-copied alarm) t)
-    (tuatara.runtime:host-wake tuatara.runtime:*host*)))
+    (tuatara.runtime:host-wake tuatara.runtime:*host* '())))
 
 (defun note-copied-at-once (buffer content file copy mark)
-  "Note that BUFFER's text of the number CONTENT was written to COPY, the
-auto-saved copy of FILE, unless another was asked for since, MARK being no longer
-the newest there (COPY-CHANGES-AT-ONCE). When BUFFER has nothing to save by now, or
-visits another file, that copy is deleted, as it would be had it been written
-in time."
-  (let ((now (tuatara.buffer:buffer-file buffer)))
-    (cond ((not (tuatara.buffer:buffer-modified-p buffer))
+  "Note that BUFFER's text of the number CONTENT was written to its auto-saved
+copy, at COPY, the first of FILE's (AUTO-SAVE-PATH), or beside it, unless
+another was asked for since, MARK being no longer the newest there
+\(COPY-CHANGES-AT-ONCE). When BUFFER has nothing to save by now, or visits another
+file, that copy is deleted, as it would be had it been written in time."
+  (let ((now (buffer-visited-name buffer)))
+    (cond ((text-in-its-place-p buffer)
            (note-auto-save-file buffer file)
            (delete-auto-save buffer))
-          ((and now (string= file (tuatara.io:native now)))
+          ((equal file now)
            (note-auto-save-file buffer file)
            (when (eq mark (kept-copy-newest (kept-copy copy)))
              (setf (tuatara.buffer:buffer-local buffer 'auto-save-written) content)))
-          ;; AUTO-SAVE-FOLLOW-FILE deletes the copy under the former name
+          ;; AUTO-SAVE-FOLLOW-FILE sees to the copy under the former name
           (t (setf (tuatara.buffer:buffer-local buffer 'auto-save-file) file
                    (tuatara.buffer:buffer-local buffer 'auto-save-for) nil)))))
 

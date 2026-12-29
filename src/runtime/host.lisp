@@ -41,10 +41,29 @@ refusal that says so. Without a command loop, none.")
   (:method ((host host))
     nil))
 
-(defgeneric host-wake (host)
+(defvar *work-carried* nil
+  "What the work of this thread is part of, as HOST-WORK-HERE gave it where the
+thread was made (MAKE-GUARDED-THREAD), or where the tasks it runs were handed
+out (RUN-TASKS); NIL on a thread kept for all work and on the editor's own.")
+
+(defgeneric host-work-here (host)
+  (:documentation "What the work done here is part of, for a thread made here to
+carry (*WORK-CARRIED*): in an editor the frame it is done in and whether it is
+anyone's, so that what the thread says or hands on is that frame's too. NIL when
+it is part of nothing. Without a command loop, what this thread carries.")
+  (:method ((host host))
+    *work-carried*))
+
+(defgeneric host-wake (host &optional buffers ranges)
   (:documentation "Have the editor running look again at what work on other threads has for it
 \(a parse finished, a report made, words checked), called on such a thread;
-nothing on the editor's own thread, which looks before it waits. Without a
-command loop, there is no editor to wake.")
-  (:method ((host host))
+nothing on the editor's own thread, which looks before it waits. BUFFERS, a
+list, are those the work may have changed the look of, text and mode line;
+with RANGES, a list of (START . END), only what those octets of them show.
+NIL when it changed none by itself: what the editor then does with it, as
+adding a report to a text, shows as any change does. T, as when it is not
+given, for work that may show in any buffer. Without a command loop, there is
+no editor to wake.")
+  (:method ((host host) &optional (buffers t) ranges)
+    (declare (ignore buffers ranges))
     nil))

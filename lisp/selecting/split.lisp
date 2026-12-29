@@ -1418,7 +1418,7 @@ nothing changes."
 characters, a carriage return and the newline after it one step where
 BUFFER's lines end with both."
   (if (buffer-crlf-p buffer)
-      (- (length text) (search-count tuatara.buffer:+crlf+ text))
+      (- (length text) (count-substring tuatara.buffer:+crlf+ text))
       (length text)))
 
 (defun place-edit (buffer place diff previous-end)

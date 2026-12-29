@@ -30,30 +30,42 @@ control character; \\xNN for a raw octet."
           ((or (< code 32) (= code 127)) (tuatara.display:control-char-display char))
           (t (string char)))))
 
+(defun raw-octet-hex (char)
+  "The two hexadecimal digits of the raw octet CHAR stands for."
+  (svref tuatara.text:*hex-pairs* (tuatara.text:raw-byte-octet (char-code char))))
+
+(defun code-words (char)
+  "The code of CHAR in decimal, octal and hexadecimal, as 97, #o141, #x61."
+  (let ((code (char-code char)))
+    (format nil "~d, #o~o, #x~(~x~)" code code code)))
+
+(defun point-counts (rope position)
+  "Point's place at octet POSITION of ROPE counted in characters from 1, and
+how many characters there are, as two values; NIL and NIL while a large
+text's lines are still counted."
+  (if (tuatara.text:rope-indexed-p rope)
+      (values (1+ (tuatara.text:byte->char rope position)) (tuatara.text:rope-chars rope))
+      (values nil nil)))
+
 (defun char-codes-text (char)
   "The code of CHAR in decimal, octal and hexadecimal, as (97, #o141, #x61); for
 a raw octet, that it is one, and its value."
   (if (tuatara.text:raw-byte-code-p (char-code char))
-      (format nil "(a raw octet, not UTF-8, #x~a)"
-              (svref tuatara.text:*hex-pairs* (tuatara.text:raw-byte-octet (char-code char))))
-      (let ((code (char-code char)))
-        (format nil "(~d, #o~o, #x~(~x~))" code code code))))
+      (format nil "(a raw octet, not UTF-8, #x~a)" (raw-octet-hex char))
+      (format nil "(~a)" (code-words char))))
 
 (defun cursor-position-text (buffer position)
   "What \\[what-cursor-position] says of octet POSITION in BUFFER: the character
 there and its codes, point as a count of characters from 1, of how many and as
 a share of them, the octet and the column (from *COLUMN-NUMBER-START*); the
 counts shown as … while a large text's lines are still counted."
-  (let* ((rope (tuatara.buffer:buffer-text buffer))
-         (indexed (tuatara.text:rope-indexed-p rope))
-         (char (tuatara.buffer:buffer-char-at buffer position))
-         (at (and indexed (tuatara.text:byte->char rope position)))
-         (chars (and indexed (tuatara.text:rope-chars rope))))
-    (format nil "~@[Char: ~a ~]point=~:[…~;~:*~:d~] of ~:[…~;~:*~:d~]~@[ (~d%)~] octet=~:d column=~:d"
-            (and char (format nil "~a ~a" (char-shown-as char) (char-codes-text char)))
-            (and at (1+ at)) chars
-            (and at (round (* 100 at) (max 1 chars)))
-            position (user-count-number (tuatara.buffer:buffer-column buffer position) :column))))
+  (let ((char (tuatara.buffer:buffer-char-at buffer position)))
+    (multiple-value-bind (at chars) (point-counts (tuatara.buffer:buffer-text buffer) position)
+      (format nil "~@[Char: ~a ~]point=~:[…~;~:*~:d~] of ~:[…~;~:*~:d~]~@[ (~d%)~] octet=~:d column=~:d"
+              (and char (format nil "~a ~a" (char-shown-as char) (char-codes-text char)))
+              at chars
+              (and at (round (* 100 (1- at)) (max 1 chars)))
+              position (user-count-number (tuatara.buffer:buffer-column buffer position) :column)))))
 
 (define-command what-cursor-position (:cursors :once)
   "Say in the echo area which character is at point, with its code in decimal,
@@ -124,9 +136,9 @@ marked."
          (mode (buffer-major-mode buffer))
          (language (mode-language mode))
          (syntax (and language (ready-syntax buffer)))
-         (place (format nil "point ~:[…~;~:*~:d~] of ~:[…~;~:*~:d~], octet ~:d, line ~:[…~;~:*~:d~], column ~:d"
-                        (and indexed (1+ (tuatara.text:byte->char rope position)))
-                        (and indexed (tuatara.text:rope-chars rope))
+         (place (multiple-value-call #'format nil
+                        "point ~:[…~;~:*~:d~] of ~:[…~;~:*~:d~], octet ~:d, line ~:[…~;~:*~:d~], column ~:d"
+                        (point-counts rope position)
                         position
                         (and indexed (user-count-number (tuatara.text:byte->line rope position) :line))
                         (user-count-number (tuatara.buffer:buffer-column buffer position) :column))))
@@ -135,15 +147,13 @@ marked."
              (format out "Point is at the end of the buffer.~%~%  position     ~a~%" place))
             ((tuatara.text:raw-byte-code-p (char-code char))
              (format out "~a at point is an octet that is not UTF-8, #x~a.~%~%  position     ~a~%"
-                     (char-shown-as char)
-                     (svref tuatara.text:*hex-pairs* (tuatara.text:raw-byte-octet (char-code char)))
-                     place))
+                     (char-shown-as char) (raw-octet-hex char) place))
             (t
              (let ((code (char-code char)))
                (format out "~a at point: ~a~@[, ~a~].~%~%" (char-shown-as char) (code-point-label code)
                        (let ((name (unicode-name char))) (and (plusp (length name)) name)))
                (format out "  position     ~a~%" place)
-               (format out "  code         ~d, #o~o, #x~(~x~)~%" code code code)
+               (format out "  code         ~a~%" (code-words char))
                (let ((category (sb-unicode:general-category char)))
                  (format out "  kind         ~a (~a)~%"
                          (or (cdr (assoc category *general-categories*)) "a character")

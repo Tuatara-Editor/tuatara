@@ -162,8 +162,7 @@ a count, that many."
          (count (or argument (if (and extend (< mark (point))) -1 1))))
     (multiple-value-bind (q why) (sexp-motion b from count)
       (cond ((null q) (sexp-failure-message why))
-            (extend (setf (tuatara.buffer:buffer-mark b) q
-                          (tuatara.buffer:buffer-mark-active-p b) t))
+            (extend (activate-mark-at q b))
             ;; a new mark puts the one before on the mark ring
             (t (push-mark :position q :activate t))))))
 
@@ -346,7 +345,7 @@ blocks growing from a kilobyte."
                     (block (if block
                                (progn (tuatara.text:rope-copy-into rope from (1+ high) block) block)
                                (tuatara.text:rope-octets rope :start from :end (1+ high)))))
-               (declare (type fixnum low from))
+               (declare (type fixnum low from) (type tuatara.text:octets block))
                (loop for j of-type fixnum from high downto low
                      for k = (- j from)
                      when (and (or (zerop j) (= (aref block (1- k)) 10))
@@ -374,8 +373,9 @@ read into in place of new ones. Complexity: O(distance on), read in blocks of
     (loop while (< low ceiling)
           do (let* ((high (min ceiling (+ low 65536)))
                     (from (1- low)))
+               (declare (type fixnum low high from) (type tuatara.text:octets block))
                (tuatara.text:rope-copy-into rope from high block)
-               (loop for j from low below high
+               (loop for j of-type fixnum from low below high
                      for k = (- j from)
                      when (and (= (aref block (1- k)) 10)
                                (member (aref block k) openers)
@@ -569,12 +569,10 @@ negative. What a definition is is said at beginning-of-defun
     (when (minusp count) (setf (editor-this-command *editor*) 'mark-defun-back))
     (flet ((ends (from n)
              (let ((p from))
-               (dotimes (i n p) (setf p (end-of-defun-position b p 1)))))
-           (set-mark (p)
-             (setf (tuatara.buffer:buffer-mark b) p (tuatara.buffer:buffer-mark-active-p b) t)))
+               (dotimes (i n p) (setf p (end-of-defun-position b p 1))))))
       (if (and (tuatara.buffer:buffer-mark-active-p b) (tuatara.buffer:buffer-mark b))
           (if (>= count 0)
-              (set-mark (ends (tuatara.buffer:buffer-mark b) count))
+              (activate-mark-at (ends (tuatara.buffer:buffer-mark b) count) b)
               (goto (defun-start-with-comments b (point) (- count))))
           (let* ((here (point))
                  (start (defun-start-with-comments b here 1))

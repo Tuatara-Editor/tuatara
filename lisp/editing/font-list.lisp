@@ -128,7 +128,7 @@ included, narrowed again by its search filters, point on the same line
 
 (defun install-font-list ()
   "Bind the keys of the list of fonts."
-  (define-keys *font-list-keymap* '(("RET" font-list-use) ("w" font-list-copy))))
+  (define-keys *font-list-keymap* '(("RET" font-list-use) ("C-c w" font-list-copy))))
 
 (commands-for-mode 'font-list-mode "the list of fonts (\\[font-list])"
                    'font-list-use 'font-list-copy)

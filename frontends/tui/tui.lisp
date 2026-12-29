@@ -615,7 +615,12 @@ given them (FRAME-ROW-HASH), and of the pictures drawn in place of text
 same is not sent again. NIL when the next must be sent whatever it shows.")
 
 (defclass tui-frontend ()
-  ((window :initform nil :accessor tui-window
+  ((painted-rows :initform (vector) :accessor tui-painted-rows
+                 :documentation "The rows of the frame being painted as FRONTEND-PUT-ROW was given them: the
+string, face and spans of each in turn, NIL for a row not painted.")
+   (shown-rows :initform (vector) :accessor tui-shown-rows
+               :documentation "The rows of the frame last sent to the terminal, as TUI-PAINTED-ROWS has them.")
+   (window :initform nil :accessor tui-window
            :documentation "The ncurses stdscr pointer while started.")
    (wake :initform nil :accessor tui-wake
          :documentation "The wake pipe (TUATARA.IO:MAKE-WAKE-PIPE) reading keys waits on besides the
@@ -759,12 +764,13 @@ takes what a handler of a signal is given."
 
 (defun holding-terminal-signals (function)
   "Call FUNCTION, the terminal lent to a program in it, with a cons whose car
-turns true once C-c or C-\\ is typed there, the terminal hangs up or the editor
-is asked to end (SIGTERM, as at logout), which then happens as at any other time
-once FUNCTION has returned (FRONTEND-LEND-TERMINAL). The keys of a terminal that is not the editor's own
-make signals, sent to the editor and not to the program, which gpg-agent runs
-apart from the terminal: by their standard they would end the editor (SIGINT,
-SIGQUIT) or halt it (SIGTSTP, C-z)."
+turns true once C-c or C-\\ is typed there, the terminal hangs up or the
+editor is asked to end (SIGTERM, as at logout), which then happens as at any
+other time once FUNCTION has returned (FRONTEND-LEND-TERMINAL). The keys of a
+terminal that is not the editor's own make signals, sent to the editor and not
+to the program, which gpg-agent runs apart from the terminal: by their
+standard they would end the editor (SIGINT, SIGQUIT) or halt it (SIGTSTP,
+C-z)."
   (let ((given-up (list nil)) (ending nil)
         ;; the editor's own, which gives the terminal up and ends it; a client has none
         (handler tuatara.frontend:*ending-handler*))
@@ -972,6 +978,9 @@ TERM_PROGRAM a terminal sets, else TERM."
 (defmethod tuatara.frontend:frontend-description ((f tui-frontend))
   (format nil "in the terminal (~a)" (terminal-name)))
 
+(defmethod tuatara.frontend:frontend-desktop-style ((f tui-frontend))
+  (values nil "the desktop's light or dark style is not known: a terminal does not tell it"))
+
 (defmethod tuatara.frontend:frontend-self-check ((f tui-frontend))
   (let ((colours (tuatara.frontend:frontend-colour-count f))
         (programs (clipboard-programs)))
@@ -1094,6 +1103,11 @@ octets so far, is true."
                     ((eql errno sb-posix:eintr))
                     (t (return octets))))))))))
 
+(defvar *terminal-answer-late* nil
+  "True once the terminal was asked what it does (ASK-TERMINAL) and had not
+answered it all in the time given, until the last of the answers comes: only
+then may an answer come among the keys.")
+
 (defun terminal-answer (key)
   "Whether the terminal does KEY, as it said when asked (ASK-TERMINAL, the
 first time anything wants to know): :KEYBOARD, the kitty keyboard protocol;
@@ -1124,11 +1138,13 @@ answers as TERMINAL-ANSWERS-IN reads them."
              (kitty-command "a=q,i=32,s=1,v=1,t=s,f=24,S=3" (shared-name-payload shared)))
            (terminal-control "[?u")
            (terminal-control "[c")
-           (let* ((reply (read-terminal-reply
+           (let* ((attributes (format nil "~c\\[\\?[0-9;]*c" #\Escape))
+                  (reply (read-terminal-reply
                           1/4 (lambda (octets)
-                                (cl-ppcre:scan (format nil "~c\\[\\?[0-9;]*c" #\Escape)
+                                (cl-ppcre:scan attributes
                                                (sb-ext:octets-to-string octets :external-format :latin-1)))))
                   (text (sb-ext:octets-to-string reply :external-format :latin-1)))
+             (setf *terminal-answer-late* (not (cl-ppcre:scan attributes text)))
              (give-back-keys (cl-ppcre:regex-replace-all
                               (format nil "~c\\[\\?[0-9;]*[uc]|~c_G[^~c]*~c\\\\" #\Escape #\Escape #\Escape #\Escape)
                               text ""))
@@ -1588,8 +1604,8 @@ nothing follows, the ESC is Escape. After ESC [ the rest is waited for in
 every mode, as a sequence may come in two parts (over a network), and a paste
 is never read as keys; a key read then that cannot go on a sequence (another
 ESC, a key code) makes the two M-[ and that key. A late answer to a picture's
-command (ESC _ G ... ESC \\) is read to its end and is no key. NIL for a
-sequence of no use here (KEY-EVENT)."
+command (ESC _ G ... ESC \\) is read to its end and is no key, while one may
+come (*TERMINAL-ANSWER-LATE*). NIL for a sequence of no use here (KEY-EVENT)."
   (%nodelay window t)
   (multiple-value-bind (status value status-after value-after)
       (multiple-value-bind (status value) (if *kitty-keyboard-on*
@@ -1605,13 +1621,16 @@ sequence of no use here (KEY-EVENT)."
                     (<= #x20 value-after #x7e)
                     (and *kitty-keyboard-on* (/= status-after +key-code-yes+))))
            (multiple-value-bind (parameters final) (read-csi window (and (= status-after 0) value-after))
+             ;; the device attributes, the last of the answers
+             (when (eql final #\c) (setf *terminal-answer-late* nil))
              (cond ((null final) (tuatara.frontend:make-event :tick))
                    ;; text pasted: read whole, to go in as text and never as keys
                    ((paste-start-p parameters final) (read-paste f window))
                    (t (key-event f (if (and (plusp (length parameters)) (char= (char parameters 0) #\<))
                                        (mouse-key f parameters final)
                                        (csi-key parameters final)))))))
-          ((and (= status 0) (= value (char-code #\_)) (= status-after 0) (= value-after (char-code #\G)))
+          ((and *terminal-answer-late*
+                (= status 0) (= value (char-code #\_)) (= status-after 0) (= value-after (char-code #\G)))
            (skip-terminal-string window)
            nil)
           ((= status 0)
@@ -1727,7 +1746,33 @@ handed back (GIVE-BACK-KEYS) are read."
       (%wbkgd window (background-character (spec-attributes :default)))
       (setf *background-generation* tuatara.display:*face-generation*))
     (setf *frame-hash* 0)
+    (clear-painted-rows f (%getmaxy window))
     (%werase window)))
+
+(defun clear-painted-rows (f height)
+  "Begin to note the rows of a frame of F, HEIGHT rows high
+\(TUI-PAINTED-ROWS), in the vector there already while it has the room."
+  (if (= (length (tui-painted-rows f)) (* 3 height))
+      (fill (tui-painted-rows f) nil)
+      (setf (tui-painted-rows f) (make-array (* 3 height) :initial-element nil))))
+
+(defun note-painted-row (f row string face spans)
+  "Note among the rows of the frame being painted on F (TUI-PAINTED-ROWS) that
+row ROW has STRING, FACE and SPANS."
+  (let ((rows (tui-painted-rows f)) (at (* 3 row)))
+    (when (< (+ at 2) (length rows))
+      (setf (svref rows at) string (svref rows (+ at 1)) face (svref rows (+ at 2)) spans))))
+
+(defun rows-as-shown-p (f)
+  "True when the rows of the frame F has just painted are those of the frame
+last sent to the terminal, compared one by one: what a hash alone could take
+for the same when it is not."
+  (let ((painted (tui-painted-rows f)) (shown (tui-shown-rows f)))
+    (and (= (length painted) (length shown))
+         (loop for i from 0 below (length painted) by 3
+               always (and (equal (svref painted i) (svref shown i))
+                           (equal (svref painted (+ i 1)) (svref shown (+ i 1)))
+                           (equal (svref painted (+ i 2)) (svref shown (+ i 2))))))))
 
 (defparameter *spaces* (tuatara.text:spaces 256)
   "Spaces, for a row's face to be painted past its text.")
@@ -1735,6 +1780,7 @@ handed back (GIVE-BACK-KEYS) are read."
 (defmethod tuatara.frontend:frontend-put-row ((f tui-frontend) row string &key face spans scales over parts)
   (declare (ignore scales over parts))     ; a terminal's rows are all one size, painted as ncurses keeps them
   (setf *frame-hash* (frame-row-hash *frame-hash* row string face spans))
+  (note-painted-row f row string face spans)
   ;; nothing the terminal cannot be sent or that would move its cursor; Arabic letters joined, as no terminal does
   (setf string (tuatara.display:joined-arabic (tuatara.display:displayable string) spans))
   ;; a mark beginning the row would be drawn on the cell before it: on a dotted circle
@@ -1861,7 +1907,7 @@ cannot say when it changes)."
                        (tuatara.frontend:clipboard-kept-end kept)
                        (tuatara.runtime:ignoring-errors-reported ("closing the clipboard watch")
                          (sb-ext:process-close process))))
-                   :name "clipboard watch"))
+                   :name "clipboard watch" :kept t))
             watch))))))
 
 (defun stop-clipboard-watch ()
@@ -1895,11 +1941,11 @@ it ended well: waited for as long as a second while keys are still read, so that
   "What gives the system clipboard its text in the background, one program at
 a time: WANTED, the newest text to give it with the program to write it,
 waiting while THREAD runs the program for the one before; PENDING, the newest
-text given that is not yet written; LOCK guards both, told through READY when
+text given that is not yet written. LOCK guards them, told through READY when
 there is text to give and through WRITTEN when the clipboard has it."
   (wanted nil :documentation "The newest text to give the clipboard, the program writing it and whether the text is
-a secret (TUATARA.RUNTIME:*SECRET-AT-HAND* where it was given), as (COMMAND TEXT SECRET), or NIL when it has been
-given.")
+a secret (TUATARA.RUNTIME:*SECRET-AT-HAND* where it was given), and what the clipboard's watch keeps or NIL, as
+\(COMMAND TEXT SECRET KEPT), or NIL when it has been given.")
   (pending nil :documentation "The newest text given to the clipboard and the program writing it, as (COMMAND
 . TEXT), while it is still to be written or being written, or NIL once the clipboard has it.")
   (thread nil :documentation "The thread running the clipboard's program for each text in turn.")
@@ -1915,17 +1961,21 @@ given.")
 program runs: the newest text wanted, written by its program with
 *SECRET-AT-HAND* as it stood where the text was given. A round that goes
 wrong is reported and the next text waited for; either way PENDING is
-cleared once nothing newer waits. Waits at no cost between copies."
+cleared once nothing newer waits. Where the clipboard is watched, what its
+watch keeps is told of the text first (TUATARA.FRONTEND:CLIPBOARD-WRITE-DONE),
+as the watch may not have read it yet. Waits at no cost between copies."
   (loop
-    (destructuring-bind (command text secret)
+    (destructuring-bind (command text secret kept)
         (sb-thread:with-mutex ((clipboard-writer-lock writer))
           (loop until (clipboard-writer-wanted writer)
                 do (sb-thread:condition-wait (clipboard-writer-ready writer) (clipboard-writer-lock writer)))
           (shiftf (clipboard-writer-wanted writer) nil))
-      (let ((tuatara.runtime:*secret-at-hand* secret))
+      (let ((tuatara.runtime:*secret-at-hand* secret) (written nil))
+        (when kept (tuatara.frontend:clipboard-write-begun kept text))
         (unwind-protect
              (tuatara.runtime:ignoring-errors-reported ("writing the clipboard with ~a" (first command))
-               (tuatara.io:program-output command :input text :capture nil :seconds 5))
+               (setf written (nth-value 1 (tuatara.io:program-output command :input text :capture nil :seconds 5))))
+          (when kept (tuatara.frontend:clipboard-write-done kept written))
           (sb-thread:with-mutex ((clipboard-writer-lock writer))
             (unless (clipboard-writer-wanted writer)
               (setf (clipboard-writer-pending writer) nil)
@@ -1940,12 +1990,14 @@ the debug log when a secret is at hand here (*SECRET-AT-HAND*). Returns at
 once; PENDING-CLIPBOARD-TEXT has TEXT until it is written."
   (let ((writer (or *clipboard-writer* (setf *clipboard-writer* (make-clipboard-writer)))))
     (sb-thread:with-mutex ((clipboard-writer-lock writer))
-      (setf (clipboard-writer-wanted writer) (list command text (and tuatara.runtime:*secret-at-hand* t))
+      (setf (clipboard-writer-wanted writer) (list command text (and tuatara.runtime:*secret-at-hand* t)
+                                                   (and (clipboard-watch-p *clipboard-watch*)
+                                                        (clipboard-watch-kept *clipboard-watch*)))
             (clipboard-writer-pending writer) (cons command text))
       (unless (clipboard-writer-thread writer)
         (setf (clipboard-writer-thread writer)
               (tuatara.runtime:make-guarded-thread (lambda () (write-clipboard-texts writer))
-                                                   :name "clipboard writer" :secret nil)))
+                                                   :name "clipboard writer" :kept t)))
       (sb-thread:condition-notify (clipboard-writer-ready writer)))))
 
 (defun finish-clipboard-writing (seconds)
@@ -1960,8 +2012,8 @@ once; PENDING-CLIPBOARD-TEXT has TEXT until it is written."
 
 (defun pending-clipboard-text (command)
   "The newest text given to COMMAND, the clipboard's program and its arguments,
-that it has not yet written (GIVE-CLIPBOARD-TEXT), which a read answers with,
-or NIL when the clipboard has every text given."
+that it has not yet written (GIVE-CLIPBOARD-TEXT), which a read answers with;
+NIL when the clipboard has every text given."
   (let ((writer *clipboard-writer*))
     (when writer
       (sb-thread:with-mutex ((clipboard-writer-lock writer))
@@ -2018,21 +2070,28 @@ its #rrggbb, for NIL the :cursor face's (TUATARA.DISPLAY:CURSOR-COLOUR), and
   (write-char (code-char 7) *standard-output*)
   (finish-output))
 
-(defun terminal-control (control &rest arguments)
-  "Send the terminal an escape sequence now: ESC, then CONTROL, a format string
-given ARGUMENTS (written as it is when there are none)."
+(defun write-control (control &rest arguments)
+  "Write an escape sequence for the terminal, sent with what is sent next: ESC,
+then CONTROL, a format string given ARGUMENTS (written as it is when there are
+none)."
   (write-char #\Escape *standard-output*)
   (if arguments
       (apply #'format *standard-output* control arguments)
-      (write-string control *standard-output*))
+      (write-string control *standard-output*)))
+
+(defun terminal-control (control &rest arguments)
+  "Send the terminal an escape sequence now, CONTROL and ARGUMENTS as
+WRITE-CONTROL takes them."
+  (apply #'write-control control arguments)
   (finish-output))
 
 (defun face-hash (face)
-  "A hash of FACE, a face or a list of faces, each face of a list in it however long the list."
+  "A hash of FACE, a face or a list of faces, all of it in it however long or
+deep the list, where SXHASH stops at the first few of a list."
   (if (consp face)
       (let ((hash 0))
         (dolist (one face hash)
-          (setf hash (sb-int:mix hash (sxhash one)))))
+          (setf hash (sb-int:mix hash (face-hash one)))))
       (sxhash face)))
 
 (defun frame-row-hash (hash row string face spans)
@@ -2061,13 +2120,14 @@ NIL, never the same, while a picture is placed or was in the frame before."
   (let ((seen (frame-seen f)))
     ;; a frame the same as the one on the screen is not sent: a timer that woke
     ;; the editor with nothing to change leaves the terminal alone
-    (if (and seen (eql seen *shown-frame*))
+    (if (and seen (eql seen *shown-frame*) (rows-as-shown-p f))
         ;; the cursor back where it stands on the screen: ncurses refreshes the
         ;; window as it reads the next key, and sends nothing for it then
         (let ((window (tui-window f)))
           (%wmove window (+ (first (tui-padding f)) (car *cursor*)) (+ (fourth (tui-padding f)) (cdr *cursor*)))
           (forget-images f nil))
         (progn (setf *shown-frame* seen)
+               (rotatef (tui-painted-rows f) (tui-shown-rows f))
                (send-frame f)))))
 
 (defun send-frame (f)
@@ -2086,20 +2146,22 @@ there, with the cursor's shape and colour when they changed."
     (redraw-unplaced f)
     (%wrefresh window)
     (place-pictures f)
-    (terminal-control "[?2026l")
+    (write-control "[?2026l")
     ;; DECSCUSR: 2 = steady block, 4 = underline, 6 = bar; sent again only when
     ;; it changes, since some terminals redraw the cursor on every one, a flicker
     (unless (or (eq *frame-cursor-shape* :hidden) (eq *frame-cursor-shape* *shown-cursor-shape*))
-      (terminal-control "[~a q" (cursor-shape-code *frame-cursor-shape*))
+      (write-control "[~a q" (cursor-shape-code *frame-cursor-shape*))
       (setf *shown-cursor-shape* *frame-cursor-shape*))
     (forget-images f nil)
     ;; the cursor's colour, OSC 12 (OSC 112 gives the terminal its own back)
     (let ((colour (cursor-colour-code *frame-cursor-colour*)))
       (unless (equal colour *shown-cursor-colour*)
         (if (eq colour :default)
-            (terminal-control "]112~c" (code-char 7))
-            (terminal-control "]12;~a~c" colour (code-char 7)))
-        (setf *shown-cursor-colour* colour)))))
+            (write-control "]112~c" (code-char 7))
+            (write-control "]12;~a~c" colour (code-char 7)))
+        (setf *shown-cursor-colour* colour)))
+    ;; what follows the frame goes in one write
+    (finish-output)))
 
 ;;; Pictures, as kitty draws them: sent once, then shown in cells written as
 ;;; text. Each cell of a picture is U+10EEEE, the picture's number the cell's

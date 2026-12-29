@@ -27,12 +27,33 @@ reports not yet shown."
     (ignore-errors (delete-file (make-pathname :type type :defaults *test-debug-log*))))
   (loop while (sb-concurrency:dequeue tuatara.runtime:*debug-reports*)))
 
+(defun debug-texts ()
+  "The texts of the debug reports not yet shown, taken from where they wait,
+but for those of garbage collected, which may come at any time while debug
+mode is on."
+  (loop for report = (sb-concurrency:dequeue tuatara.runtime:*debug-reports*)
+        while report
+        unless (eq (third report) :gc)
+          collect (princ-to-string (fourth report))))
+
 (define-test (debug-reports off-costs-nothing)
   (drain-debug-reports)
   (let ((evaluated nil))
     (tuatara.runtime:debug-report :test "~a" (setf evaluated t))
     (false evaluated)
     (true (sb-concurrency:queue-empty-p tuatara.runtime:*debug-reports*))))
+
+(define-test (debug-reports wake-names-no-buffer)
+  ;; a report has the editor look again, and no frame painted but for what *Debug* then shows
+  (let* ((named '())
+         (tuatara.runtime:*host* (make-answering-host 'tuatara.runtime:host-wake
+                                                      (lambda (buffers ranges)
+                                                        (declare (ignore ranges))
+                                                        (push buffers named)))))
+    (drain-debug-reports)
+    (unwind-protect (tuatara.runtime:queue-debug-report :test "a kiwi")
+      (drain-debug-reports))
+    (is equal '(()) named)))
 
 (define-test (debug-reports kept-to-a-bound-while-unshown)
   ;; with nothing showing them, the reports kept for *Debug* stop growing; the newest are kept, and a note says
@@ -267,6 +288,31 @@ reports not yet shown."
   (let ((fd (sb-posix:open "/dev/null" sb-posix:o-rdonly)))
     (sb-posix:close fd)
     (fail (tuatara.runtime:lock-fd fd))))
+
+(define-test (debug-reports places-in-a-lock-file)
+  ;; places in one file are locked each for itself, shared or alone, all that are asked for or none; they go when the
+  ;; file is closed, and a lock on the whole file is another thing
+  (with-test-directory (dir)
+    (let ((path (tuatara.io:native (merge-pathnames "names.lock" dir))) (large (1- (expt 2 62))))
+      (flet ((take (&rest places) (tuatara.io:open-lock-file path :places places)))
+        (let ((first (take '(7 . nil) (cons large t))))
+          (true first)
+          (false (take '(7 . t)))
+          (false (take (cons large nil)))
+          ;; what was had of those refused is let go of, while the one refused waits too
+          (let ((refused (tuatara.io:open-lock-file path :places '((9 . t)))))
+            (false (tuatara.runtime:lock-fd-places refused '((8 . nil) (7 . t))))
+            (let ((eighth (take '(8 . nil))))
+              (true eighth)
+              (when eighth (sb-posix:close eighth)))
+            (sb-posix:close refused))
+          (let ((others (list (take '(8 . nil)) (take (cons large t) '(6 . nil)) (tuatara.io:open-lock-file path))))
+            (true (every #'identity others))
+            (mapc #'sb-posix:close (remove nil others)))
+          (sb-posix:close first)
+          (let ((again (take '(7 . nil) (cons large nil))))
+            (true again)
+            (when again (sb-posix:close again))))))))
 
 (define-test (debug-reports log-private-and-kept-while-live)
   ;; the debug log is made readable by you alone from the start; while another session

@@ -201,6 +201,12 @@ class Film:
         return image
 
 
+def usual_font():
+    """The file of the font this machine draws monospaced text with, as fontconfig says."""
+    return subprocess.run(["fc-match", "-f", "%{file}", "monospace:style=Regular"],
+                          capture_output=True, text=True, check=True).stdout
+
+
 def main():
     """Read the arguments, play the recordings and encode the film."""
     parser = argparse.ArgumentParser(description="Make a film of the replace run, the editors side by side.")
@@ -210,8 +216,7 @@ def main():
     parser.add_argument("--real", type=float, default=90)
     parser.add_argument("--speed", type=int, default=30)
     parser.add_argument("--fps", type=int, default=10)
-    parser.add_argument("--font", default=subprocess.run(["fc-match", "-f", "%{file}", "monospace:style=Regular"],
-                                                         capture_output=True, text=True).stdout)
+    parser.add_argument("--font", help="a font file; the machine's monospaced font when not given")
     parser.add_argument("--size", type=int, default=16)
     args = parser.parse_args()
     meta, records = None, {}
@@ -230,7 +235,7 @@ def main():
     entry = meta["files"][0]
     title = (f"fox replaced by cat in {entry['path']} ({entry['size'] / 2 ** 30:.1f} GiB, "
              f"{entry['fox_count']:,} times), then a sentence typed in a new buffer, saved, undone")
-    film = Film(panes, names, outcomes, args.font, args.size, title)
+    film = Film(panes, names, outcomes, args.font or usual_font(), args.size, title)
     end = max(p.end for p in panes) + 3
     codec = ["-c:v", "libvpx-vp9", "-b:v", "3M"] if args.film.endswith(".webm") else \
         ["-c:v", "libopenh264", "-b:v", "6M", "-pix_fmt", "yuv420p"]

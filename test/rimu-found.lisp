@@ -359,6 +359,24 @@ it lists, each (NAME MASTER), and the line under the list."
                         (tuatara.defaults::make-rimu-search nil (list :kind :text :directory directory :text "kiwi")))))
           (is equal '("a.txt") (map 'list #'tuatara.io:listed-name (tuatara.defaults::rimu-listing-entries listing))))))))
 
+;; A file that may hold the text and was not searched whole is counted in the line under the list, once each search.
+(define-test (rimu-found files-not-searched-said)
+  (with-test-directory (dir)
+    (let ((directory (namestring dir)) (tuatara.defaults::*search-disk-longest-line* 1000)
+          (tuatara.defaults::*search-disk-piece* 4096))
+      (put-file (merge-pathnames "a.txt" dir) (format nil "alpha kiwi~%"))
+      (put-file (merge-pathnames "b.bin" dir) (format nil "kiwi~c~c" (code-char 0) (code-char 1)))
+      (let* ((spec (list :kind :text :directory directory :text "kiwi" :unread (list 0)))
+             (words "1 found: "))
+        (loop repeat 2
+              for listing = (tuatara.defaults::rimu-search-found (tuatara.defaults::make-rimu-search nil spec))
+              for found = (tuatara.defaults::rimu-listing-found listing)
+              do (is eql 0 (search words found) "~a" found)
+                 (true (search "; 1 not searched whole: no text, unreadable or a line too long" found) "~a" found)
+                 ;; and again once its files are looked at
+                 (is string= found (tuatara.defaults::rimu-listing-found
+                                    (tuatara.defaults::rimu-found-again listing spec))))))))
+
 (define-test (rimu-found count-said-again)
   ;; a list of files found, looked at again after one went, says how many it lists now
   (with-test-directory (dir)

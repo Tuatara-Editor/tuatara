@@ -506,55 +506,38 @@ the file, NOW the time its age is told from."
   (let ((stamp (funcall stamp-of)))
     (list relative (if stamp (tuatara.io:stamp-mtime stamp) 0) (formatted-file-candidate relative stamp now))))
 
-(defun listed-at-once (root keep entry now)
-  "The files LIST-FORMATTED-FILES gives at once, with KEEP and ENTRY as it takes
-them and the time NOW, and as a second value true; NIL and NIL when ROOT is not
-kept read, or KEEP takes longer than TUATARA.RUNTIME:*SLOW-CALL-SECONDS*."
-  (multiple-value-bind (files indexed) (indexed-files root)
-    (when indexed
-      (let ((left (* tuatara.runtime:*slow-call-seconds* internal-time-units-per-second)))
-        (flet ((kept-p (relative)
-                 (let ((began (get-internal-real-time)))
-                   (prog1 (funcall keep relative)
-                     (when (minusp (decf left (- (get-internal-real-time) began)))
-                       (tuatara.runtime:leave-as-slow))))))
-          (let ((all nil))
-            ;; left as slow, ALL stays false
-            (values (tuatara.runtime:stoppable-work ((list nil) :slow tuatara.runtime:*slow-call-seconds*)
-                      (prog1 (loop for (relative . stamp) in files
-                                   when (and (identifier-at-start-p (tuatara.io:native-file-name relative))
-                                             (kept-p relative))
-                                     collect (let ((stamp stamp)) (funcall entry relative (lambda () stamp) now)))
-                        (setf all t)))
-                    all)))))))
+(defconstant +kept-listing-wait+ 1/20
+  "The seconds LIST-FORMATTED-FILES waits for the list of a directory kept read
+to be made: enough for a few thousand files, which then show at once.")
 
 (defun list-formatted-files (root &key (keep (constantly t)) (entry #'formatted-file-entry))
   "Start listing your files with formatted names in the directory ROOT and
 under it, those whose path from ROOT KEEP is true of (a function of it),
 each as ENTRY makes it (a function of that path, a function giving the
-file's stamp, and the time now; see FORMATTED-FILE-ENTRY). Two values: all of
-them at once, the ones changed last first, when ROOT is kept read
-\(*INDEXED-DIRECTORIES*), KEEP and ENTRY called here for each file the index
-holds, so both are to be quick; else NIL and a GATHERING that finds them in
-the background, KEEP and ENTRY called there, nothing read on the editor's
-thread. So it is too when a pattern KEEP matches (TUATARA.RUNTIME:STOPPABLE)
-takes long here, in one file or in all."
+file's stamp, and the time now; see FORMATTED-FILE-ENTRY). Returns the
+GATHERING that finds them in the background, KEEP and ENTRY called there. When
+ROOT is kept read (*INDEXED-DIRECTORIES*) nothing is read: the files are those
+the index holds now, the ones changed last first, all there as a rule once
+this returns (+KEPT-LISTING-WAIT+)."
   (let ((now (get-universal-time)))
-    (multiple-value-bind (files listed) (listed-at-once root keep entry now)
-      (if listed
-          (values files nil)
-          (values nil
-                  (start-gathering
-                   "tuatara listing formatted files"
-                   (lambda (give cancel)
-                     (files-under root :cancel cancel
-                                       :each (lambda (path relative)
-                                               (when (and (identifier-at-start-p (tuatara.io:native-file-name path))
-                                                          (funcall keep relative))
-                                                 (funcall give (funcall entry relative
-                                                                        (lambda ()
-                                                                          (tuatara.io:path-stamp path :failure nil))
-                                                                        now))))))))))))
+    (multiple-value-bind (files indexed) (indexed-files root)
+      (flet ((consider (give relative stamp-of)
+               (when (and (identifier-at-start-p (tuatara.io:native-file-name relative)) (funcall keep relative))
+                 (funcall give (funcall entry relative stamp-of now)))))
+        (let ((gathering
+                (start-gathering
+                 "tuatara listing formatted files"
+                 (lambda (give cancel)
+                   (if indexed
+                       (loop for (relative . stamp) in files
+                             until (car cancel)
+                             do (consider give relative (constantly stamp)))
+                       (files-under root :cancel cancel
+                                         :each (lambda (path relative)
+                                                 (consider give relative
+                                                           (lambda () (tuatara.io:path-stamp path :failure nil))))))))))
+          (when indexed (wait-for-gathering gathering +kept-listing-wait+))
+          gathering)))))
 
 (defun call-with-formatted-files (function &key (root (directory-name *formatted-file-directory*))
                                                  (keep (constantly t)) (predicate #'>) (key #'second))
@@ -565,25 +548,19 @@ function giving those listed so far, each (RELATIVE MTIME CANDIDATE), in the
 order PREDICATE gives their KEY (the ones changed last first as standard), a
 list to be read before the source is asked again, which may change it;
 and the SOURCE for COMPLETING-READ that takes in those found since in the
-background and tells how many there are (all at once when ROOT is kept
-read)."
-  (multiple-value-bind (kept gathering) (list-formatted-files root :keep keep)
-    (let ((entries (stable-sort kept predicate :key key)))
+background and tells how many there are."
+  (let ((gathering (list-formatted-files root :keep keep)) (entries '()))
+    (flet ((take-in (new)
+             (when new
+               ;; merged in place, the list under a new first cons: a list given before is not to be read once
+               ;; more are found
+               (let ((merged (merge 'list entries (stable-sort new predicate :key key) predicate :key key)))
+                 (setf entries (cons (car merged) (cdr merged)))))
+             (length entries)))
       (unwind-protect
-           (funcall function
-                    (lambda () entries)
-                    (if gathering
-                        (gathering-source gathering
-                                          (lambda (new)
-                                            (when new
-                                              ;; merged in place, the list under a new first cons: a list
-                                              ;; given before is not to be read once more are found
-                                              (let ((merged (merge 'list entries (stable-sort new predicate :key key)
-                                                                   predicate :key key)))
-                                                (setf entries (cons (car merged) (cdr merged)))))
-                                            (length entries)))
-                        (lambda () (values nil nil (length entries)))))
-        (when gathering (stop-gathering gathering))))))
+           (progn (take-in (values (take-gathered gathering)))
+                  (funcall function (lambda () entries) (gathering-source gathering #'take-in)))
+        (stop-gathering gathering)))))
 
 (defun read-formatted-file (prompt &key (keep (constantly t)) (predicate #'>) (key #'second) none preview)
   "Ask PROMPT for one of your files with formatted names, those in
@@ -627,22 +604,22 @@ chosen from that directory, or NIL and what was typed when it is none of them."
 
 (defun list-formatted-keywords ()
   "Start finding the keywords in the names of your files with formatted names
-(LIST-FORMATTED-FILES), for READ-KEYWORDS: two values, the keywords of each
-file at once when the directory is kept read, else NIL and the GATHERING
-finding them in the background."
-  (list-formatted-files (directory-name *formatted-file-directory*)
-                        :entry (lambda (relative stamp-of now)
-                                 (declare (ignore stamp-of now))
-                                 (name-keyword-list (tuatara.io:native-file-name relative)))))
+\(LIST-FORMATTED-FILES), for READ-KEYWORDS: a list of the keywords of each file
+taken in so far, none yet, and the GATHERING finding them in the background."
+  (list '()
+        (list-formatted-files (directory-name *formatted-file-directory*)
+                              :entry (lambda (relative stamp-of now)
+                                       (declare (ignore stamp-of now))
+                                       (name-keyword-list (tuatara.io:native-file-name relative))))))
 
 (defun read-keywords (prompt &optional (listing nil listing-given) details)
   "Ask for keywords with PROMPT, separated by commas, completing each on the
 keywords offered: *FORMATTED-FILE-KEYWORDS*, then those in the names of your
 files with formatted names, each once, those found in the background while
-the question is open (LISTING, what LIST-FORMATTED-KEYWORDS gives as a list,
-when started before; what this question takes of it is kept in its first,
-for the next question, and the caller stops it; else it is started and
-stopped here). \\<minibuffer>\\[minibuffer-finish] takes the
+the question is open (LISTING, what LIST-FORMATTED-KEYWORDS gives, when
+started before; what this question takes of it is kept in its first, for the
+next question, and the caller stops it; else it is started and stopped
+here). \\<minibuffer>\\[minibuffer-finish] takes the
 selected one, \\[minibuffer-complete] puts it in, \\[minibuffer-submit-input]
 takes what is typed. A keyword typed whole, or the start of one, selects it;
 any other word selects the line typed, a new keyword that
@@ -657,20 +634,19 @@ are shown beside the question while it is open. Returns a list of strings."
                  (push keyword offered)))
              (hash-table-count seen)))
       (offer *formatted-file-keywords*)
-      (let ((listing (if listing-given listing (multiple-value-list (list-formatted-keywords)))))
+      (let ((listing (if listing-given listing (list-formatted-keywords))))
         (destructuring-bind (kept gathering) listing
           (mapc #'offer kept)
           (unwind-protect
                (read-several prompt (lambda () (reverse offered))
                              :none "no keywords" :more "no more keywords" :details details
-                             :source (and gathering
-                                          (gathering-source gathering
-                                                            (lambda (new)
-                                                              (dolist (keywords new)
-                                                                (offer keywords)
-                                                                (push keywords (first listing)))
-                                                              (hash-table-count seen)))))
-            (when (and gathering (not listing-given)) (stop-gathering gathering))))))))
+                             :source (gathering-source gathering
+                                                       (lambda (new)
+                                                         (dolist (keywords new)
+                                                           (offer keywords)
+                                                           (push keywords (first listing)))
+                                                         (hash-table-count seen))))
+            (unless listing-given (stop-gathering gathering))))))))
 
 (defun read-formatted-extension ()
   "Ask for the end of a new file's name, as free text: org, md, txt or any
@@ -695,11 +671,21 @@ not yet read as text, which a whole directory of them is not worth."
 
 (defun identifiers-taken (directory)
   "The identifiers the names of the files in DIRECTORY begin with, a table of
-them, for UNIQUE-IDENTIFIER. Only the names are read, nothing examined.
-Complexity: one pass over the names of DIRECTORY."
+them, for UNIQUE-IDENTIFIER. Only the names are read, nothing examined, on a
+thread of its own, so that \\`C-g' ends the wait for a drive that does not
+answer. They are read from the disk even in a directory kept read
+\(*INDEXED-DIRECTORIES*), whose index learns of a file made a moment ago only
+after it, when the next one may be asked for in the same second. Complexity:
+one pass over the names of DIRECTORY."
   (let ((taken (make-hash-table :test 'equal)))
-    (dolist (name (tuatara.io:directory-names directory :keep #'identifier-octets-p) taken)
-      (setf (gethash (subseq name 0 15) taken) t))))
+    (flet ((names () (tuatara.io:directory-names directory :keep #'identifier-octets-p)))
+      (dolist (name (if (away-from-editor-p)
+                        (names)
+                        (run-and-wait-interruptibly #'names :name "tuatara reading names"
+                                                            :message (format nil "Reading the names in ~a..."
+                                                                             (abbreviated-path directory))))
+                    taken)
+        (setf (gethash (subseq name 0 15) taken) t)))))
 
 (defun unique-identifier (directory time &optional (taken (identifiers-taken directory)))
   "The identifier for a file made in DIRECTORY at universal TIME: that of the
@@ -905,7 +891,8 @@ text already, asked first."
       (cond ((zerop (length text)) (message "~a is empty: nothing inserted" what))
             ((and (plusp (tuatara.buffer:buffer-size buffer))
                   (not (y-or-n-p* (format nil "Insert ~a at point?" what)
-                                  :details (format nil "~a has text already." (tuatara.buffer:buffer-name buffer)))))
+                                  :details (list (format nil "~a has text already."
+                                                         (tuatara.buffer:buffer-name buffer))))))
              (message "Nothing inserted"))
             (t (let ((at (point)))
                  (tuatara.buffer:buffer-insert buffer at (text-for-buffer text buffer))
@@ -924,7 +911,7 @@ subdirectory chosen), the title, the keywords, the kind of file (an entry of
          (type (or (find *formatted-file-type* *formatted-file-types* :key #'first) (first *formatted-file-types*)))
          (template "") ; the blank one
          (subdirectories (and (member :subdirectory prompts) (list-formatted-subdirectories)))
-         (keyword-listing (and (member :keywords prompts) (multiple-value-list (list-formatted-keywords)))))
+         (keyword-listing (and (member :keywords prompts) (list-formatted-keywords))))
     (unwind-protect
          (dolist (question prompts)
            (ecase question
@@ -937,7 +924,7 @@ subdirectory chosen), the title, the keywords, the kind of file (an entry of
              (:file-type (setf type (read-formatted-file-type)))
              (:template (setf template (read-formatted-template)))))
       (when subdirectories (stop-gathering subdirectories))
-      (when (second keyword-listing) (stop-gathering (second keyword-listing))))
+      (when keyword-listing (stop-gathering (second keyword-listing))))
     (values directory title keywords type template)))
 
 (define-command new-file-formatted (:cursors :once)

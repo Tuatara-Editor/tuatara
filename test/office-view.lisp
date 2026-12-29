@@ -210,7 +210,7 @@ Word documents are, and in rimu's preview.")
   (or (some #'tuatara.defaults::office-read-job-p tuatara.runtime:*jobs*)
       (some (lambda (b) (let ((view (tuatara.defaults::pdf-view-of b)))
                           (and view
-                               (or (tuatara.defaults::pdf-view-job view) (tuatara.defaults::pdf-view-text-job view)))))
+                               (or (tuatara.defaults::pdf-view-jobs view) (tuatara.defaults::pdf-view-text-job view)))))
             tuatara.defaults::*pdf-views*)))
 
 (define-test (office-view office-visited-as-text)
@@ -729,7 +729,7 @@ manifest's entries for its text when given."
              (note (tuatara.defaults::pptx-read-note pptx)))
         (note-has note "* Slide 1: Kea survey")
         (note-has note "* Slide 200: slide 1 again (ppt/slides/slide1.xml)")
-        (is = 1 (tuatara.defaults::search-count "Counted twice" note)))
+        (is = 1 (tuatara.defaults::count-substring "Counted twice" note)))
       (let* ((ods (write-office-test-file
                    (merge-pathnames "repeated.ods" dir)
                    (odf-test-parts "spreadsheet"

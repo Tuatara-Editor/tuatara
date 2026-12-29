@@ -40,13 +40,6 @@ COMMAND).")
 (defvar *org-latex-template* ""
   "The text of the template the document being written is laid out by.")
 
-(defparameter *org-latex-image-types* '("png" "jpg" "jpeg" "gif" "pdf" "eps" "tif" "tiff" "bmp")
-  "The kinds of file, by their names' endings, a link to which is shown as a picture.")
-
-(defparameter *org-latex-enhanced-image-types* '("svg" "webp" "heic" "heif" "avif" "ico")
-  "The kinds of file, by their names' endings, a link to which is shown as a
-picture in the enhanced export too, made into PNG (LATEX-PICTURE).")
-
 (defparameter *org-latex-sections*
   '(("article" "section" "subsection" "subsubsection" "paragraph" "subparagraph")
     ("report" "part" "chapter" "section" "subsection" "subsubsection")
@@ -97,35 +90,6 @@ left out."
                    ((find c "{}$%#&_") (write-char #\\ out) (write-char c out))
                    ((and newlines (char= c #\Newline)) (write-string "\\\\\\relax" out) (write-char c out))
                    (t (write-char c out))))))
-
-(defparameter *latex-code-break-after* "-/._:=,;|)@"
-  "The characters after which code in a line of text may go on to the next line
-in the enhanced export, when a letter, a digit, \\, ( or [ follows and three
-characters at least stay on each side, so that a key such as C-x is kept whole.
-A number such as 10.25 and a repeat such as {1,2} are kept whole too.")
-
-(defparameter *latex-code-run-limit* 16
-  "The most characters of code in a line of text the enhanced export keeps
-together where nothing else lets it go on to the next line: a long digest,
-hexadecimal number or address goes on after that many, so that no table
-column is made as wide as the longest of them.")
-
-(defun latex-code-break-p (string i &optional (run 0) start end)
-  "True when the code STRING may go on to the next line after its character
-at I: after one of *LATEX-CODE-BREAK-AFTER*, or anywhere once RUN, the
-characters since the last place it could, reaches *LATEX-CODE-RUN-LIMIT*;
-three characters at least kept on each side. START and END, where the word
-I is in begins and ends, are looked for when not given."
-  (let ((c (char string i))
-        (next (and (< (1+ i) (length string)) (char string (1+ i))))
-        (blank (lambda (c) (member c '(#\Space #\Tab #\Newline)))))
-    (and next (not (funcall blank next)) (not (funcall blank c))
-         (or (and (find c *latex-code-break-after*) (or (alphanumericp next) (find next "\\(["))
-                  (not (and (digit-char-p next) (plusp i) (digit-char-p (char string (1- i))))))
-             (>= run *latex-code-run-limit*))
-         (let ((start (or start (let ((b (position-if blank string :end i :from-end t))) (if b (1+ b) 0))))
-               (end (or end (position-if blank string :start i) (length string))))
-           (and (>= (- (1+ i) start) 3) (>= (- end (1+ i)) 3))))))
 
 (defun latex-texttt (string)
   "STRING in a typewriter face, printed as it is; in the enhanced export, a
@@ -373,15 +337,15 @@ piece for each colour) is laid out as if written whole."
 (defun org-latex-code-faces (code name)
   "The face of each character of CODE read as the language NAME is (as a
 source block names it, emacs-lisp, sh...), as Tuatara colours it: a vector,
-NIL where no face is; NIL when the language is not known or not coloured."
+NIL where no face is; NIL when the language is not known or not coloured. Its
+rules are made ready first (MAKE-COLOURING-RULES): \\`C-g' meanwhile stops the
+export."
   (let ((language (and name (plusp (length name)) (org-src-language name))))
     (when language
       (multiple-value-bind (style level) (language-colouring language)
         (unless (eq style :none)
-          ;; its rules made here, quietly, on whatever thread exports
+          (unless (make-colouring-rules language) (give-up-waiting "The export was stopped"))
           (let ((*rules-quiet* t))
-            (language-compiled-query language :colouring) (language-compiled-query language :injection)
-            (language-compiled-query language :locals)
             (let* ((rope (tuatara.text:make-rope code))
                    (bytes (tuatara.text:rope-octet-length rope))
                    (faces (make-array (length code) :initial-element nil))
@@ -646,14 +610,6 @@ its own writer), so that it is marked and the blank lines after it are kept."
 it stands, each such table as deep as its own line says (the LaTeX package
 etoc)."
   (some (lambda (value) (eq :headlines (org-toc-keyword value))) (org-export-keyword-all "TOC")))
-
-(defun org-latex-image-link-p (node)
-  "True when NODE is a link to a picture the PDF export shows as the picture
-\(ORG-IMAGE-LINK-P), of the types the enhanced export takes when it is the
-one running."
-  (org-image-link-p node (if (org-export-enhanced *org-export*)
-                             (append *org-latex-image-types* *org-latex-enhanced-image-types*)
-                             *org-latex-image-types*)))
 
 (defun org-latex-image (node attributes)
   "\\includegraphics for the picture NODE links to, as ATTRIBUTES (#+ATTR_LATEX) size it;
@@ -970,6 +926,32 @@ columns at that limit (EXPORT-TABLE-MEASURE), as a list."
                                (* 1.25 *org-latex-text-characters*)))
                    (return (values limit measure))))))))
 
+(defun org-latex-table-rule (kind upright)
+  "The LaTeX of a rule across a table, KIND :TOP, :MIDDLE or :BOTTOM; with UPRIGHT, lines down
+the table too, one that meets them (booktabs' leave gaps where they cross)."
+  (if upright
+      "\\hline"
+      (ecase kind
+        (:top "\\toprule")
+        (:middle "\\midrule")
+        (:bottom "\\bottomrule"))))
+
+(defun org-latex-table-type (natural least)
+  "The LaTeX command for the type a table is printed in, NATURAL characters across as it is and
+LEAST at its narrowest, NIL for the text's own; and how many characters of that type go across the
+text."
+  (let ((across *org-latex-text-characters*))
+    (cond ((or (null least) (<= natural across) (<= least across)) (values nil across))
+          ((<= least (* 1.12 across)) (values "\\small" (* 1.12 across)))
+          (t (values "\\footnotesize" (* 1.25 across))))))
+
+(defun org-latex-table-place (node)
+  "The LaTeX that puts the table NODE at the left or the right margin, as its :EXPORT: drawer
+says, the group it opens still to be closed; NIL for the middle."
+  (case (export-position node)
+    (:left "{\\setlength{\\LTleft}{0pt}\\setlength{\\LTright}{\\fill}")
+    (:right "{\\setlength{\\LTleft}{\\fill}\\setlength{\\LTright}{0pt}")))
+
 (defun org-latex-fitted-table (node out rows special standard columns cookies &optional measure)
   "Write the table NODE to OUT in the enhanced export, laid out to fit: as
 wide as it is when that fits across the text, else as wide as the text, the
@@ -992,19 +974,10 @@ list when it has been made."
                            when wrap sum (max 12 (org-latex-least-width piece)))))
            (widths (export-table-widths node columns))
            (lines (table-lines node))
-           ;; with lines down the table, rules that meet them (booktabs' leave gaps where they cross)
            (upright (intersection lines '(:left :right :columns)))
-           (rule-across (lambda (kind)
-                          (if upright "\\hline" (ecase kind
-                                                  (:top "\\toprule")
-                                                  (:middle "\\midrule")
-                                                  (:bottom "\\bottomrule")))))
-           (font (cond (widths nil)
-                       ((or (<= natural *org-latex-text-characters*) (<= fixed *org-latex-text-characters*)) nil)
-                       ((<= fixed (* 1.12 *org-latex-text-characters*)) "\\small")
-                       (t "\\footnotesize")))
-           ;; how many characters go across the text in the type the table is printed in
-           (characters (* *org-latex-text-characters* (cond ((equal font "\\small") 1.12) (font 1.25) (t 1))))
+           (type (multiple-value-list (org-latex-table-type natural (and (not widths) fixed))))
+           (font (first type))
+           (characters (second type))
            ;; the table's own width (full: margin to margin), its columns sharing it as their text does
            (table-width (let ((w (org-export-setting node "width")))
                           (and w (if (string-equal w "full") "\\textwidth" (org-latex-length w)))))
@@ -1017,10 +990,7 @@ list when it has been made."
                                            characters))
            ;; in columns a table is kept whole, a float of its own: no header repeated on later pages
            (in-columns *org-latex-in-columns*)
-           (position (and (not in-columns)
-                          (case (export-position node)
-                            (:left "{\\setlength{\\LTleft}{0pt}\\setlength{\\LTright}{\\fill}")
-                            (:right "{\\setlength{\\LTleft}{\\fill}\\setlength{\\LTright}{0pt}"))))
+           (position (and (not in-columns) (org-latex-table-place node)))
            (repeat (and (not in-columns) (not (export-setting-no-p node "repeat header"))))
            ;; rows a little taller between lines that meet, as booktabs' rules leave room
            (font (if upright (format nil "~@[~a~]\\renewcommand{\\arraystretch}{1.2}" font) font))
@@ -1039,7 +1009,8 @@ list when it has been made."
                     font position environment fitted (or table-width "\\textwidth") left align right)
             (when caption
               (format out "\\caption{~a}~a\\\\~%" caption (org-latex-name-label node)))))
-      (org-latex-table-body out rows columns special lines repeat caption rule-across)
+      (org-latex-table-body out rows columns special lines repeat caption
+                            (lambda (kind) (org-latex-table-rule kind upright)))
       (format out "\\end{~a}~%~:[~;\\end{table}~%~]~:[~;}~%~]~:[~;}~%~]" environment in-columns position font))))
 
 (defun org-latex-row-start (texts)
@@ -1321,6 +1292,55 @@ natbib or bibtex), as Org writes it."
                  (if (and caps (string/= command "nocite")) (string-capitalize command :end 1) command)
                  (if (and (string= way "natbib") (equal variant "full") (not (find #\* command))) "*" ""))))
 
+(defun org-citation-parts (node)
+  "The citation NODE taken apart, as a list of its global prefix, its global suffix, each NIL
+without one, and its references in order, each a list (PREFIX KEY SUFFIX), all but the keys as
+LaTeX (ORG-CITATION-NOTE). As a second value the first key LaTeX would read as markup, which ends the
+PDF's run, or NIL."
+  (let* ((parts (uiop:split-string (subseq *org-export-text*
+                                           (org-node-contents-begin node)
+                                           (org-node-contents-end node))
+                                   :separator ";"))
+         (references (loop for part in parts
+                           collect (multiple-value-bind (start end) (cl-ppcre:scan *org-citation-key-re* part)
+                                     (and start (list (org-citation-note (subseq part 0 start))
+                                                      (subseq part (1+ start) end)
+                                                      (org-citation-note (subseq part end))))))))
+    (values (list* (and (not (first references)) (org-citation-note (first parts)))
+                   (and (rest parts) (not (car (last references))) (org-citation-note (car (last parts))))
+                   (remove nil references))
+            (loop for (nil key) in (remove nil references)
+                  when (find-if (lambda (c) (find c "%#{}\\~^$&")) key)
+                    return key))))
+
+(defun org-citation-note (text)
+  "TEXT, a note before or after a citation's key, as LaTeX, NIL when it is blank; in braces when it
+has a bracket, which would end it."
+  (let ((text (string-trim " " text)))
+    (cond ((zerop (length text)) nil)
+          ((find-if (lambda (c) (find c "[]()")) text) (format nil "{~a}" (latex-escape text)))
+          (t (latex-escape text)))))
+
+(defun org-citation-notes (before after)
+  "The notes BEFORE and AFTER a key, each a string or NIL, as a citation command takes them:
+[before][after], [after] alone, [before][] or nothing."
+  (format nil "~:[~*~;[~a]~]~:[~*~;[~a]~]" before before (or after before) (or after "")))
+
+(defun org-latex-biblatex-citation (command before after references out)
+  "Write to OUT the biblatex COMMAND for REFERENCES, as ORG-CITATION-PARTS gives them, with the global
+notes BEFORE and AFTER: its form for many when several have notes, where it has one."
+  (let ((keys (mapcar #'second references)))
+    (cond ((not (or (rest references) before after))
+           (destructuring-bind (before key after) (first references)
+             (format out "\\~a~a{~a}" command (org-citation-notes before after) key)))
+          ((and (or before after (some (lambda (reference) (or (first reference) (third reference))) references))
+                (member command '("autocite" "Autocite" "textcite" "Textcite" "cite" "Cite") :test #'string=))
+           (format out "\\~as~:[~2*~;(~a)(~a)~]~{~a~}" command
+                   (or before after) (or before "") (or after "")
+                   (loop for (before key after) in references
+                         collect (format nil "~a{~a}" (org-citation-notes before after) key))))
+          (t (format out "\\~a{~{~a~^,~}}" command keys)))))
+
 (defun org-latex-citation (node out)
   "Write the citation NODE ([cite/STYLE/VARIANT:global prefix;prefix @key
 suffix;...;global suffix]) to OUT as the LaTeX command of its style for the
@@ -1332,74 +1352,32 @@ prefix)(global suffix)[prefix][suffix]{key}...; for natbib and bibtex the keys
 are given together, with the notes of the one reference or the global ones
 \(bibtex has the one after alone). Without #+CITE_EXPORT: naming one of those,
 as written."
-  (let* ((way (org-latex-cite-export))
-         (parts (uiop:split-string (subseq *org-export-text*
-                                           (org-node-contents-begin node)
-                                           (org-node-contents-end node))
-                                   :separator ";"))
-         (keyed (mapcar (lambda (part) (and (cl-ppcre:scan *org-citation-key-re* part) t)) parts))
-         ;; a key LaTeX would read as markup ends the PDF run: the citation written as text instead
-         (unfit (loop for part in parts
-                      for key-p in keyed
-                      when key-p
-                        do (multiple-value-bind (start end) (cl-ppcre:scan *org-citation-key-re* part)
-                             (when (find-if (lambda (c) (find c "%#{}\\~^$&")) part :start (1+ start) :end end)
-                               (return (subseq part (1+ start) end)))))))
-    (when (and way unfit)
-      (export-note "@~a: LaTeX cannot take a citation key with % # { } \\ ~~ ^ $ or & in it, so the citation is ~
+  (let ((way (org-latex-cite-export)))
+    (destructuring-bind ((global-before global-after &rest references) unfit)
+        (multiple-value-list (org-citation-parts node))
+      (when (and way unfit)
+        (export-note "@~a: LaTeX cannot take a citation key with % # { } \\ ~~ ^ $ or & in it, so the citation is ~
 written as text" unfit))
-    (if (or (null way) (notany #'identity keyed) unfit)
-        (write-string (org-latex-as-written node) out)
-        (flet ((note (text) (let ((text (string-trim " " text)))
-                             (cond ((zerop (length text)) nil)
-                                   ;; in braces, so that a bracket of its own does not end it
-                                   ((find-if (lambda (c) (find c "[]()")) text) (format nil "{~a}" (latex-escape text)))
-                                   (t (latex-escape text)))))
-               (full (name) (or (cdr (assoc name *org-cite-names* :test #'string=)) name)))
-          (let* ((global-prefix (and (not (first keyed)) (first parts)))
-                 (global-suffix (and (not (car (last keyed))) (rest parts) (car (last parts))))
-                 (references (loop for part in parts for key-p in keyed
-                                   when key-p
-                                   collect (multiple-value-bind (start end) (cl-ppcre:scan *org-citation-key-re* part)
-                                             (list (note (subseq part 0 start))
-                                                   (subseq part (1+ start) end)
-                                                   (note (subseq part end))))))
-                 (style-words (let ((style (org-property node :style)))
-                                (and style (uiop:split-string style :separator "/"))))
-                 (command (org-cite-command way (and (first style-words) (full (first style-words)))
-                                            (and (second style-words) (full (second style-words)))))
-                 (gpre (and global-prefix (note global-prefix)))
-                 (gpost (and global-suffix (note global-suffix))))
-            (flet ((notes (before after)
-                     ;; [before][after], [after] alone, [before][] or nothing
-                     (format nil "~:[~*~;[~a]~]~:[~*~;[~a]~]" before before (or after before) (or after ""))))
-              (cond ((string= command "nocite")
-                     (format out "\\nocite{~{~a~^,~}}" (mapcar #'second references)))
-                    ((string= way "biblatex")
-                     (cond
-                       ((and (null (rest references)) (null gpre) (null gpost))
-                        (destructuring-bind (before key after) (first references)
-                          (format out "\\~a~a{~a}" command (notes before after) key)))
-                       ;; several references with no notes: one command for them all
-                       ((notany (lambda (reference) (or (first reference) (third reference) gpre gpost)) references)
-                        (format out "\\~a{~{~a~^,~}}" command (mapcar #'second references)))
-                       (t
-                        (if (member command '("autocite" "Autocite" "textcite" "Textcite" "cite" "Cite")
-                                    :test #'string=)
-                            (format out "\\~as~:[~2*~;(~a)(~a)~]~{~a~}" command
-                                    (or gpre gpost) (or gpre "") (or gpost "")
-                                    (loop for (before key after) in references
-                                          collect (format nil "~a{~a}" (notes before after) key)))
-                            (format out "\\~a{~{~a~^,~}}" command (mapcar #'second references))))))
-                    (t
-                     ;; the notes of the one reference, or the global ones
-                     (multiple-value-bind (before after)
-                         (if (rest references)
-                             (values gpre gpost)
-                             (values (or (first (first references)) gpre) (or (third (first references)) gpost)))
-                       (format out "\\~a~a{~{~a~^,~}}" command
-                               (if (string= way "bibtex") (if after (format nil "[~a]" after) "") (notes before after))
-                               (mapcar #'second references)))))))))))
+      (if (or (null way) (null references) unfit)
+          (write-string (org-latex-as-written node) out)
+          (let* ((style (org-property node :style))
+                 (words (loop for name in (and style (uiop:split-string style :separator "/"))
+                              collect (or (cdr (assoc name *org-cite-names* :test #'string=)) name)))
+                 (command (org-cite-command way (first words) (second words)))
+                 (keys (mapcar #'second references)))
+            (cond ((string= command "nocite") (format out "\\nocite{~{~a~^,~}}" keys))
+                  ((string= way "biblatex")
+                   (org-latex-biblatex-citation command global-before global-after references out))
+                  (t
+                   ;; the notes of the one reference, or the global ones
+                   (let* ((one (if (rest references) '(nil nil nil) (first references)))
+                          (before (or (first one) global-before))
+                          (after (or (third one) global-after)))
+                     (format out "\\~a~a{~{~a~^,~}}" command
+                             (cond ((string/= way "bibtex") (org-citation-notes before after))
+                                   (after (format nil "[~a]" after))
+                                   (t ""))
+                             keys)))))))))
 
 ;;; The document
 
@@ -1431,24 +1409,25 @@ lie across the page as a Word document's landscape section has them.")
           (member engine '("xelatex" "lualatex") :test #'string-equal)
           (member engine '("xelatex" "lualatex") :test #'string-equal)))
 
-(defparameter *org-latex-enhanced-packages*
-  "\\usepackage{booktabs}~%\\usepackage{xltabular}~%\\usepackage{multicol}~%~
-   \\usepackage{float}~%\\usepackage{xcolor}~%\\usepackage{fvextra}~%~
-   \\usepackage{pict2e}~%~a~
-   \\DeclareRobustCommand{\\redactedbox}[1]{{\\sbox0{#1}~
-   \\rule[-0.8ex]{\\wd0}{2.5ex}}}~%~
-   \\DeclareRobustCommand{\\breakmark}{\\hbox{\\setlength{\\unitlength}{0.07em}~
-   \\linethickness{0.035em}\\begin{picture}(10,4)(0,-0.5)~
-   \\qbezier(2,3)(0.5,3)(0.5,2)\\qbezier(0.5,2)(0.5,1)(2,1)~
-   \\put(2,1){\\line(1,0){7.5}}~
-   \\put(9.5,1){\\line(-3,2){2}}\\put(9.5,1){\\line(-3,-2){2}}\\end{picture}}}~%~
-   \\fvset{breaksymbolleft=\\breakmark}~%~
-   \\DeclareRobustCommand{\\codebreak}{\\discretionary{}{\\breakmark}{}}~%~
-   \\pdfstringdefDisableCommands{\\let\\codebreak\\relax}~%~
-   \\setlength{\\emergencystretch}{3em}~%\\tolerance=1000~%"
+(defun org-latex-enhanced-packages ()
   "What the enhanced export's documents load and define besides what Org's
-do, a FORMAT control taking *ORG-LATEX-LANDSCAPE*: tables across pages, code
-that breaks its lines with a mark, the black boxes of hidden text.")
+do: tables across pages, pages turned sideways (*ORG-LATEX-LANDSCAPE*), code
+that breaks its lines with a mark, the black boxes of hidden text."
+  (format nil "\\usepackage{booktabs}~%\\usepackage{xltabular}~%\\usepackage{multicol}~%~
+               \\usepackage{float}~%\\usepackage{xcolor}~%\\usepackage{fvextra}~%~
+               \\usepackage{pict2e}~%~a~
+               \\DeclareRobustCommand{\\redactedbox}[1]{{\\sbox0{#1}~
+               \\rule[-0.8ex]{\\wd0}{2.5ex}}}~%~
+               \\DeclareRobustCommand{\\breakmark}{\\hbox{\\setlength{\\unitlength}{0.07em}~
+               \\linethickness{0.035em}\\begin{picture}(10,4)(0,-0.5)~
+               \\qbezier(2,3)(0.5,3)(0.5,2)\\qbezier(0.5,2)(0.5,1)(2,1)~
+               \\put(2,1){\\line(1,0){7.5}}~
+               \\put(9.5,1){\\line(-3,2){2}}\\put(9.5,1){\\line(-3,-2){2}}\\end{picture}}}~%~
+               \\fvset{breaksymbolleft=\\breakmark}~%~
+               \\DeclareRobustCommand{\\codebreak}{\\discretionary{}{\\breakmark}{}}~%~
+               \\pdfstringdefDisableCommands{\\let\\codebreak\\relax}~%~
+               \\setlength{\\emergencystretch}{3em}~%\\tolerance=1000~%"
+          *org-latex-landscape*))
 
 (defun org-latex-field (body)
   "A function giving the value of each place of a template
@@ -1485,7 +1464,7 @@ are written."
                         (org-latex-language-setup engine)
                         (org-latex-citation-packages)
                         (if (org-export-enhanced *org-export*)
-                            (format nil *org-latex-enhanced-packages* *org-latex-landscape*)
+                            (org-latex-enhanced-packages)
                             "")))
           ((string= name "latex_header")
            (format nil "~{~a~%~}" (append (org-export-keyword-all "LATEX_HEADER")
@@ -1584,7 +1563,7 @@ FILE, for the LaTeX program ENGINE, ENHANCED or not."
                                 (and own-template (reverse (org-latex-paths *org-export*))))
               :bibliographies (reverse (org-latex-bibliography-files *org-export*))
               :language (let ((row (org-latex-language-row)))
-                          (and row (not (latex-loads-language-p template)) (first row))))))))
+                          (and row (not (latex-loads-language-p template)) (export-language-fact row :code))))))))
 
 (defun org-latex-chosen-template (enhanced directory)
   "The text of the template the note being written is laid out by, and as a

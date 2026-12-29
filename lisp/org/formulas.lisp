@@ -331,6 +331,12 @@ Parts nest within brackets, signs and powers, and each operator of a chain
 such as 1+2+3 nests the parts before it; a formula nested deeper is refused."
   :values (integer 1 *))
 
+(defparameter *org-formula-operators*
+  '(("&&" . :&&) ("||" . :|\|\||) ("=" . ==) ("==" . ==) ("!=" . !=) ("<" . <) (">" . >) ("<=" . <=) (">=" . >=)
+    ("+" . +) ("-" . -) ("*" . *) ("/" . /) ("\\" . |\\|) ("%" . %))
+  "The symbol each operator of a formula, as written, is worked out by
+\(ORG-CALC-ARITH, ORG-CALC-COMPARE).")
+
 (defun org-formula-parse (text)
   "TEXT, a formula's right-hand side, read into a tree to work out: numbers,
 (:REF TEXT), (:RANGE FROM TO), (:CALL NAME ARGUMENTS), (:OP OPERATOR A B),
@@ -344,11 +350,6 @@ such as 1+2+3 nests the parts before it; a formula nested deeper is refused."
              (deeper ()
                (when (> (incf depth) *org-formula-depth-limit*)
                  (org-formula-fail "~a is nested too deeply" text)))
-             (operator-symbol (op)
-               ;; && and || stay keywords; the rest are the symbols ORG-CALC-ARITH and ORG-CALC-COMPARE take
-               (cond ((string= op "&&") :&&)
-                     ((string= op "||") :|\|\||)
-                     (t (intern (if (string= op "=") "==" op) :tuatara.defaults))))
              (binary (next ops)
                ;; each operator of a chain nests the parts before it one deeper
                (let ((left (funcall next)) (chained 0))
@@ -356,7 +357,8 @@ such as 1+2+3 nests the parts before it; a formula nested deeper is refused."
                        do (let ((op (second (take))))
                             (deeper)
                             (incf chained)
-                            (setf left (list :op (operator-symbol op) left (funcall next)))))
+                            (setf left (list :op (cdr (assoc op *org-formula-operators* :test #'string=))
+                                             left (funcall next)))))
                  (decf depth chained)
                  left))
              (or-level () (binary #'and-level '("||")))
@@ -425,56 +427,66 @@ rules left out.")
             :documentation "Each field's text of the grid of ORG-FORMULA-CONTEXT read so far, the very string, to its
 text trimmed and the number it is or NIL (ORG-FIELD-READING)."))
 
+(defun org-reference-place (designator count current kind)
+  "The place from 0, among the COUNT rows or columns of a table, that DESIGNATOR means, the
+part of a reference after @ or $: CURRENT for 0, 3 the third, -1 and +2 so far from
+CURRENT, < and << the first and the second, > and >> the last and the one before. Refused when it
+is none of these or leads outside the table, KIND, Row or Column, naming it as ORG-REFERENCE-WORDS
+does."
+  (let ((place (cond ((every (lambda (c) (char= c #\<)) designator) (1- (length designator)))
+                     ((every (lambda (c) (char= c #\>)) designator) (- count (length designator)))
+                     ((not (cl-ppcre:scan "^[-+]?[0-9]+$" designator))
+                      (org-formula-fail "~a is no ~(~a~) formulas know here"
+                                        (org-reference-words kind designator) kind))
+                     (t (let ((n (org-reference-number designator kind)))
+                          (cond ((find (char designator 0) "-+") (+ current n))
+                                ((zerop n) current)
+                                (t (1- n))))))))
+    (org-check-reference-place place count kind designator)))
+
+(defun org-reference-words (kind designator)
+  "DESIGNATOR, the part of a reference that means a row or a column, KIND, in words."
+  (format nil "~a descriptor ~:[~;$~]~a" kind (string= kind "Column") designator))
+
+(defun org-check-reference-place (place count kind designator)
+  "PLACE, when it is one of the COUNT rows or columns, KIND, of a table; refused otherwise, naming
+DESIGNATOR."
+  (unless (< -1 place count)
+    (org-formula-fail "~a leads outside the table" (org-reference-words kind designator)))
+  place)
+
 (defun org-reference-row (context designator &key (as :start))
   "The data row (a place in the context's GRID) DESIGNATOR, the part of a
-reference after @, means: 3, -1, +2, <, >, I, II; for a rule (I), the row
+reference after @, means: 3, -1, +2, <, > (ORG-REFERENCE-PLACE), I, II; for a rule (I), the row
 after it, or AS :END the row before it."
   (let* ((data (org-context-data context))
          (count (length data))
          (current (org-context-row context)))
-    (flet ((check (row)
-             (unless (and row (< -1 row count))
-               (org-formula-fail "Row descriptor ~a leads outside the table" designator))
-             row))
-      (cond
-        ((null designator) current)
-        ((zerop count) (org-formula-fail "The table has no rows for ~a" designator))
-        ((every (lambda (c) (char= c #\<)) designator) (check (1- (length designator))))
-        ((every (lambda (c) (char= c #\>)) designator) (check (- count (length designator))))
-        ((cl-ppcre:scan "^[-+]?I+$" designator)
-         (let* ((sign (find (char designator 0) "-+"))
-                (k (length (string-left-trim "-+" designator)))
-                (rules (org-context-rules context))
-                (here (svref data current))
-                (after (tuatara.runtime:first-index-at-or-after rules (1+ here)))
-                (index (cond ((null sign) (1- k))
-                             ((char= sign #\-) (- (tuatara.runtime:first-index-at-or-after rules here) k))
-                             (t (+ after (1- k)))))
-                (rule (and (< -1 index (length rules)) (svref rules index))))
-           (unless rule (org-formula-fail "There is no rule ~a in the table" designator))
-           (let ((next (tuatara.runtime:first-index-at-or-after data (1+ rule))))
-             (check (if (eq as :end) (1- next) next)))))
-        ((not (cl-ppcre:scan "^[-+]?[0-9]+$" designator))
-         (org-formula-fail "Row descriptor ~a is no row formulas know here" designator))
-        ((find (char designator 0) "-+") (check (+ current (org-reference-number designator "Row"))))
-        (t (let ((n (org-reference-number designator "Row")))
-             (check (if (zerop n) current (1- n)))))))))
+    (cond
+      ((null designator) current)
+      ((zerop count) (org-formula-fail "The table has no rows for ~a" designator))
+      ((cl-ppcre:scan "^[-+]?I+$" designator)
+       (let* ((sign (find (char designator 0) "-+"))
+              (k (length (string-left-trim "-+" designator)))
+              (rules (org-context-rules context))
+              (here (svref data current))
+              (after (tuatara.runtime:first-index-at-or-after rules (1+ here)))
+              (index (cond ((null sign) (1- k))
+                           ((char= sign #\-) (- (tuatara.runtime:first-index-at-or-after rules here) k))
+                           (t (+ after (1- k)))))
+              (rule (and (< -1 index (length rules)) (svref rules index))))
+         (unless rule (org-formula-fail "There is no rule ~a in the table" designator))
+         (let ((next (tuatara.runtime:first-index-at-or-after data (1+ rule))))
+           (org-check-reference-place (if (eq as :end) (1- next) next) count "Row" designator))))
+      (t (org-reference-place designator count current "Row")))))
 
 (defun org-reference-column (context designator)
-  "The column (from 0) DESIGNATOR, the part of a reference after $, means: 3, -1, <, >."
-  (let ((columns (org-context-columns context))
-        (current (org-context-column context)))
-    (flet ((check (column)
-             (unless (< -1 column columns)
-               (org-formula-fail "Column descriptor $~a leads outside the table" designator))
-             column))
-      (cond ((null designator) current)
-            ((every (lambda (c) (char= c #\<)) designator) (check (1- (length designator))))
-            ((every (lambda (c) (char= c #\>)) designator) (check (- columns (length designator))))
-            ((not (cl-ppcre:scan "^[-+]?[0-9]+$" designator))
-             (org-formula-fail "Column descriptor $~a is no column formulas know here" designator))
-            ((find (char designator 0) "-+") (check (+ current (org-reference-number designator "Column"))))
-            (t (let ((n (org-reference-number designator "Column"))) (check (if (zerop n) current (1- n)))))))))
+  "The column (from 0) DESIGNATOR, the part of a reference after $, means: 3, -1, <, >
+\(ORG-REFERENCE-PLACE)."
+  (let ((current (org-context-column context)))
+    (if designator
+        (org-reference-place designator (org-context-columns context) current "Column")
+        current)))
 
 (defun org-reference-parts (reference)
   "The row and column designators of REFERENCE (@3$2, @-1, $<), each NIL when absent."

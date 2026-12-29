@@ -67,8 +67,8 @@ and picture widths in a file with CR LF line ends.")
                                "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Nested</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
                                "</w:tc></w:tr></w:tbl>"))))
                      s))))
-        (is = 1 (tuatara.defaults::search-count "Boxed" text) "~a" text)
-        (is = 1 (tuatara.defaults::search-count "Nested" text) "~a" text)))))
+        (is = 1 (tuatara.defaults::count-substring "Boxed" text) "~a" text)
+        (is = 1 (tuatara.defaults::count-substring "Nested" text) "~a" text)))))
 
 (define-test (org-file-lines foreign-lines-read-as-fixed-width-or-rule-guarded)
   (flet ((guarded (text) (tuatara.defaults::org-guarded-lines text)))

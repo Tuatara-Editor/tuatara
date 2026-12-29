@@ -162,7 +162,8 @@ what has the properties, and the last that put it in or took it out, or AROUND."
     (values noted within)))
 
 (defparameter *docx-change-things*
-  '(("w:tab" . #.(string #\Tab)) ("w:br" . #.(string #\Newline)) ("w:cr" . #.(string #\Newline))
+  '(("w:tab" . #.(string #\Tab)) ("w:ptab" . #.(string #\Tab)) ("w:br" . #.(string #\Newline))
+    ("w:cr" . #.(string #\Newline))
     ("w:noBreakHyphen" . "-") ("w:softHyphen" . "-")
     ("w:footnoteReference" . "[footnote]") ("w:endnoteReference" . "[endnote]") ("w:commentReference" . "[comment]")
     ("w:altChunk" . "[a chunk of another document]"))

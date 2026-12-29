@@ -794,6 +794,27 @@ made: its edits undone, AFTER left as it is, and no batch made for them (as
 TEXT-BEFORE-BATCH makes one). Complexity: that of APPLY-EDITS."
   (values (apply-edits after (batch-undo-edits batch))))
 
+(defun unchanged-before (version now)
+  "How far into the text the changes from VERSION, a version of a text, to
+NOW, a later one, leave it as it was: the start of the first change (the
+text's end when there is none, MOST-POSITIVE-FIXNUM); NIL when that is not
+known, VERSION not before NOW or the text swapped whole. Two more values:
+where in NOW's text the changes end, the text after that being VERSION's
+from that place less the third value, how many octets longer the changes made
+the text; NIL and 0 when there are none. Complexity: O(versions between, and
+log edits for each)."
+  (let ((batches (version-batches version now))
+        (low most-positive-fixnum) (high nil) (growth 0))
+    (unless (eq batches :whole)
+      (dolist (batch batches (values low high growth))
+        (when (batch-swap batch) (return nil))
+        (let ((count (batch-edit-count batch)))
+          (when (plusp count)
+            (setf low (min low (batch-edit-start batch 0))
+                  high (max (if high (map-position high batch :after) 0)
+                            (map-position (batch-edit-end batch (1- count)) batch :after)))
+            (incf growth (batch-growth batch))))))))
+
 (defun changed-stretches (from to)
   "The stretches of a text that differ between its versions FROM and TO, TO
 the later: a list in order of (OLD-START OLD-END NEW-START NEW-END), byte

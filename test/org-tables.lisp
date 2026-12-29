@@ -258,6 +258,28 @@ echo commented
                                     when (probe-file (merge-pathnames (format nil "~a/x.sh" name) dir)) collect name))
                (is equal (sort (cons "dirs.org" (copy-list made)) #'string<) (directory-names dir))))))
 
+(define-test (org code-files-not-written-from-a-note-opened-safely)
+  ;; neither command writes from a note opened safely, though it is made an Org buffer and editable; one that is only
+  ;; read-only is asked about as any other
+  (with-test-directory (dir)
+    (let ((org (merge-pathnames "t.org" dir)) (out (merge-pathnames "out.sh" dir)))
+      (alexandria:write-string-into-file (format nil "#+begin_src sh :tangle out.sh~%echo~%#+end_src~%") org)
+      (flet ((session (visit keys)
+               (let ((open (tuatara.buffer:find-buffer "t.org"))) (when open (tuatara.buffer:kill-buffer open)))
+               (run-keys (format nil "~a C-a C-k ~a RET ~a" visit (rimu-typed (namestring org)) keys)
+                         :width 160 :height 20)))
+        (dolist (keys '("C-c C-v t y RET" "C-c C-v b y RET" "C-x C-q C-c C-v t y RET"))
+          (session "C-u C-x C-f" (format nil "M-x o r g - m o d e RET ~a" keys))
+          (false (probe-file out) "~a" keys))
+        ;; why, and how it is opened as usual, whatever mode it has
+        (dolist (mode '("" "M-x o r g - m o d e RET "))
+          (true (message-says (session "C-u C-x C-f" (format nil "~aM-x t a n g l e - a l l - c o d e - b l o c k s RET" mode))
+                              "t.org was opened safely" "which files are written" "opens it as usual")))
+        (true (tuatara.frontend.fake:fake-frame-showing (session "C-x C-f" "C-x C-q C-c C-v t n RET") "Write 1 file?"))
+        (false (probe-file out))
+        (session "C-x C-f" "C-x C-q C-c C-v t y RET")
+        (true (probe-file out))))))
+
 (define-test (org tangle-all-code-blocks)
   (with-test-directory (dir)
     (let ((org (merge-pathnames "t.org" dir)))

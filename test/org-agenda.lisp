@@ -1860,6 +1860,105 @@ help left out."
         (is string= (format nil "* TODO Pay bills~%SCHEDULED: <2026-10-27 Tue +1d>~%- State \"CANCELLED\"  for [2026-10-28 Wed] [2026-10-27 Tue 09:00]~%")
             (and buffer (tuatara.buffer:buffer-string buffer)))))))
 
+(defun wait-for-jobs-ended ()
+  "Wait, at most ten seconds, until no job runs."
+  (tuatara.runtime:wait-until (lambda () (notany #'tuatara.runtime:job-running-p tuatara.runtime:*jobs*)) 10))
+
+(defun call-counting-entries-looked-for (function)
+  "What FUNCTION, of no arguments, returns, and how many times an entry of an agenda's line was looked for
+meanwhile by a job, on a thread that is not this one."
+  (let ((here sb-thread:*current-thread*) (find #'tuatara.defaults::org-agenda-entry-line) (count 0))
+    (values (with-functions-replaced ((tuatara.defaults::org-agenda-entry-line
+                                       (lambda (&rest arguments)
+                                         (unless (eq here sb-thread:*current-thread*) (incf count))
+                                         (apply find arguments))))
+              (funcall function))
+            count)))
+
+(define-modal-test (org agenda-commands-that-look-in-the-background-do-the-same)
+  ;; a command on the line of a day to come, its entry's file large and changed since the agenda read it, so that the
+  ;; entry is looked for in the background: the same is done as when it is looked for at once
+  (with-test-directory (dir)
+    (let* ((path (namestring (merge-pathnames "bills.org" dir)))
+           (tuatara-user:*org-agenda-files* (list path))
+           (tuatara.defaults::*org-now* (encode-universal-time 0 0 9 27 10 2026))
+           (task (format nil "* TODO Pay bills~%SCHEDULED: <2026-10-27 Tue +1d>~%")))
+      (flet ((after (keys answer background)
+               (alexandria:write-string-into-file
+                (format nil "~a~{* Filler ~d, with words enough to make the file a large one~%~}" task
+                        (loop for i below 6000 collect i))
+                path :if-exists :supersede)
+               (let ((buffer (tuatara.io:visit-file path)) (at-once tuatara.defaults::*org-agenda-at-once*))
+                 (unwind-protect
+                      (let ((tuatara.defaults::*org-agenda-at-once* at-once))
+                        (true (< at-once (tuatara.buffer:buffer-size buffer)))
+                        (run-keys (list "M-x o r g - a g e n d a - l i s t RET" #'wait-for-jobs-ended :tick "j j j"
+                                        (lambda ()
+                                          (tuatara.buffer:buffer-insert buffer (tuatara.buffer:buffer-size buffer)
+                                                                        (format nil "* New~%"))
+                                          (unless background
+                                            (setf tuatara.defaults::*org-agenda-at-once* most-positive-fixnum)))
+                                        keys
+                                        #'wait-for-jobs-ended :tick (lambda ()) :tick answer
+                                        #'wait-for-jobs-ended :tick)
+                                  :width 100 :height 30)
+                        (let ((text (tuatara.buffer:buffer-string buffer)))
+                          (subseq text 0 (search "* Filler" text))))
+                   (tuatara.buffer:buffer-mark-saved buffer)
+                   (tuatara.buffer:kill-buffer buffer)
+                   (let ((agenda (tuatara.buffer:find-buffer "*Org Agenda*")))
+                     (when agenda (tuatara.buffer:kill-buffer agenda)))))))
+        (loop for (keys answer holds) in `(("C-c X" "t" "\"CANCELLED\"  for [2026-10-28 Wed]") ("C-c X" "s" "* CANCELLED")
+                                           ("C-c C-s" ,(format nil "t ~a RET RET" (typed-keys "2026-11-09"))
+                                                      "for [2026-10-28 Wed] to [2026-11-09 Mon]")
+                                           ("C-c C-s" ,(format nil "s ~a RET RET" (typed-keys "2026-11-09"))
+                                                      "SCHEDULED: <2026-11-09 Mon")
+                                           ("C-u C-c C-s" "" "* TODO Pay bills") ("C-c C-t" "" "SCHEDULED:")
+                                           ("C-c C-d" ,(format nil "~a RET RET" (typed-keys "2026-11-09"))
+                                                      "DEADLINE: <2026-11-09 Mon>")
+                                           ("C-c C-q" ,(format nil "~a RET" (typed-keys "urgent")) ":urgent:")
+                                           ("C-c C-z" ,(format nil "~a RET" (typed-keys "Called")) "Called"))
+              for (behind looked) = (multiple-value-list
+                                     (call-counting-entries-looked-for (lambda () (after keys answer t))))
+              do (is = 1 looked "~a ~a" keys answer)
+                 (true (search holds behind) "~a ~a: ~a" keys answer behind)
+                 (unless (search "C-c C-t" keys) (is string/= task behind "~a ~a" keys answer))
+                 (is string= (after keys answer nil) behind "~a ~a" keys answer))))))
+
+(define-modal-test (org agenda-clock-in-saves-the-file-of-the-clock-it-ends)
+  ;; C-c I on an entry looked for in the background: the file of the clock running, which has a change not saved, so
+  ;; that ending the clock does not save it, is saved once the clock is ended
+  (with-test-directory (dir)
+    (let* ((paths (loop for name in '("aye.org" "bee.org") collect (namestring (merge-pathnames name dir))))
+           (tuatara-user:*org-agenda-files* paths)
+           (tuatara-user:*org-agenda-autosave-files* t)
+           (tuatara.defaults::*org-clock* nil)
+           (tuatara.defaults::*org-agenda-at-once* 0)
+           (tuatara.defaults::*org-now* (encode-universal-time 0 0 9 27 10 2026)))
+      (dolist (path paths)
+        (alexandria:write-string-into-file
+         (format nil "* TODO ~a~%SCHEDULED: <2026-10-27 Tue>~%" (pathname-name path)) path))
+      (let ((buffers (mapcar #'tuatara.io:visit-file paths)))
+        (unwind-protect
+             (progn
+               (run-keys (list "M-x o r g - a g e n d a - l i s t RET" #'wait-for-jobs-ended :tick "j C-c I"
+                               #'wait-for-jobs-ended :tick (lambda ()) :tick #'wait-for-jobs-ended :tick "j"
+                               (lambda ()
+                                 (dolist (buffer buffers)
+                                   (tuatara.buffer:buffer-insert buffer (tuatara.buffer:buffer-size buffer)
+                                                                 (format nil "* New~%"))))
+                               "C-c I"
+                               #'wait-for-jobs-ended :tick (lambda ()) :tick #'wait-for-jobs-ended :tick)
+                         :width 100 :height 30)
+               (true (search "CLOCK: " (tuatara.buffer:buffer-string (second buffers))))
+               (true (search "=>  0:00" (tuatara.buffer:buffer-string (first buffers))))
+               (false (tuatara.buffer:buffer-modified-p (first buffers))))
+          (dolist (buffer buffers)
+            (tuatara.buffer:buffer-mark-saved buffer)
+            (tuatara.buffer:kill-buffer buffer))
+          (let ((agenda (tuatara.buffer:find-buffer "*Org Agenda*")))
+            (when agenda (tuatara.buffer:kill-buffer agenda))))))))
+
 (define-test (org move-one-time)
   ;; C-c C-s on a repeating entry asks: t moves one time to the day asked for, noted in its log, the
   ;; rest as it was; done there, it is done for the time it was; s schedules the series
@@ -2525,7 +2624,10 @@ help left out."
     ;; the choices named from the day it starts on
     (is equal '("Does not repeat" "Daily" "Every weekday, Monday to Friday" "Weekly on Friday" "Monthly on day 30"
                 "Monthly on the last Friday" "Yearly on 30 October" "Custom: every so many days, weeks, months or years")
-        (mapcar #'second (tuatara.defaults::repeat-kinds (tuatara.dates:day-number 2026 10 30))))))
+        (mapcar #'second (tuatara.defaults::repeat-kinds (tuatara.dates:day-number 2026 10 30))))
+    ;; one space before a day of one figure
+    (true (find "Yearly on 5 October" (tuatara.defaults::repeat-kinds (tuatara.dates:day-number 2026 10 5))
+                :key #'second :test #'string=))))
 
 (define-test (org c-c-hints-line-up)
   ;; C-c on a heading: what acts on it under its title, the rest under it, the columns at the

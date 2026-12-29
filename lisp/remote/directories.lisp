@@ -137,7 +137,7 @@ that is said. Complexity: O(RELATIVES)."
       ;; the links of each machine, then what each holds and where it leads, by its name
       (loop for relative in relatives
             for each in attributes
-            when (and (consp each) (eq :link (remote-kind each)))
+            when (and (consp each) (eq :symlink (remote-kind each)))
               do (multiple-value-bind (host path) (remote-name-parts (name relative))
                    (push (cons relative path) (gethash host links))))
       (maphash (lambda (host pairs)
@@ -156,7 +156,7 @@ that is said. Complexity: O(RELATIVES)."
             collect (cond ((null each) nil)
                           ((eq :unknown each)
                            (tuatara.io:make-listed relative (tuatara.text:string-octets relative) nil 0 nil nil nil))
-                          ((eq :link (remote-kind each))
+                          ((eq :symlink (remote-kind each))
                            (destructuring-bind (target leads-to failure) (gethash relative details '(nil nil nil))
                              (remote-listed relative each (or target "") leads-to failure)))
                           (t (remote-listed relative each)))))))
@@ -194,7 +194,7 @@ REMOTE-RIMU-SOURCE, is told when the directory is evidence."
             (setf (remote-rimu-source-evidence source) t))
           (multiple-value-bind (entries cut) (remote-listing host path)
             (let* ((entries (remove-if-not #'tuatara.io:entry-name-p entries :key #'car))
-                   (links (remove-if-not (lambda (entry) (eq :link (remote-kind (cdr entry)))) entries))
+                   (links (remove-if-not (lambda (entry) (eq :symlink (remote-kind (cdr entry)))) entries))
                    (details (remote-link-details host path (mapcar #'car links)))
                    (here (list :permissions #o40755)))
               (make-rimu-listing
@@ -345,23 +345,13 @@ found to be by the server's word (REMOTE-RIMU-LISTING)."
 through before it is deleted, moved or copied; one deeper is refused.")
 
 (defun remote-or-local-kind (name)
-  "What NAME, here or on another machine, names, a link not followed:
-:DIRECTORY, :FILE, :LINK or :OTHER; NIL when nothing is there."
+  "What NAME, here or on another machine, names, a link not followed: a kind as
+TUATARA.IO:STAMP-KIND or REMOTE-KIND tells it; NIL when nothing is there."
   (if (remote-name-p name)
       (multiple-value-bind (host path) (remote-name-parts name)
         (let ((attributes (remote-attributes host path :follow nil)))
           (and attributes (or (remote-kind attributes) :other))))
-      (local-kind-word (tuatara.io:path-kind name :follow nil))))
-
-(defun local-kind-word (kind)
-  "KIND, as TUATARA.IO:PATH-KIND says what a file here is, as the kind of one on
-another machine: :DIRECTORY, :FILE, :LINK or :OTHER; NIL for NIL."
-  (case kind
-    ((nil) nil)
-    (:directory :directory)
-    (:regular :file)
-    (:symlink :link)
-    (t :other)))
+      (tuatara.io:path-kind name :follow nil)))
 
 (defun remote-or-local-entries (directory)
   "The entries of DIRECTORY, here or on another machine, . and .. left out, as
@@ -383,7 +373,7 @@ directory here cannot be read."
         (when (and (null entries) reason)
           (refuse "~a cannot be read: ~a" (escape-controls directory) reason))
         (loop for (name nil size own) in entries
-              collect (list name (local-kind-word own) size)))))
+              collect (list name own size)))))
 
 (defparameter *remote-copies-most* 256
   "The most files on other machines LOCAL-COPIES copies here at once, whatever
@@ -430,7 +420,8 @@ for copies of those (REMOTE-CHECK-ROOM)."
         (loop for name in there
               for own in attributes
               do (cond ((null own) (refuse "~a is not there" (escape-controls name)))
-                       ((not (eq :file (remote-kind own))) (refuse "~a is not a plain file" (escape-controls name)))))
+                       ((not (eq :regular (remote-kind own)))
+                        (refuse "~a is not a plain file" (escape-controls name)))))
         (remote-check-room (private-cache-directory "remote/")
                            (loop for own in attributes sum (or (getf own :size) 0)))))))
 
@@ -464,12 +455,12 @@ refused as CHECK-FILES-TO-COPY says. Called in a job's work."
            (lambda (here)
              (case (remote-or-local-kind name)
                ((nil) (refuse "~a is not there" (escape-controls name)))
-               (:file (when directory
-                        (refuse "~a is not a directory" (escape-controls name)))
+               (:regular (when directory
+                           (refuse "~a is not a directory" (escape-controls name)))
                 (values (list (funcall here name)) 0))
                (:directory
                 (let* ((listed (sort (loop for entry in (remote-or-local-entries name)
-                                           when (and (eq (second entry) :file) (funcall take (first entry)))
+                                           when (and (eq (second entry) :regular) (funcall take (first entry)))
                                              collect entry)
                                      #'string< :key #'first))
                        (most (if (remote-name-p name)
@@ -574,7 +565,7 @@ FROM's permissions or PERMISSIONS, a mode, never over a file there
 name there, never over a directory or anything else (REMOTE-UPLOAD): what an
 export made from a file there is sent back beside it as."
   (remote-upload-from from to (lambda (attributes)
-                                (and attributes (not (eq (remote-kind attributes) :file))
+                                (and attributes (not (eq (remote-kind attributes) :regular))
                                      "something that is no file is there"))))
 
 (defun read-remote-copied-out-file (name most-octets read)
@@ -589,16 +580,16 @@ brought here. For work in the background. Complexity: O(the file's size)."
           (shown (escape-controls (tuatara.io:native-file-name path))))
       (case (and attributes (remote-kind attributes))
         ((nil) (values nil (format nil "~a is not there" shown)))
-        (:link (values nil (format nil "~a is a symbolic link: not read" shown)))
-        (:file (if (> (or (getf attributes :size) 0) most-octets)
-                   (values nil (format nil "~a holds more than ~a: not read" shown
-                                       (tuatara.text:octets-words most-octets)))
-                   (let ((directory (new-private-directory (private-cache-directory "remote/"))))
-                     (unwind-protect
-                          (let ((copy (tuatara.io:path-join directory (tuatara.io:native-file-name path))))
-                            (remote-copy-down name copy :most most-octets)
-                            (funcall read copy))
-                       (delete-private-directory directory)))))
+        (:symlink (values nil (format nil "~a is a symbolic link: not read" shown)))
+        (:regular (if (> (or (getf attributes :size) 0) most-octets)
+                      (values nil (format nil "~a holds more than ~a: not read" shown
+                                          (tuatara.text:octets-words most-octets)))
+                      (let ((directory (new-private-directory (private-cache-directory "remote/"))))
+                        (unwind-protect
+                             (let ((copy (tuatara.io:path-join directory (tuatara.io:native-file-name path))))
+                               (remote-copy-down name copy :most most-octets)
+                               (funcall read copy))
+                          (delete-private-directory directory)))))
         (t (values nil (format nil "~a is not a regular file: not read" shown)))))))
 
 (defun remote-copy-file (from to)
@@ -637,8 +628,8 @@ directory holding it. A directory more than
            do (if (and (remote-name-p from) (not (remote-clean-name-p name)))
                   (funcall skip (escape-controls (remote-join from name)) "a name that would not show as it is")
                   (remote-copy-tree (remote-join from name) (remote-join to name) skip entry-kind (1+ depth)))))
-    (:file (remote-copy-file from to))
-    (t (funcall skip from (if (eq kind :link) "a link" "neither a file nor a directory")))))
+    (:regular (remote-copy-file from to))
+    (t (funcall skip from (if (eq kind :symlink) "a link" "neither a file nor a directory")))))
 
 (defun remote-check-writing (name operation &key tree)
   "Signal TUATARA.IO:WRITING-REFUSED for OPERATION on NAME, on another
@@ -799,7 +790,7 @@ not answering in time is signalled (TUATARA.IO:FILE-SYSTEM-ERROR)."
                    (destructuring-bind (name . attributes) entry
                      (if (tuatara.io:entry-name-p name)
                          (case (remote-kind attributes)
-                           (:file (incf total (or (getf attributes :size) 0)))
+                           (:regular (incf total (or (getf attributes :size) 0)))
                            (:directory (if (< depth *remote-tree-depth*)
                                            (push (cons (concatenate 'string path name "/") (1+ depth)) pending)
                                            (setf whole nil))))

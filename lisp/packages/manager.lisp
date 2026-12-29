@@ -17,10 +17,13 @@ One still being fetched or loaded, as just after the start, is fetched again
 once it has loaded. A version that needs a newer Tuatara is passed over for
 the newest that fits, or the one loaded now kept; one signed by another than
 the source's first version, or unsigned when that was signed, is refused
-\(\\[package-trust-again] takes it); one that fails to load gives way to the
+\(\\[package-trust-again] takes it); one signed by a key your keyring lacks is
+refused until you import it, and Tuatara offers to import the one that signs the
+Tuatara-Editor packages; one that fails to load gives way to the
 version before it. A new version of a package running now that lays out its
 structures otherwise cannot replace it in this session: it is kept as the
 version taken and loads at the next start, said."
+  (allow-carried-key-offer)
   (update-packages (mapcar #'first *declared-packages*)))
 
 (defun update-packages (names)
@@ -99,17 +102,18 @@ of it. It is one of: restart (loaded, with a newer version taken that loads at
 the next start, PACKAGE-AWAITS-RESTART-P), loaded, fetching, loading (compiled
 and loaded in the background), removed (not loaded though the init file names
 it), refused (it uses names this Tuatara lacks, or defines names of
-Tuatara's own), failed, waiting (for another, :after), later (to load on a
+Tuatara's own), no key (refused, as your keyring lacks the key that signed
+it), failed, waiting (for another, :after), later (to load on a
 command, a mode or once started), unloaded, declined (not let load), kept or
 not fetched."
   (cond ((package-awaits-restart-p name) "restart")
         ((package-loaded-p name) "loaded")
         ((member name *fetching-packages* :test #'string=) "fetching")
-        ((let ((job (cdr (assoc name *packages-in-hand* :test #'string=))))
-           (and job (package-fetch-load job)))
+        ((package-load-p (cdr (assoc name *packages-in-hand* :test #'string=)))
          "loading")
         ((package-removed-p name) "removed")
         ((member name *refused-packages* :test #'string=) "refused")
+        ((assoc name *packages-lacking-key* :test #'string=) "no key")
         ((assoc name *package-failures* :test #'string=) "failed")
         ((find name *packages-waiting* :key #'second :test #'string=) "waiting")
         ((member name *deferred-packages* :test #'string=) "later")
@@ -191,8 +195,8 @@ of date (KEEP-SHOWN-CURRENT)."
 line has its mark (> marked, D marked for deletion), name, the version kept
 \(its tag), its commit, and what is become of it (loaded; fetching; removed,
 not loaded though the init file names it; refused, using names this Tuatara
-lacks; failed; unloaded; declined, not let load; kept, not loaded; not
-fetched). It also has who signs its source's versions (unsigned, and
+lacks; no key, signed by a key your keyring lacks; failed; unloaded; declined,
+not let load; kept, not loaded; not fetched). It also has who signs its source's versions (unsigned, and
 unencrypted for an address of http:// or git://) and where it comes from. The
 names of those not loaded are set apart. The README of the package on the
 line is shown beside the list, or why one was refused or failed.
@@ -254,7 +258,8 @@ was read."
   "Load each package the init file FILE names with load-package and :source
 that is not loaded or on its way (INIT-FILE-PACKAGE-FORMS), of NAMES alone
 when given: its load-package evaluated by itself, as at the start, so that it
-is fetched, asked about and loaded as there. Each found, (NAME LINE INSIDE
+is fetched, asked about and loaded as there, and one that was a failure of the
+init file is one no more once it has loaded. Each found, (NAME LINE INSIDE
 OUTCOME), OUTCOME what became of it (PACKAGE-CONDITION) or why it failed; as
 a second value, where the reading stopped, (LINE . WHY), or NIL."
   (multiple-value-bind (found stopped) (init-file-package-forms file)
@@ -269,13 +274,16 @@ a second value, where the reading stopped, (LINE . WHY), or NIL."
                                        :test #'equal)
                                before
                                (handling-errors-reported ("evaluating the package ~a" name)
-                                   (let ((*package* (find-package :tuatara-user)))
+                                   (let ((*package* (find-package :tuatara-user))
+                                         ;; one of the start's is the init file's still
+                                         (*init-form-line* (and (cdr (assoc name *package-lines* :test #'string=))
+                                                                line)))
                                      (clear-package-failure name)
                                      (setf *refused-packages*
                                            (remove name *refused-packages* :test #'string=))
                                      (eval form)
                                      (or (declared-package-condition name) "not named"))
-                                 (error (e) (format nil "failed: ~a" e)))))))
+                                 (error (e) (format nil "failed: ~a" (init-form-failure-words e))))))))
      stopped)))
 
 (define-command package-scan (:cursors :once)
@@ -336,20 +344,29 @@ again (\\[package-update]); the version found is asked about with who signed it
 \(*PACKAGE-ASK-BEFORE-LOADING*), and once it is let load, that signer is the
 one remembered. For a version refused because another key signed it, or
 because it is unsigned when the versions before were signed. Signers named
-in the init file (:signers) still decide for their source."
+in the init file (:signers) still decide for their source. For one refused
+because your keyring lacks the key that signed it, your keyring is looked in
+again. Once the key is there the package is fetched again, what is remembered of
+its source kept. While it is not, trusting anew does not help: that is said, with
+what to do, and nothing is fetched; the key of the Tuatara-Editor packages
+Tuatara offers to import."
   (let ((names (loop for (name source) in *declared-packages* when (fetched-source-p source) collect name)))
     (if (null names)
         (message "No package here is fetched from a repository")
         (let ((name (completing-read "Trust anew the source of the package: " names :require-match t)))
-          (when (member name names :test #'string=)
-            (let ((where (package-where (second (declared-package name)))))
-              (state-list-drop *package-trust* (list where))
-              (log-message (format nil "The source ~a is trusted anew: who signs it is asked again" where))
-              (update-packages (list name))))))))
+          (cond ((not (member name names :test #'string=)))
+                ((assoc name *packages-lacking-key* :test #'string=) (look-for-missing-key name))
+                (t
+                 (let ((where (package-where (second (declared-package name)))))
+                   (forget-source-trust where)
+                   (log-message (format nil "The source ~a is trusted anew: who signs it is asked again" where))
+                   (allow-carried-key-offer)
+                   (update-packages (list name)))))))))
 
 (define-command package-update-marked (:cursors :once)
   "Fetch again the marked packages (>), or with none marked the one on the
 current line, as \\[package-update] does them all."
+  (allow-carried-key-offer)
   (act-on-list (current-buffer) (lambda (list names) (update-packages names) (unmark-list list)) "package"))
 
 (defmethod delete-entries ((mode packages-mode) list names mark)
@@ -369,16 +386,20 @@ README, in any case; NIL when it has none."
 (defun package-preview-buffer (package)
   "The buffer showing what PACKAGE, (NAME SOURCE VERSION FILE), says of
 itself, and true as a second value when it was opened for this: why it was
-refused or failed when it was not loaded for that, else its README opened
-safely, else a note that it has none or is not fetched yet."
+refused or failed when it was not loaded for that, with what to do about a key
+your keyring lacks, else its README opened safely, else a note that it has none
+or is not fetched yet."
   (destructuring-bind (name source version &rest more) package
     (declare (ignore more))
     (let* ((directory (nth-value 1 (package-state name source version)))
            (failure (and (not (package-loaded-p name)) (assoc name *package-failures* :test #'string=)))
+           (lacking (assoc name *packages-lacking-key* :test #'string=))
            (readme (and directory (not failure) (package-readme directory))))
       (cond
         (failure
-         (values (side-preview-note name (format nil "~a is not loaded: ~a" name (cdr failure))) t))
+         (values (side-preview-note name (format nil "~a is not loaded: ~a~@[~%~%~a~]" name (cdr failure)
+                                                 (and lacking (apply #'missing-key-steps (rest lacking)))))
+                 t))
         (readme
          (multiple-value-bind (buffer existing) (tuatara.io:visit-file (tuatara.io:native readme) :safe t)
            (values buffer (not existing))))

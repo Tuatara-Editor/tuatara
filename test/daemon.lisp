@@ -406,7 +406,22 @@ ended have: the frames shown, the one with no screen left out."
             (type-keys local "C-c ^ n C-c ^ l C-x C-s")
             (true (wait-until (lambda () (string= (format nil "one~%2~%three~%") (file-text merged))) 10))
             (type-keys local "C-x C-c")
-            (is eql 0 (first (client-ends runner)))))))))
+            (is equal '(0 nil) (client-ends runner))))
+        ;; one larger than a merge may be counts as not resolved, and the client says why
+        (kill-buffers-visiting dir)
+        (let ((limit tuatara-user:*differences-limit*))
+          (unwind-protect
+               (with-test-daemon (name)
+                 (alexandria:write-string-into-file (format nil "one~%two~%three~%") merged :if-exists :supersede)
+                 (multiple-value-bind (local runner)
+                     (attach-test-client name :directory dir :merge (list local-file base remote merged))
+                   (true (shows local "<<<<<<< local"))
+                   (setf tuatara-user:*differences-limit* 4)
+                   (type-keys local "C-x C-c")
+                   (destructuring-bind (&optional code words) (client-ends runner)
+                     (is eql 1 code)
+                     (true (search "could not be looked through for conflicts" words)))))
+            (setf tuatara-user:*differences-limit* limit)))))))
 
 (define-test (daemon standard-input-read)
   ;; - through a client: what is piped to it is read by the daemon into *stdin*
@@ -425,7 +440,8 @@ ended have: the frames shown, the one with no screen left out."
 (define-test (daemon encrypted-close-with-client)
   ;; a client's encrypted buffers close with it; one with changes is asked about, C-g keeping the client
   (with-test-directory (dir)
-    (let ((file (namestring (put-file (merge-pathnames "secret.txt" dir) "the secret"))))
+    (let ((file (namestring (put-file (merge-pathnames (format nil "sec~cret.txt" (code-char #x202E)) dir)
+                                      "the secret"))))
       (with-test-daemon (name)
         (multiple-value-bind (local runner) (attach-test-client name :directory dir :files (list file))
           (true (shows local "the secret"))
@@ -437,6 +453,7 @@ ended have: the frames shown, the one with no screen left out."
             (true (wait-until (lambda () (tuatara.buffer:buffer-modified-p buffer)) 10))
             (type-keys local "C-x C-c")
             (true (shows local "Decrypted text has changes not saved"))
+            (true (shows local "sec<202E>ret.txt holds decrypted text") "the name beside the question hides nothing")
             (type-keys local "C-g")
             (true (wait-until (lambda () (not (showing-now local "Decrypted text has"))) 10))
             (is eq :late (client-ends runner 1/2) "kept by C-g")
@@ -1446,9 +1463,11 @@ of the file's auto-saved copy, or NIL."
                (sleep 1/5)
                (tuatara.defaults::ask-editor-to-end (tuatara.defaults::daemon-end daemon))
                (true (sb-thread:wait-on-semaphore ended :timeout 20) "ended by force")
+               (true (search "ran out of time and is ended"
+                             (first (tuatara.defaults::editor-end-words (tuatara.defaults::daemon-end daemon)))))
                (is equal "typed text" (auto-saved-text b))
                (true (search "could not be heard: 1 buffer with changes auto-saved"
-                             (first (tuatara.defaults::editor-end-words (tuatara.defaults::daemon-end daemon)))))
+                             (second (tuatara.defaults::editor-end-words (tuatara.defaults::daemon-end daemon)))))
                (tuatara.buffer:buffer-mark-saved b)
                (delete-copy-of file))
              (sb-thread:signal-semaphore stuck))
@@ -2196,7 +2215,7 @@ thread, no client chosen to keep before or after."
                               (is eq :late (client-ends two-runner 1) "one scratch buffer is left")
                               (type-keys two "C-x C-b")
                               (type-keys two "d")
-                              (type-keys two "x")
+                              (type-keys two "i x")
                               (is equal '(0 nil) (client-ends two-runner))))
         (two-clients :last (lambda (one one-runner two two-runner)
                              (close-all one)
@@ -2527,3 +2546,1397 @@ alpha.txt and gamma.txt, so that both have alpha.txt and show it."
               tuatara.defaults::*init-file-stop* stop
               tuatara.defaults::*init-file-report* '()
               tuatara.defaults::*init-file-report-due* nil)))))
+
+(define-test (daemon report-of-sums-is-its-clients-own)
+  ;; the report of the files a client summed is that client's, not every client's
+  (with-operations-tree (dir)
+    (with-test-daemon (name)
+      (let ((one (attach-test-client name :directory dir :files (list (namestring dir)) :width 160 :height 40))
+            (two (attach-test-client name :directory dir :files (list (namestring (here dir "b.txt"))) :width 160)))
+        (true (shows one "a.txt"))
+        (true (shows two "b.txt"))
+        (type-keys one (format nil "g f a . t x t RET ~a" *sum-keys*))
+        (true (shows one "Files summed: a.txt"))
+        (is equal '(1) (buffer-owners "*Files summed: a.txt*"))
+        (false (showing-now two "Files summed: a.txt"))))))
+
+(define-test (daemon report-of-sums-not-sent-to-another-client)
+  ;; the client that asked has gone when its files are summed: the report is made, *Messages* tells of it, and the
+  ;; client left is shown nothing and keeps its kill ring
+  (with-operations-tree (dir)
+    (with-no-report-buffers ()
+      (with-test-daemon (name)
+        (let ((path (tuatara.io:native (here dir "a.txt"))) (frame nil))
+          (multiple-value-bind (one runner) (attach-test-client name :directory dir :files (list path) :width 160)
+            (true (shows one "a.txt"))
+            (let ((two (attach-test-client name :directory dir :files (list (tuatara.io:native (here dir "b.txt")))
+                                                :width 160 :height 40)))
+              (true (shows two "b.txt"))
+              (let ((client (remote-client-numbered 1)))
+                (setf frame (in-daemon (lambda ()
+                                         (first (tuatara.command:client-frames (daemon-editor) client))))))
+              (type-keys one "C-x C-c")
+              (client-ends runner)
+              (let ((kills (in-daemon (lambda () (tuatara.command:editor-kill-ring (daemon-editor))))))
+                (in-daemon
+                 (lambda ()
+                   (let* ((job (tuatara.defaults::file-sums-job-for nil (list path)))
+                          (tuatara.command:*editor* (daemon-editor)) (tuatara.runtime:*job-taken-in* job))
+                     (setf (tuatara.runtime:job-frame job) frame
+                           (tuatara.runtime:job-status job) :done)
+                     (tuatara.defaults::work-out-file-sums job)
+                     (tuatara.runtime:job-take-in job))))
+                (is = 1 (length (report-buffers)))
+                (false (shows two "Files summed: a.txt" 1))
+                (true (in-daemon (lambda ()
+                                   (search "Files summed: a.txt: "
+                                           (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*"))))))
+                (is eq kills (in-daemon (lambda ()
+                                          (tuatara.command:editor-kill-ring (daemon-editor)))))))))))))
+
+;;; Whose a buffer is that a client's work makes or shows
+
+(defun do-in-client (number function)
+  "Have FUNCTION called as the next command in the first frame of the test
+daemon's client NUMBER, its frame the one worked in, wait for it, and return
+what it returned; :LATE when it was not called in time."
+  (let ((client (remote-client-numbered number))
+        (result (list :late))
+        (done (sb-thread:make-semaphore)))
+    (in-daemon (lambda ()
+                 (let ((editor (daemon-editor)))
+                   (tuatara.command::defer-event editor
+                                                 (lambda ()
+                                                   (unwind-protect (setf (car result) (funcall function))
+                                                     (sb-thread:signal-semaphore done)))
+                                                 (first (tuatara.command:client-frames editor client))))))
+    (tuatara.command:wake-editor (daemon-editor))
+    (sb-thread:wait-on-semaphore done :timeout 20)
+    (car result)))
+
+(defun make-no-ones-buffer (name)
+  "Make a buffer NAME in the test daemon that no client's work made."
+  (in-daemon (lambda () (tuatara.buffer:make-buffer name :text (format nil "text of ~a" name)))))
+
+(defun owners-become (name numbers)
+  "True once the clients that have the buffer NAME are those of NUMBERS, in
+any order, waiting for them ten seconds at most."
+  (wait-until (lambda ()
+                (let ((owners (buffer-owners name)))
+                  (and (listp owners) (equal numbers (sort (copy-list owners) #'<)))))
+              10))
+
+(defun call-with-two-clients (check)
+  "Call CHECK with the fake screens of two clients of a test daemon, the first
+on alpha.txt and the second on beta.txt, and the threads running them."
+  (with-test-directory (dir)
+    (flet ((file (name) (namestring (put-file (merge-pathnames name dir) (format nil "~a text" (pathname-name name))))))
+      (let ((alpha (file "alpha.txt")) (beta (file "beta.txt")))
+        (with-test-daemon (name)
+          (multiple-value-bind (one one-runner)
+              (attach-test-client name :directory dir :files (list alpha) :width 100 :height 24)
+            (true (shows one "alpha text"))
+            (multiple-value-bind (two two-runner)
+                (attach-test-client name :directory dir :files (list beta) :width 100 :height 24)
+              (true (shows two "beta text"))
+              (funcall check one two one-runner two-runner))))))))
+
+(defun start-held-job (number then)
+  "Start work in the background from the test daemon's client NUMBER that waits
+to be let go, THEN called with NIL once it is taken in; the function that lets
+it go."
+  (let ((go-on (sb-thread:make-semaphore)))
+    (do-in-client number (lambda ()
+                           (tuatara.defaults::work-later nil "waiting for a test"
+                                                         (lambda () (sb-thread:wait-on-semaphore go-on :timeout 60) nil)
+                                                         then)))
+    (lambda () (sb-thread:signal-semaphore go-on))))
+
+(define-test (daemon buffer-shown-any-way-is-the-clients)
+  ;; however a buffer comes to stand in a window of a client's, selected or not, it is that client's from then on
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two one-runner two-runner))
+     (flet ((shown-by (name way)
+              (make-no-ones-buffer name)
+              (is equal '() (buffer-owners name))
+              (do-in-client 1 (lambda ()
+                                (tuatara.defaults::only-window (tuatara.command:current-window))
+                                (funcall way (tuatara.buffer:find-buffer name))
+                                nil))
+              (true (shows one (format nil "text of ~a" name)) "~a is shown" name)
+              (true (owners-become name '(1)) "~a: ~s" name (buffer-owners name))))
+       (shown-by "displayed" #'tuatara.command:display-buffer)
+       (shown-by "at-the-bottom" (lambda (buffer) (tuatara.command:display-buffer-at buffer :bottom)))
+       (shown-by "popped-to" #'tuatara.command:pop-to-buffer)
+       (shown-by "beside" (lambda (buffer)
+                            (tuatara.command::split-window (tuatara.command:current-window) :below :buffer buffer)))
+       (shown-by "put-back" (lambda (buffer)
+                              (let* ((window (tuatara.command::split-window (tuatara.command:current-window) :below
+                                                                            :buffer buffer))
+                                     (state (tuatara.display:window-state window)))
+                                (tuatara.display:set-window-buffer
+                                 window (tuatara.command:selected-window-buffer) :remember nil)
+                                (tuatara.display:set-window-state window state))))
+       (shown-by "in-a-new-frame" (lambda (buffer)
+                                    (let ((editor (daemon-editor)))
+                                      (tuatara.command::select-frame
+                                       editor (tuatara.command::add-frame
+                                               editor (tuatara.command:editor-frontend editor) buffer))))))
+     (do-in-client 2 (lambda () (tuatara.command:display-buffer (tuatara.buffer:find-buffer "displayed")) nil))
+     (true (owners-become "displayed" '(1 2)) "shown in another client too, it is both's"))))
+
+(define-test (daemon buffer-made-in-a-client-is-its)
+  ;; made in a client's work and not shown, a buffer is that client's; what no client began is every client's
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two-runner))
+     (do-in-client 1 (lambda ()
+                       (tuatara.buffer:make-buffer "made")
+                       (tuatara.buffer:make-buffer " hidden")
+                       (unless (tuatara.buffer:find-buffer "*Notifications*")
+                         (tuatara.buffer:make-buffer "*Notifications*"))
+                       nil))
+     (is equal '(1) (buffer-owners "made"))
+     (is equal '() (buffer-owners " hidden") "one no list shows")
+     (is equal '() (buffer-owners "*Notifications*") "one every client is offered")
+     ;; the second client's frame is the one worked in as the first one's job is taken in
+     (let ((let-go (start-held-job 1 (lambda (result)
+                                       (declare (ignore result))
+                                       (tuatara.buffer:make-buffer "by-job")))))
+       (do-in-client 2 (constantly nil))
+       (type-keys two "C-f")
+       (funcall let-go)
+       (true (owners-become "by-job" '(1)) "~s" (buffer-owners "by-job")))
+     (let ((made nil))
+       (flet ((tick (editor)
+                (declare (ignore editor))
+                (unless made
+                  (setf made t)
+                  (tuatara.buffer:make-buffer "by-tick")
+                  (tuatara.defaults::work-later nil "work of a test" (constantly nil)
+                                                (lambda (result)
+                                                  (declare (ignore result))
+                                                  (tuatara.buffer:make-buffer "by-ticks-job"))))
+                nil))
+         (in-daemon (lambda () (push #'tick tuatara.command:*tick-functions*)))
+         (unwind-protect
+              (progn (tuatara.command:wake-editor (daemon-editor))
+                     (true (owners-become "by-tick" '()) "~s" (buffer-owners "by-tick"))
+                     (true (owners-become "by-ticks-job" '()) "~s" (buffer-owners "by-ticks-job")))
+           (in-daemon (lambda ()
+                        (setf tuatara.command:*tick-functions* (remove #'tick tuatara.command:*tick-functions*)))))))
+     ;; a client goes on for what it was shown, not for what was only made in its work, which is not shown in turn
+     (call-keeping-clients
+      nil
+      (lambda ()
+        (loop repeat 3
+              do (is eq nil (member (shown-in-client 1) '("made" "by-job") :test #'equal))
+                 (type-keys one "C-x k RET")
+                 (sleep 1/2))
+        (is equal '(0 nil) (client-ends one-runner))
+        (is equal '(1) (buffer-owners "made")))))))
+
+(define-test (daemon queued-job-goes-on-in-its-client)
+  ;; a job that waited its turn begins in the frame it was asked for in, whichever is worked in by then
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore one one-runner two-runner))
+     (let ((free (list nil)))
+       (sb-int:encapsulate 'tuatara.defaults::job-busy-p 'held
+                           (lambda (function buffer)
+                             (if (equal "alpha.txt" (tuatara.buffer:buffer-name buffer))
+                                 (not (car free))
+                                 (funcall function buffer))))
+       (unwind-protect
+            (progn
+              (true (do-in-client 1 (lambda ()
+                                      (tuatara.defaults::queue-if-busy
+                                       (tuatara.buffer:find-buffer "alpha.txt") "work of a test" '()
+                                       (lambda () (tuatara.buffer:make-buffer "by-queue"))))))
+              (type-keys two "C-f")
+              (do-in-client 2 (constantly nil))
+              (setf (car free) t)
+              (tuatara.command:wake-editor (daemon-editor))
+              (true (owners-become "by-queue" '(1)) "~s" (buffer-owners "by-queue")))
+         (sb-int:unencapsulate 'tuatara.defaults::job-busy-p 'held))))))
+
+(define-test (daemon work-of-a-client-that-ended)
+  ;; what work begun in a client makes once the client ended is in its group, shown in no other client's window,
+  ;; what it says being said there; text it decrypts closes, changes kept; the group taken up, it is the taker's
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two-runner))
+     (flet ((report (name &rest more)
+              (start-held-job 1 (lambda (result)
+                                  (declare (ignore result))
+                                  (tuatara.command:display-buffer
+                                   (tuatara.buffer:make-buffer name :text (format nil "text of ~a" name)))
+                                  (tuatara.command:message "made ~a" name)
+                                  (mapc #'funcall more)))))
+       (let* ((shown (report "late-report"))
+              (secret (report "late-secret"
+                              (lambda ()
+                                (tuatara.defaults::note-encrypted (tuatara.buffer:find-buffer "late-secret") '())
+                                (tuatara.defaults::note-encrypted
+                                 (let ((buffer (tuatara.buffer:make-buffer "late-changed")))
+                                   (tuatara.buffer:buffer-insert buffer 0 "changed")
+                                   buffer)
+                                 '()))))
+              (taken (report "taken-up-report"))
+              (frames (in-daemon (lambda () (length (tuatara.command:editor-frames (daemon-editor)))))))
+         (type-keys one "C-x C-c")
+         (is equal '(0 nil) (client-ends one-runner))
+         (funcall shown)
+         (true (owners-become "late-report" '(1)) "~s" (buffer-owners "late-report"))
+         (true (shows two "made late-report") "said where someone is")
+         (false (showing-now two "text of late-report") "not shown in another client's window")
+         (is equal "beta.txt" (shown-in-client 2))
+         (is = (1- frames) (in-daemon (lambda () (length (tuatara.command:editor-frames (daemon-editor))))))
+         (funcall secret)
+         (true (owners-become "late-changed" '(1)) "changes not saved are kept")
+         (true (wait-until (lambda () (eq :none (buffer-owners "late-secret"))) 10) "decrypted text closes")
+         (do-in-client 2 (lambda ()
+                           (tuatara.defaults::take-up-ended-group
+                            (daemon-editor) (tuatara.command:current-client)
+                            (find-if #'tuatara.command:client-ended
+                                     (tuatara.command:editor-clients (daemon-editor))))
+                           nil))
+         (true (owners-become "late-report" '(2)) "taken up")
+         (funcall taken)
+         (true (owners-become "taken-up-report" '(2)) "~s" (buffer-owners "taken-up-report"))
+         (true (shows two "text of taken-up-report") "shown to the one that took the group up"))))))
+
+(define-test (daemon previewed-buffers-stay-whose-they-were)
+  ;; a list's cursor passing over buffers gathers none for the client; choosing one, or working in it, does
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two one-runner two-runner))
+     (make-no-ones-buffer "passed-over")
+     (make-no-ones-buffer "passed-beside")
+     (setf tuatara-user:*preview-buffers* t)
+     (type-keys one "C-x b")
+     (type-keys one (format nil "~{~a~^ ~}" (map 'list #'string "passed-over")))
+     (true (shows one "text of passed-over") "previewed as it is chosen from")
+     ;; the question holds the daemon's editor: the buffer is looked at without waiting for it
+     (is equal '() (tuatara.command::buffer-clients (tuatara.buffer:find-buffer "passed-over")))
+     (type-keys one "C-g")
+     (true (wait-until (lambda () (not (showing-now one "text of passed-over"))) 10))
+     (is equal '() (buffer-owners "passed-over") "given up")
+     (setf tuatara-user:*preview-buffers* nil)
+     (type-keys one "C-x b")
+     (type-keys one (typed-name "passed-over"))
+     (true (owners-become "passed-over" '(1)) "chosen")
+     (do-in-client 1 (lambda ()
+                       (tuatara.defaults::side-preview-show
+                        (tuatara.defaults::make-side-preview (tuatara.command:current-window))
+                        (tuatara.buffer:find-buffer "passed-beside") nil)
+                       nil))
+     (true (shows one "text of passed-beside") "shown beside")
+     (type-keys one "C-f")
+     (is equal '() (buffer-owners "passed-beside"))
+     (type-keys one "C-x o")
+     (true (owners-become "passed-beside" '(1)) "worked in"))))
+
+(defun screen-text (local)
+  "The rows of the last frame LOCAL, a client's fake screen, painted."
+  (tuatara.frontend.fake:fake-screen-across-rows (tuatara.frontend.fake:fake-screen local)))
+
+(defun first-client-closes (one one-runner)
+  "Close client 1 of the test daemon, whose fake screen is ONE and thread
+ONE-RUNNER."
+  (type-keys one "C-x C-c")
+  (is equal '(0 nil) (client-ends one-runner) "~a" (screen-text one)))
+
+(defun text-now (name)
+  "The text of the buffer NAME of the test daemon, or NIL, read without waiting
+for its editor, which a question may hold."
+  (let ((buffer (tuatara.buffer:find-buffer name)))
+    (and buffer (tuatara.buffer:buffer-string buffer))))
+
+(define-test (daemon question-of-a-client-that-ended)
+  ;; what a closed client's work asks is given up at once, told where someone is, in *Messages* and in the ended
+  ;; group, and holds no other client up; nothing of a question asked with a secret at hand is told
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two-runner))
+     (let ((answers '()))
+       (flet ((asks (question)
+                (start-held-job 1 (lambda (result)
+                                    (declare (ignore result))
+                                    (push :unanswered answers)
+                                    (setf (first answers) (funcall question)))))
+              (told (words)
+                (true (wait-until (lambda () (search words (or (text-now "*Not done for client 1*") ""))) 10)
+                      "~a" words)
+                (true (search words (text-now "*Messages*")) "~a in *Messages*" words)))
+         (let ((yes-or-no (asks (lambda () (tuatara.command:yes-or-no-p* "Write over kea.txt?"))))
+               (password (asks (lambda ()
+                                 (let ((tuatara.runtime:*secret-at-hand* t))
+                                   (tuatara.command:read-password "Password for tui.zip: " :fresh t)))))
+               (said (asks (lambda ()
+                             (tuatara.defaults::undone-said ("Not signed: ~a" "weka.txt")
+                               (tuatara.command:y-or-n-p* "Take away the blanks?")))))
+               (handed-on (asks (lambda ()
+                                  (tuatara.command:defer-action
+                                      (lambda ()
+                                        (push :unanswered answers)
+                                        (setf (first answers) (tuatara.command:yes-or-no-p* "Trust kiwi?"))))
+                                  :handed-on)))
+               (taken-up (asks (lambda () (tuatara.command:yes-or-no-p* "Keep moa.txt?")))))
+           (first-client-closes one one-runner)
+           (funcall yes-or-no)
+           (told "Given up, as client 1 has closed: Write over kea.txt?")
+           (true (shows two "Given up, as client 1 has closed") "said where someone is")
+           (is equal '(1) (buffer-owners "*Not done for client 1*"))
+           (type-keys two "i x")
+           (true (shows two "xbeta text") "the other client types on in its file: ~a" (screen-text two))
+           (funcall password)
+           (true (wait-until (lambda () (= 2 (length answers))) 10))
+           (in-daemon (constantly nil))
+           (false (search "tui.zip" (text-now "*Not done for client 1*")))
+           (false (search "tui.zip" (text-now "*Messages*")))
+           (funcall said)
+           (told "Not signed: weka.txt")
+           (funcall handed-on)
+           (told "Trust kiwi?")
+           (is equal '(:unanswered :handed-on nil :unanswered :unanswered) answers)
+           (false (showing-now two "yes or no") "asked of nobody else")
+           (is = 1 (in-daemon (lambda () (length (tuatara.command:editor-frames (daemon-editor))))))
+           ;; whoever took the group up is asked
+           (do-in-client 2 (lambda ()
+                             (tuatara.defaults::take-up-ended-group
+                              (daemon-editor) (tuatara.command:current-client)
+                              (find-if #'tuatara.command:client-ended
+                                       (tuatara.command:editor-clients (daemon-editor))))
+                             nil))
+           (funcall taken-up)
+           (true (shows two "Keep moa.txt?") "asked of the one that took the group up")
+           (type-keys two "y e s RET")
+           (true (wait-until (lambda () (eq t (first answers))) 10))))))))
+
+(define-test (daemon work-put-off-stays-its-clients)
+  ;; what is handed on by a client's work, or called later from a tick function, is done where it was asked for, and
+  ;; once its client has closed opens in no other client's window, text it decrypts closed
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two-runner))
+     (let ((answered '()) (server (tuatara.lsp::make-lsp-server "kea" '("true") "/tmp/" 'python nil nil))
+           (tick nil))
+       (labels ((show (name)
+                  (tuatara.command:display-buffer
+                   (tuatara.buffer:make-buffer name :text (format nil "text of ~a" name))))
+                (ask (name)
+                  ;; an answer of a server that shows a buffer, as help does
+                  (do-in-client 1 (lambda ()
+                                    (tuatara.lsp::lsp-request server "tuatara/test" nil
+                                                              (lambda (result error)
+                                                                (declare (ignore result error))
+                                                                (push name answered)
+                                                                (show name)))
+                                    nil)))
+                (answer ()
+                  ;; as LSP-TICK takes answers in, client 2 the one worked in
+                  (setf tick (lambda (editor)
+                               (declare (ignore editor))
+                               (setf tuatara.command:*tick-functions*
+                                     (remove tick tuatara.command:*tick-functions*))
+                               (loop for id being the hash-keys of (tuatara.lsp::lsp-server-waiting server)
+                                       using (hash-value then)
+                                     do (remhash id (tuatara.lsp::lsp-server-waiting server))
+                                        (funcall then nil nil))
+                               nil))
+                  (do-in-client 2 (lambda () (push tick tuatara.command:*tick-functions*) nil))
+                  (type-keys two "C-f")))
+         (sb-int:encapsulate 'tuatara.lsp::lsp-send-request 'taken
+                             (lambda (function server method params register)
+                               (declare (ignore function server method params))
+                               (funcall register 1)
+                               (values 1 t)))
+         (unwind-protect
+              (let ((report (start-held-job 1 (lambda (result)
+                                                (declare (ignore result))
+                                                (tuatara.command:defer-action
+                                                    (lambda ()
+                                                      (show "late-help")
+                                                      (tuatara.defaults::note-encrypted
+                                                       (show-hidden "late-clear") '())))))))
+                (ask "help-for-one")
+                (answer)
+                (true (shows one "text of help-for-one") "shown where it was asked for")
+                (is equal '(1) (buffer-owners "help-for-one"))
+                (false (showing-now two "text of help-for-one"))
+                (ask "help-too-late")
+                (first-client-closes one one-runner)
+                (answer)
+                (true (owners-become "help-too-late" '(1)) "~s" (buffer-owners "help-too-late"))
+                (funcall report)
+                (true (owners-become "late-help" '(1)) "~s" (buffer-owners "late-help"))
+                (true (wait-until (lambda () (eq :none (buffer-owners "late-clear"))) 10) "decrypted text closes")
+                (is equal "beta.txt" (shown-in-client 2))
+                (is equal '("help-too-late" "help-for-one") answered))
+           (sb-int:unencapsulate 'tuatara.lsp::lsp-send-request 'taken)))))))
+
+(defun show-hidden (name)
+  "A new buffer NAME, shown in no window."
+  (tuatara.buffer:make-buffer name :text "clear"))
+
+(define-test (daemon found-and-fetched-where-it-was-asked-for)
+  ;; a note looked for in the background is acted on, and a package's fetch that waited for another begun, in the
+  ;; client that asked, though another is worked in when its turn comes
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore one one-runner two-runner))
+     (let ((places '()))
+       (flet ((note-place (what)
+                (push (list what (tuatara.command:client-number (tuatara.command:current-client))) places)))
+         (type-keys two "C-f")
+         (true (shows two "beta text"))
+         (with-test-directory (dir)
+           (put-file (merge-pathnames "kea.org" dir) "* Kea")
+           (with-global (tuatara-user:*formatted-file-directory* (namestring dir))
+             (do-in-client 1 (lambda ()
+                               (tuatara.defaults::org-search-notes
+                                "kea" (lambda (path) (search "kea.org" path))
+                                (lambda (path) (declare (ignore path)) (note-place :found)))
+                               nil))
+             (true (wait-until (lambda () places) 10))))
+         (do-in-client 1 (lambda ()
+                           (tuatara.packages::fetch-when-let-go "kea-package" (lambda () (note-place :fetched)))
+                           nil))
+         ;; as LET-PACKAGE-GO begins it
+         (do-in-client 2 (lambda ()
+                           (funcall (cdr (pop tuatara.packages::*package-fetches-waiting*)))
+                           nil))
+         (is equal '((:fetched 1) (:found 1)) places))))))
+
+(define-test (daemon compile-ends-where-it-was-asked-for)
+  ;; the end of a compile is said, and what waited for it begun, in the frame the compile was asked for in, though its
+  ;; last output is put in by a tick function while another client is worked in
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore one-runner two-runner))
+     (let ((began nil) (held nil))
+       ;; there is output left as the job is taken in, however quick it was
+       (sb-int:encapsulate 'tuatara.compile::take-in-output 'held
+                           (lambda (function job)
+                             (let ((took (funcall function job)))
+                               (if (and (tuatara.compile::compile-job-ending job) (not (shiftf held t))) t took))))
+       (unwind-protect
+            (progn
+              (do-in-client 1 (lambda ()
+                                (let ((buffer (tuatara.buffer:make-buffer "*compiled*")))
+                                  (tuatara.command:show-buffer buffer)
+                                  (tuatara.compile::start-compile-now buffer "sleep 1; echo done" #p"/tmp/")
+                                  (setf (tuatara.compile::compile-job-then (tuatara.compile::compile-under-way buffer))
+                                        (lambda ()
+                                          (setf began (tuatara.command:client-number
+                                                       (tuatara.command:current-client))))))
+                                nil))
+              (type-keys two "C-f")
+              (true (wait-until (lambda () began) 20))
+              (true held)
+              (is eql 1 began)
+              (true (shows one "Compile finished") "said where it was asked for")
+              (false (showing-now two "Compile finished")))
+         (sb-int:unencapsulate 'tuatara.compile::take-in-output 'held))))))
+
+(define-test (daemon block-decrypted-after-its-client-closed)
+  ;; nothing is put in the buffer once nobody is there to read it: the block stays encrypted, changes made elsewhere
+  ;; in the text stay; and a buffer kept for its changes is said to be so once
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two-runner))
+     (let ((decrypt nil) (outputs '()) (from tuatara-user:*gpg-passphrase-from*)
+           (block-text (format nil "-----BEGIN PGP MESSAGE-----~%~%hQ==~%-----END PGP MESSAGE-----~%")))
+       (sb-int:encapsulate 'tuatara.defaults::run-gpg-work 'held
+                           (lambda (function words arguments then &rest more)
+                             (declare (ignore function words arguments more))
+                             (setf decrypt (start-held-work
+                                            (lambda ()
+                                              (let ((output (octets-of "clear words")))
+                                                (push output outputs)
+                                                (funcall then output
+                                                         '("BEGIN_DECRYPTION" "PLAINTEXT" "DECRYPTION_OKAY" "GOODMDC"
+                                                           "END_DECRYPTION")
+                                                         t "")))))))
+       (unwind-protect
+            (progn
+              (setf tuatara-user:*gpg-passphrase-from* :agent)
+              (do-in-client 1 (lambda ()
+                                (let ((buffer (tuatara.buffer:make-buffer "letter" :text block-text)))
+                                  (tuatara.command:show-buffer buffer)
+                                  (tuatara.buffer:buffer-insert buffer 0 (format nil "a line not saved~%"))
+                                  (setf (tuatara.buffer:buffer-point buffer) (tuatara.buffer:buffer-size buffer))
+                                  (tuatara.defaults::gpg-decrypt-region))
+                                nil))
+              (true (wait-until (lambda () decrypt) 20) "~a" (screen-text one))
+              (first-client-closes one one-runner)
+              (when decrypt (funcall decrypt))
+              (true (shows two "Not decrypted: the client that asked has closed") "~a" (screen-text two))
+              (is equal (format nil "a line not saved~%~a" block-text) (text-now "letter"))
+              (true (and outputs (every (lambda (output) (every #'zerop output)) outputs)) "the clear text is wiped")
+              (is equal '(1) (buffer-owners "letter")))
+         (setf tuatara-user:*gpg-passphrase-from* from)
+         (sb-int:unencapsulate 'tuatara.defaults::run-gpg-work 'held))))))
+
+(defun start-held-work (then)
+  "Start work in the background from the frame worked in that waits to be let
+go, THEN called once it is taken in; the function that lets it go."
+  (let ((go-on (sb-thread:make-semaphore)))
+    (tuatara.defaults::work-later nil "waiting for a test"
+                                  (lambda () (sb-thread:wait-on-semaphore go-on :timeout 60) nil)
+                                  (lambda (result) (declare (ignore result)) (funcall then)))
+    (lambda () (sb-thread:signal-semaphore go-on))))
+
+(define-test (daemon work-beside-a-tick-functions-question)
+  ;; while a question asked from a tick function waits in one client, what another client makes is its own
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two one-runner two-runner))
+     (let* ((asked nil) (tick nil) (first-client (remote-client-numbered 1)) (second-client (remote-client-numbered 2))
+            (beside (in-daemon (lambda ()
+                                 (first (tuatara.command:client-frames (daemon-editor) second-client))))))
+       (setf tick (lambda (editor)
+                    (setf tuatara.command:*tick-functions* (remove tick tuatara.command:*tick-functions*))
+                    (tuatara.command:call-in-frame
+                     editor (first (tuatara.command:client-frames editor first-client))
+                     (lambda () (setf asked t) (tuatara.command:y-or-n-p* "A tick asks?")))
+                    nil))
+       (do-in-client 1 (lambda () (push tick tuatara.command:*tick-functions*) nil))
+       (type-keys one "C-f")
+       (true (wait-until (lambda () asked) 10))
+       (true (shows one "A tick asks?"))
+       (unwind-protect
+            (progn
+              ;; the question holds the daemon's editor: work for the other frame is handed on without waiting for it
+              (tuatara.command::defer-event (daemon-editor)
+                                            (lambda () (tuatara.buffer:make-buffer "made-meanwhile"))
+                                            beside)
+              (tuatara.command:wake-editor (daemon-editor))
+              (true (wait-until (lambda () (tuatara.buffer:find-buffer "made-meanwhile")) 10))
+              (is equal (list second-client)
+                  (tuatara.command::buffer-clients (tuatara.buffer:find-buffer "made-meanwhile"))))
+         (type-keys one "n"))))))
+
+(define-test (daemon previewed-buffer-displayed-is-the-clients)
+  ;; a buffer a list's preview shows already is the client's once a command displays it
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two one-runner two-runner))
+     (dolist (way (list #'tuatara.command:display-buffer
+                        (lambda (buffer) (tuatara.command:display-buffer-at buffer :bottom))))
+       (let ((name (format nil "previewed-~d" (random 1000000))))
+         (make-no-ones-buffer name)
+         (do-in-client 1 (lambda ()
+                           (tuatara.defaults::only-window (tuatara.command:current-window))
+                           (tuatara.defaults::side-preview-show
+                            (tuatara.defaults::make-side-preview (tuatara.command:current-window))
+                            (tuatara.buffer:find-buffer name) nil)
+                           nil))
+         (true (shows one (format nil "text of ~a" name)))
+         (is equal '() (buffer-owners name))
+         (do-in-client 1 (lambda () (funcall way (tuatara.buffer:find-buffer name)) nil))
+         (true (owners-become name '(1)) "~s" (buffer-owners name)))))))
+
+(define-test (daemon buffer-not-shown-yet-taken-up)
+  ;; a buffer made and never shown is still not shown yet for the client that takes the group up
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two two-runner))
+     (do-in-client 1 (lambda () (tuatara.buffer:make-buffer "never-shown" :text "text") nil))
+     (flet ((shown-p (number)
+              (let ((client (remote-client-numbered number)))
+                (in-daemon (lambda ()
+                             (tuatara.command:client-shown-buffer-p
+                              client (tuatara.buffer:find-buffer "never-shown")))))))
+       (false (shown-p 1))
+       (first-client-closes one one-runner)
+       (do-in-client 2 (lambda ()
+                         (tuatara.defaults::take-up-ended-group
+                          (daemon-editor) (tuatara.command:current-client)
+                          (find-if #'tuatara.command:client-ended
+                                   (tuatara.command:editor-clients (daemon-editor))))
+                         nil))
+       (true (owners-become "never-shown" '(2)))
+       (false (shown-p 2) "not shown to the taker either")
+       (do-in-client 2 (lambda ()
+                         (tuatara.command:show-buffer (tuatara.buffer:find-buffer "never-shown")) nil))
+       (true (wait-until (lambda () (shown-p 2)) 10))))))
+
+(define-test (daemon choice-given-up-leaves-the-order-of-buffers)
+  ;; buffers a choice with previews passed over keep their place in the order of use when it is given up
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two one-runner two-runner))
+     (make-no-ones-buffer "passed-by")
+     (do-in-client 1 (lambda () (tuatara.command:show-buffer (tuatara.buffer:make-buffer "used-last")) nil))
+     (flet ((order () (do-in-client 1 (lambda ()
+                                        (mapcar #'tuatara.buffer:buffer-name tuatara.command:*buffer-order*)))))
+       ;; the order is noted as a key's command ends
+       (type-keys one "C-f")
+       (true (wait-until (lambda () (equal "used-last" (first (order)))) 10))
+       (let ((before (order)))
+         (setf tuatara-user:*preview-buffers* t)
+         (unwind-protect
+              (progn (type-keys one "C-x b")
+                     (type-keys one (format nil "~{~a~^ ~}" (map 'list #'string "passed-by")))
+                     (true (shows one "text of passed-by"))
+                     (type-keys one "C-g")
+                     (true (wait-until (lambda () (not (showing-now one "text of passed-by"))) 10))
+                     (is equal before (order)))
+           (setf tuatara-user:*preview-buffers* nil)))))))
+
+;;; What a thread's work is part of, and what is told of a question nobody can answer
+
+(defun worked-for-now ()
+  "The number of the client that what is done here is for, or :NO-ONE."
+  (let ((client (tuatara.command::client-worked-for)))
+    (if client (tuatara.command:client-number client) :no-one)))
+
+(defun deferred-in-client (number function)
+  "Have FUNCTION called in the first frame of the test daemon's client NUMBER, as
+DO-IN-CLIENT does, without waiting for it: it may ask a question. Returns a
+function that does so again with another function, for use while one waits."
+  (let ((frame (in-daemon (lambda ()
+                            (first (tuatara.command:client-frames
+                                    (daemon-editor)
+                                    (find number (tuatara.command:editor-clients (daemon-editor))
+                                          :key #'tuatara.command:client-number :from-end t)))))))
+    (flet ((hand-over (function)
+             (tuatara.command::defer-event (daemon-editor) function frame)
+             (tuatara.command:wake-editor (daemon-editor))))
+      (hand-over function)
+      #'hand-over)))
+
+(defun work-in-client (number local)
+  "Type a key in client NUMBER of the test daemon, whose fake screen is LOCAL, and
+wait until its frame is the one worked in."
+  (type-keys local "C-f")
+  (true (wait-until (lambda ()
+                      (eql number (in-daemon (lambda ()
+                                               (tuatara.command:client-number
+                                                (tuatara.command:current-client (daemon-editor)))))))
+                    10)))
+
+(defun not-done-for (number)
+  "The log of what the work of the test daemon's client NUMBER left undone, or \"\"."
+  (or (text-now (format nil "*Not done for client ~d*" number)) ""))
+
+(defun times-in (words text)
+  "How many times WORDS stand in TEXT."
+  (loop for at = (search words text) then (search words text :start2 (1+ at))
+        while at count t))
+
+(define-test (daemon threads-carry-the-work-they-are-made-in)
+  ;; a thread made in a client's work is part of that work, as are one made by it, tasks handed to the pool and Lisp
+  ;; evaluated; one made in no client's work, or kept for all work, is no client's
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore one-runner two-runner))
+     (flet ((on-thread (function &rest keys)
+              (sb-thread:join-thread (apply #'tuatara.runtime:make-guarded-thread function keys) :default :failed))
+            (both-tasks ()
+              ;; each waits for the other, so that one of them runs on a worker of the pool
+              (let* ((here (sb-thread:make-semaphore)) (there (sb-thread:make-semaphore)))
+                (flet ((task (mine other)
+                         (lambda ()
+                           (sb-thread:signal-semaphore other)
+                           (sb-thread:wait-on-semaphore mine :timeout 10)
+                           (worked-for-now))))
+                  (tuatara.runtime:run-tasks (vector (task here there) (task there here)) :parallelism 2)))))
+       (is equal '(1 1 (1 1) 1 :no-one :no-one)
+           (do-in-client 1 (lambda ()
+                             (list (on-thread #'worked-for-now)
+                                   (on-thread (lambda () (on-thread #'worked-for-now)))
+                                   (coerce (on-thread #'both-tasks) 'list)
+                                   (first (tuatara.defaults::evaluation-values
+                                           (tuatara.defaults::run-evaluation
+                                            '((worked-for-now)) (tuatara.command:current-buffer) :typed t)))
+                                   (on-thread #'worked-for-now :kept t)
+                                   (tuatara.command::call-for-frame (daemon-editor) nil
+                                                                    (lambda () (on-thread #'worked-for-now))
+                                                                    :of-no-one t)))))
+       ;; what such a thread says is said where it was made, whoever is worked in
+       (let ((go-on (sb-thread:make-semaphore)))
+         (do-in-client 1 (lambda ()
+                           (tuatara.runtime:make-guarded-thread
+                            (lambda ()
+                              (sb-thread:wait-on-semaphore go-on :timeout 60)
+                              (tuatara.command:message "kea looked at")))
+                           nil))
+         (work-in-client 2 two)
+         (sb-thread:signal-semaphore go-on)
+         (true (shows one "kea looked at") "~a" (screen-text one)))))))
+
+(define-test (daemon forgetting-is-asked-where-it-was-begun)
+  ;; what is looked at on a thread is asked about in the client that asked for it, though another is worked in; once
+  ;; that client has closed nobody else is asked, and nothing is deleted
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two-runner))
+     (let ((gone '()))
+       (flet ((forget (name)
+                (let ((go-on (sb-thread:make-semaphore)))
+                  (do-in-client 1 (lambda ()
+                                    (tuatara.defaults::forget-kept
+                                     name
+                                     (lambda ()
+                                       (sb-thread:wait-on-semaphore go-on :timeout 60)
+                                       (list (tuatara.defaults::make-kept-thing
+                                              "Made up" name 10 :forget (lambda () (push name gone) t)))))
+                                    nil))
+                  (work-in-client 2 two)
+                  (lambda () (sb-thread:signal-semaphore go-on)))))
+         (unwind-protect
+              (progn
+                (funcall (forget "the weka list"))
+                (true (shows one "Forget the weka list") "asked where it was begun: ~a" (screen-text one))
+                (false (showing-now two "Forget the weka list") "and not in the other: ~a" (screen-text two))
+                (type-keys one "y e s RET")
+                (true (wait-until (lambda () (equal '("the weka list") gone)) 10) "~s" gone)
+                (let ((look (forget "the kiwi list")))
+                  (first-client-closes one one-runner)
+                  (funcall look))
+                (true (wait-until (lambda () (search "Forget the kiwi list" (not-done-for 1))) 10)
+                      "~a" (screen-text two))
+                (type-keys two "i x")
+                (true (shows two "bexta text") "the other types on: ~a" (screen-text two))
+                (is equal '("the weka list") gone))
+           ;; a question that came up in the wrong client is answered, or the daemon would not end
+           (type-keys two "C-g")))))))
+
+(define-test (daemon given-up-question-told-once-and-no-secret)
+  ;; a question given up as nobody is there is told once, however it is asked; one asked with a secret at hand, and
+  ;; what is said with one, are told nowhere
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two-runner))
+     (let* ((ways (list (cons "one" (lambda (words) (tuatara.command:y-or-n-p* words)))
+                        (cons "choice" (lambda (words)
+                                         (tuatara.command:read-key-choice words '(("j" . "one") ("k" . "two")))))
+                        (cons "typed" (lambda (words) (tuatara.command:yes-or-no-p* words)))
+                        (cons "said" (lambda (words)
+                                       (tuatara.defaults::undone-said ("~a" words)
+                                         (tuatara.command:yes-or-no-p* "Something else?"))))))
+            (late (do-in-client
+                   1 (lambda ()
+                       (loop for (name . way) in ways
+                             append (loop for secret in '(nil t)
+                                          collect (let ((words (format nil "~:[plain~;hidden~] ~a kea?" secret name))
+                                                        (secret secret) (way way))
+                                                    (list secret words
+                                                          (tuatara.command:carrying-work
+                                                           (lambda ()
+                                                             (let ((tuatara.runtime:*secret-at-hand* secret))
+                                                               (funcall way words))))))))))))
+       (first-client-closes one one-runner)
+       (loop for (secret words asks) in late
+             for told from 1
+             do (do-in-client 2 (lambda () (funcall asks) nil))
+                (is = told (times-in "Given up, as client 1" (not-done-for 1)) "~a: ~a" words (not-done-for 1))
+                (cond (secret
+                       (false (search words (not-done-for 1)) words)
+                       ;; nor that there was a question that is not told
+                       (false (search "NIL" (not-done-for 1)) "~a" (not-done-for 1))
+                       (false (search words (text-now "*Messages*")) words)
+                       (do-in-client 2 (constantly nil))
+                       (false (showing-now two words) "~a" (screen-text two)))
+                      (t
+                       (is = 1 (times-in words (not-done-for 1)) "~a: ~a" words (not-done-for 1))
+                       (true (shows two words) "~a" (screen-text two))
+                       (is = 1 (times-in words (screen-text two)) "~a" (screen-text two)))))))))
+
+(define-test (daemon given-up-question-tells-no-marked-secret)
+  ;; a question given up as nobody is there, and what the work says of it, are told without the text of a variable marked
+  ;; secret: in the log of the client that has gone, in *Messages* and in the frame of the other client
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two-runner))
+     (let* ((secret "ruru by the old gate")
+            (late (do-in-client
+                   1 (lambda ()
+                       (list (tuatara.command:carrying-work
+                              (lambda () (tuatara.command:yes-or-no-p* (format nil "Asked: ~a?" secret))))
+                             (tuatara.command:carrying-work
+                              (lambda ()
+                                (tuatara.defaults::undone-said ("Said: ~a" secret)
+                                  (tuatara.command:yes-or-no-p* "Something else?"))))
+                             (tuatara.command:carrying-work
+                              (lambda ()
+                                (handler-case (tuatara.command:yes-or-no-p* "A third?")
+                                  (tuatara.runtime:quit (quit)
+                                    (tuatara.runtime:quit-saying quit (format nil "Left: ~a" secret)))))))))))
+       (first-client-closes one one-runner)
+       (loop for asks in late
+             for told in '("Asked: (secret)" "Said: (secret)" "Left: (secret)")
+             do (do-in-client 2 (lambda ()
+                                  (let ((*shown-probe* secret)
+                                        (tuatara.runtime::*secret-variables* '(*shown-probe*)))
+                                    (funcall asks))
+                                  nil))
+                (true (search told (not-done-for 1)) "~a: ~a" told (not-done-for 1))
+                (true (shows two told) "~a" (screen-text two)))
+       (false (search secret (not-done-for 1)) "~a" (not-done-for 1))
+       (false (search secret (text-now "*Messages*")))
+       (false (showing-now two secret) "~a" (screen-text two))))))
+
+(define-test (daemon work-put-off-is-whose-it-was)
+  ;; what is put off is the work of the client it was put off in, of nobody where it was nobody's, and waits while a
+  ;; question is open in that client; so do jobs, and what waits for one to end
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore one-runner two-runner))
+     (let ((done '()) (let-go nil) (carried nil))
+       (labels ((note (what) (push (list what (worked-for-now)) done))
+                (noted (what) (find what done :key #'first))
+                (noter (what) (lambda (&rest ignored) (declare (ignore ignored)) (note what)))
+                (kept-thread-hands-on ()
+                  (sb-thread:join-thread
+                   (tuatara.runtime:make-guarded-thread (lambda () (tuatara.command:carrying-work (noter :kept)))
+                                                        :kept t))))
+         (setf carried (do-in-client 1 (lambda ()
+                                         (list (tuatara.command:carrying-work (noter :one))
+                                               (kept-thread-hands-on)
+                                               (tuatara.command::call-for-frame
+                                                (daemon-editor) nil
+                                                (lambda ()
+                                                  (setf let-go (start-held-work (noter :job-of-no-one)))
+                                                  (tuatara.command:carrying-work (noter :no-ones)))
+                                                :of-no-one t)))))
+         (funcall let-go)
+         (true (wait-until (lambda () (noted :job-of-no-one)) 10))
+         (do-in-client 2 (lambda () (mapc #'funcall carried) nil))
+         (is equal '((:one 1) (:kept :no-one) (:no-ones :no-one) (:job-of-no-one :no-one))
+             (mapcar #'noted '(:one :kept :no-ones :job-of-no-one)))
+         ;; a job's ending, and a language server's work in the background, with the other client worked in
+         (let ((lsp (sb-thread:make-semaphore)))
+           (do-in-client 1 (lambda ()
+                             (setf let-go (start-held-work (constantly nil)))
+                             (tuatara.runtime:when-job-taken-in (first (last tuatara.runtime:*jobs*)) (noter :ending))
+                             (tuatara.lsp::lsp-in-background
+                              (lambda () (sb-thread:wait-on-semaphore lsp :timeout 60) nil) (noter :server))
+                             nil))
+           (work-in-client 2 two)
+           (funcall let-go)
+           (sb-thread:signal-semaphore lsp)
+           (true (wait-until (lambda () (and (noted :ending) (noted :server))) 10))
+           (is equal '((:ending 1) (:server 1)) (mapcar #'noted '(:ending :server))))
+         ;; all of it waits for a question open in the client it is for
+         (setf done '() let-go (do-in-client 1 (lambda () (start-held-work (noter :job)))))
+         (let ((in-two (deferred-in-client 2 (constantly nil))) (reached nil))
+           (deferred-in-client 1 (lambda () (note (if (tuatara.command:y-or-n-p* "Wait here?") :yes :no))))
+           (unwind-protect
+                (progn
+                  (true (shows one "Wait here?"))
+                  (funcall let-go)
+                  (funcall in-two (lambda () (funcall (first carried)) (setf reached t)))
+                  (true (wait-until (lambda () reached) 10))
+                  (sleep 0.5)
+                  (is equal '() done "nothing is done beside the question"))
+             (type-keys one "y"))
+           (true (wait-until (lambda () (= 3 (length done))) 10) "~s" done)
+           (is equal '(:yes 1) (first (last done)) "the question first: ~s" done)
+           (is equal '((:job 1) (:one 1)) (mapcar #'noted '(:job :one)))))))))
+
+(define-test (daemon work-of-clients-gone-with-nobody-there)
+  ;; with no client left, what closed clients handed on is done all the same, from a job and from a frame as it
+  ;; closes, and what it asks given up and kept; a question of nobody's work too, but not while keys answer it
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (let* ((done '()) (of-no-one nil)
+            (handing-on (start-held-job 1 (lambda (result)
+                                            (declare (ignore result))
+                                            (tuatara.command:defer-action
+                                                (lambda ()
+                                                  (push :from-a-job done)
+                                                  (tuatara.command:yes-or-no-p* "Trust kiwi?"))))))
+            (on-thread (sb-thread:make-semaphore)))
+       (do-in-client 1 (lambda ()
+                         (tuatara.runtime:make-guarded-thread
+                          (lambda ()
+                            (sb-thread:wait-on-semaphore on-thread :timeout 60)
+                            (tuatara.command:defer-action (lambda () (push :from-a-thread done)))))
+                         (tuatara.command::call-for-frame
+                          (daemon-editor) nil
+                          (lambda ()
+                            (setf of-no-one (start-held-work (lambda ()
+                                                               (tuatara.command:y-or-n-p* "Read moa.txt again?")))))
+                          :of-no-one t)
+                         nil))
+       (first-client-closes one one-runner)
+       ;; handed on in the frame just before it closes
+       (deferred-in-client 2 (lambda ()
+                               (tuatara.command:defer-action (lambda () (push :from-the-frame done)))
+                               (tuatara.command::end-client (daemon-editor) (tuatara.command:current-client))))
+       (is equal '(0 nil) (client-ends two-runner) "~a" (screen-text two))
+       (true (wait-until (lambda () (equal '(:from-the-frame) done)) 10) "~s" done)
+       (funcall handing-on)
+       (true (wait-until (lambda () (search "Trust kiwi?" (not-done-for 1))) 10))
+       (sb-thread:signal-semaphore on-thread)
+       (true (wait-until (lambda () (equal '(:from-a-thread :from-a-job :from-the-frame) done)) 10) "~s" done)
+       (funcall of-no-one)
+       (true (wait-until (lambda () (search "Given up, as no client is here: Read moa.txt again?"
+                                            (text-now "*Messages*")))
+                         10))
+       (in-daemon (lambda ()
+                    (let ((editor (daemon-editor)))
+                      (true (tuatara.command::question-unanswerable-p editor))
+                      (setf (tuatara.command:editor-unread editor) (list :a-key))
+                      (false (tuatara.command::question-unanswerable-p editor) "a key read ahead answers it")
+                      (setf (tuatara.command:editor-unread editor) '()
+                            (tuatara.command::editor-keys-playing editor) t)
+                      (false (tuatara.command::question-unanswerable-p editor) "keys played answer it")
+                      (setf (tuatara.command::editor-keys-playing editor) nil))))))))
+
+(define-test (daemon closed-clients-work-disturbs-no-question)
+  ;; what a closed client's work says does not take the place of a question open in another client; its decrypted
+  ;; buffer kept for its changes is said to be kept once, however much of its work comes after
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two-runner))
+     (let ((first-work nil) (second-work nil) (did 0) (said (messages-mark))
+           (words "A decrypted text has changes not saved: kept"))
+       (do-in-client 1 (lambda ()
+                         (let ((buffer (show-hidden "clear.txt")))
+                           (setf (tuatara.io:buffer-plaintext-p buffer) t)
+                           (tuatara.buffer:buffer-insert buffer 0 "changed ")
+                           (true (tuatara.buffer:buffer-modified-p buffer)))
+                         nil))
+       (flet ((says ()
+                (start-held-job 1 (lambda (result)
+                                    (declare (ignore result))
+                                    (tuatara.command:message "weka done")
+                                    (incf did)))))
+         (setf first-work (says) second-work (says)))
+       ;; ended as when its screen goes away, with nothing asked of the changes
+       (deferred-in-client 1 (lambda ()
+                               (tuatara.command::end-client (daemon-editor) (tuatara.command:current-client))))
+       (is equal '(0 nil) (client-ends one-runner) "~a" (screen-text one))
+       (funcall first-work)
+       (true (wait-until (lambda () (= 1 did)) 10))
+       (deferred-in-client 2 (lambda () (tuatara.command:y-or-n-p* "Stay in view?")))
+       (unwind-protect
+            (progn
+              (true (shows two "Stay in view?"))
+              (funcall second-work)
+              (true (wait-until (lambda () (= 2 did)) 10))
+              (sleep 0.3)
+              (true (showing-now two "Stay in view?") "~a" (screen-text two)))
+         (type-keys two "n"))
+       (in-daemon (constantly nil))
+       (is = 1 (times-in words (messages-since said)))
+       (false (search "clear.txt" (messages-since said)) "its name kept to its client")
+       (false (search "client ended [" (messages-since said)) "said once, not counted up")))))
+
+(define-test (daemon lines-written-back-are-their-clients)
+  ;; a file opened to write lines found back into it, and left unsaved, is the client's whose list it was, though
+  ;; another is worked in; while a question waits in that client it is not written
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore one-runner two-runner))
+     (with-test-directory (dir)
+       (let ((path (tuatara.io:native (put-file (merge-pathnames "gull.txt" dir) (format nil "kiwi~%")))) (job nil))
+         (flet ((hand-over ()
+                  (setf (tuatara.defaults::write-back-job-request job) (list path path '()))
+                  (tuatara.command:wake-editor (daemon-editor)))
+                (made (function)
+                  (sb-int:encapsulate 'tuatara.defaults::write-back-file 'made
+                                      (lambda (original &rest arguments)
+                                        (declare (ignore original arguments))
+                                        (funcall function)))))
+           (unwind-protect
+                (progn
+                  (setf job (do-in-client 1 (lambda ()
+                                              (tuatara.runtime:start-job-thread
+                                               (tuatara.defaults::make-write-back-job nil '())
+                                               (lambda (job)
+                                                 (declare (ignore job))
+                                                 (loop until (tuatara.runtime:job-check-stop) do (sleep 0.05)))
+                                               :name "writing for a test"))))
+                  (work-in-client 2 two)
+                  (made (lambda () (tuatara.io:visit-file path)))
+                  (hand-over)
+                  (true (owners-become "gull.txt" '(1)) "~s" (buffer-owners "gull.txt"))
+                  (let ((written nil))
+                    (made (lambda () (setf written t)))
+                    (deferred-in-client 1 (lambda () (tuatara.command:y-or-n-p* "Wait here?")))
+                    (unwind-protect
+                         (progn (true (shows one "Wait here?"))
+                                (hand-over)
+                                (sleep 0.5)
+                                (false written))
+                      (type-keys one "n"))
+                    (true (wait-until (lambda () written) 10))))
+             (sb-int:unencapsulate 'tuatara.defaults::write-back-file 'made)
+             (when job (tuatara.runtime:job-stop job)))))))))
+
+(define-test (daemon chosen-in-a-client-goes-on-there)
+  ;; a compile that waits for the one running to stop, and the change a server makes for a command chosen, are the
+  ;; client's that asked, though the compile stopped is another's and another is worked in
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore one two one-runner two-runner))
+     (let ((begun '()) (changed nil) (server (tuatara.lsp::make-lsp-server "kea" '("true") "/tmp/" 'python nil nil)))
+       (sb-int:encapsulate 'tuatara.compile::start-compile-now 'noted
+                           (lambda (function &rest arguments)
+                             (push (worked-for-now) begun)
+                             (apply function arguments)))
+       (sb-int:encapsulate 'tuatara.compile::y-or-n-p* 'yes (constantly t))
+       (sb-int:encapsulate 'tuatara.lsp::lsp-apply-workspace-edit 'noted
+                           (lambda (function &rest arguments)
+                             (declare (ignore function arguments))
+                             (setf changed (worked-for-now))
+                             1))
+       (unwind-protect
+            (progn
+              (do-in-client 1 (lambda () (tuatara.compile::start-compile "sleep 30" #p"/tmp/") nil))
+              (do-in-client 2 (lambda () (tuatara.compile::start-compile "true" #p"/tmp/") nil))
+              (true (wait-until (lambda () (rest begun)) 20))
+              (is equal '(2 1) begun)
+              (do-in-client 1 (lambda ()
+                                (setf (gethash 1 (tuatara.lsp::lsp-server-waiting server)) (constantly nil))
+                                (push (cons 1 (tuatara.command:carrying-work #'funcall))
+                                      (tuatara.lsp::lsp-server-acting server))
+                                nil))
+              (do-in-client 2 (lambda ()
+                                (let ((tuatara.lsp::*lsp-answer* (constantly nil)))
+                                  (funcall (gethash "workspace/applyEdit" tuatara.lsp::*lsp-request-functions*)
+                                           server (tuatara.text:json-object "edit" (tuatara.text:json-object))))
+                                nil))
+              (true (wait-until (lambda () changed) 10))
+              (is eql 1 changed))
+         (sb-int:unencapsulate 'tuatara.compile::start-compile-now 'noted)
+         (sb-int:unencapsulate 'tuatara.compile::y-or-n-p* 'yes)
+         (sb-int:unencapsulate 'tuatara.lsp::lsp-apply-workspace-edit 'noted))))))
+
+(defun call-while-busy (function &key (then (constantly nil)))
+  "Call FUNCTION, of none, while a command in the test daemon's client 1 keeps its
+editor busy, and give what it gives. The command then calls THEN, of none, and
+the editor goes on."
+  (let ((held (sb-thread:make-semaphore)) (go-on (sb-thread:make-semaphore)))
+    (deferred-in-client 1 (lambda ()
+                            (sb-thread:signal-semaphore held)
+                            (sb-thread:wait-on-semaphore go-on :timeout 30)
+                            (funcall then)))
+    (true (sb-thread:wait-on-semaphore held :timeout 10))
+    (unwind-protect (funcall function)
+      (sb-thread:signal-semaphore go-on))))
+
+(defun keys-before-a-frame (name dir file typed &rest events)
+  "A client of the daemon NAME, in DIR on FILE, whose EVENTS come while the
+editor is held up and the client has no frame yet; the editor is let go on once
+TYPED of them are there or, when TYPED is a function, once it has been called with
+the thread running the client and the client. Returns what ATTACH-TEST-CLIENT does."
+  (let ((daemon (in-daemon (lambda () tuatara.defaults::*daemon*))))
+    (call-while-busy
+     (lambda ()
+       (multiple-value-bind (local runner client)
+           (attach-test-client name :directory dir :files (list file) :width 100 :height 24)
+         (apply #'type-at local events)
+         (if (functionp typed)
+             (funcall typed runner client)
+             (true (wait-until (lambda ()
+                                 (let ((arrived (first (tuatara.defaults::daemon-arrived daemon))))
+                                   (and arrived (>= (tuatara.frontend::remote-received arrived) typed))))
+                               10)))
+         (values local runner client))))))
+
+(define-test (daemon keys-typed-before-a-client-has-its-frame)
+  ;; what comes from a client the daemon has not yet given a frame waits for that frame; a client that goes first
+  ;; takes it along, and closes no other's frame
+  (with-test-directory (dir)
+    (let ((alpha (namestring (put-file (merge-pathnames "alpha.txt" dir) "alpha text")))
+          (beta (namestring (put-file (merge-pathnames "beta.txt" dir) "beta text")))
+          (keys (loop for character across "ixy"
+                      collect (tuatara.frontend:make-event :key :key (tuatara.frontend:make-key character)))))
+      (with-test-daemon (name)
+        (multiple-value-bind (one one-runner) (attach-test-client name :directory dir :files (list alpha))
+          (true (shows one "alpha text"))
+          (multiple-value-bind (two two-runner)
+              (apply #'keys-before-a-frame name dir beta 4
+                     (tuatara.frontend:make-event :resize :width 90 :height 20) keys)
+            (true (shows two "xybeta text"))
+            (is equal "alpha text" (string-right-trim '(#\Newline) (text-now "alpha.txt")))
+            (is equal '(70 90) (in-daemon (lambda ()
+                                            (mapcar #'tuatara.command::frame-width
+                                                    (tuatara.command:editor-frames (daemon-editor))))))
+            (multiple-value-bind (three three-runner)
+                (apply #'keys-before-a-frame name dir beta
+                       (lambda (runner client)
+                         (declare (ignore client))
+                         (false (eq :late (client-ends runner))))
+                       (append keys (list (tuatara.frontend:make-event :quit))))
+              (declare (ignore three))
+              (false (eq :late (client-ends three-runner)))
+              (true (wait-until (lambda ()
+                                  (= 2 (in-daemon (lambda ()
+                                                    (length (tuatara.command:editor-frames (daemon-editor)))))))
+                                10))
+              (is equal "alpha text" (string-right-trim '(#\Newline) (text-now "alpha.txt")))
+              (is equal "xybeta text" (string-right-trim '(#\Newline) (text-now "beta.txt")))
+              (is eq :late (client-ends one-runner 1/10))
+              (is eq :late (client-ends two-runner 1/10)))))))))
+
+(define-test (daemon clients-without-a-frame-let-go)
+  ;; while the editor is too busy to give a client its frame, one that goes, however much it sent first, is let go with
+  ;; its socket and threads, and one that stays, sending more than is read ahead, is told and let go in the end; the
+  ;; editor then goes on as before
+  (with-test-directory (dir)
+    (let ((alpha (namestring (put-file (merge-pathnames "alpha.txt" dir) "alpha text")))
+          (seconds tuatara.frontend:*frame-seconds*)
+          (keys (make-list 2500 :initial-element (tuatara.frontend:make-event
+                                                  :key :key (tuatara.frontend:make-key #\x))))
+          (remotes '()))
+      (with-test-daemon (name)
+        (multiple-value-bind (one one-runner) (attach-test-client name :directory dir :files (list alpha))
+          (true (shows one "alpha text"))
+          (let ((daemon (in-daemon (lambda () tuatara.defaults::*daemon*))))
+            (flet ((arrived () (first (tuatara.defaults::daemon-arrived daemon)))
+                   (all-gone ()
+                     (true (wait-until (lambda () (null (tuatara.defaults::daemon-arrived daemon))) 10))
+                     (dolist (remote remotes)
+                       (true (wait-until (lambda () (tuatara.frontend::remote-closed remote)) 10) "its socket")
+                       (false (sb-thread:thread-alive-p (tuatara.frontend::remote-reader remote)))
+                       (false (sb-thread:thread-alive-p (tuatara.frontend::remote-writer remote)))
+                       (true (<= (length (tuatara.frontend::remote-early remote)) 1)))))
+              (unwind-protect
+                   (progn
+                     (apply #'keys-before-a-frame name dir alpha
+                            (lambda (runner client)
+                              (true (wait-until #'arrived 10))
+                              (push (arrived) remotes)
+                              (true (wait-until (lambda ()
+                                                  (> (tuatara.frontend::remote-received (first remotes))
+                                                     tuatara.frontend::+most-waiting-events+))
+                                                10))
+                              ;; as when the program is killed
+                              (tuatara.io:shut-socket (tuatara.frontend::remote-client-fd client))
+                              (false (eq :late (client-ends runner)))
+                              (all-gone))
+                            keys)
+                     (setf tuatara.frontend:*frame-seconds* 2)
+                     (apply #'keys-before-a-frame name dir alpha
+                            (lambda (runner client)
+                              (declare (ignore client))
+                              (true (wait-until #'arrived 10))
+                              (push (arrived) remotes)
+                              ;; one that waits counts among the most there may be
+                              (let ((most tuatara.defaults::*most-clients*))
+                                (unwind-protect
+                                     (let ((ended (progn (setf tuatara.defaults::*most-clients* 2)
+                                                         (client-ends
+                                                          (nth-value 1 (attach-test-client name :directory dir))))))
+                                       (true (search "2 clients already" (and (consp ended) (second ended)))
+                                             "~s" ended))
+                                  (setf tuatara.defaults::*most-clients* most)))
+                              (let ((ended (client-ends runner)))
+                                (is eql 1 (and (consp ended) (first ended)))
+                                (true (search "busy" (and (consp ended) (second ended))) "~s" ended))
+                              (all-gone))
+                            keys))
+                (setf tuatara.frontend:*frame-seconds* seconds))
+              (is = 2 (length remotes))
+              (is = 1 (in-daemon (lambda () (length (tuatara.command:editor-frames (daemon-editor))))))
+              (is equal "alpha text" (string-right-trim '(#\Newline) (text-now "alpha.txt")))
+              (is eq :late (client-ends one-runner 1/10)))))))))
+
+(define-test (daemon standard-input-closed-of-a-client-without-a-frame)
+  ;; a client let go before it has its frame has the standard input it passed closed at once, the editor still busy
+  (with-test-directory (dir)
+    (let ((seconds tuatara.frontend:*frame-seconds*))
+      (with-test-daemon (name)
+        (true (shows (attach-test-client name :directory dir) "scratch"))
+        (multiple-value-bind (in out) (sb-posix:pipe)
+          (unwind-protect
+               (call-while-busy
+                (lambda ()
+                  (setf tuatara.frontend:*frame-seconds* 1)
+                  (let ((ended (client-ends (nth-value 1 (attach-test-client name :directory dir
+                                                                                  :standard-input out)))))
+                    (is eql 1 (and (consp ended) (first ended))))
+                  ;; the client closed its own once passed
+                  (true (pipe-ended-p in) "the daemon's copy of the descriptor is closed")))
+            (setf tuatara.frontend:*frame-seconds* seconds)))))))
+
+(defun stop-while-busy (name dir &key gone (then (constantly nil)))
+  "Ask the daemon NAME to stop, from DIR, while its editor is busy for longer than
+*FRAME-SECONDS*, here 1, or, when GONE, until the client asking has been killed;
+the command keeping it busy then calls THEN. Returns what the client ended with
+\(CLIENT-ENDS), and whether the stop then stood."
+  (let ((seconds tuatara.frontend:*frame-seconds*)
+        (daemon (in-daemon (lambda () tuatara.defaults::*daemon*))))
+    (unwind-protect
+         (call-while-busy
+          (lambda ()
+            (unless gone (setf tuatara.frontend:*frame-seconds* 1))
+            (multiple-value-bind (local runner client) (attach-test-client name :directory dir :stop t)
+              (declare (ignore local))
+              (when gone
+                (true (wait-until (lambda () (tuatara.defaults::daemon-arrived daemon)) 10))
+                (tuatara.io:shut-socket (tuatara.frontend::remote-client-fd client)))
+              (let ((ended (client-ends runner)))
+                (true (wait-until (lambda () (null (tuatara.defaults::daemon-arrived daemon))) 10))
+                (values ended (tuatara.defaults::daemon-stop-waits-p daemon (daemon-editor))))))
+          :then then)
+      (setf tuatara.frontend:*frame-seconds* seconds))))
+
+(define-modal-test (daemon stop-stands-though-its-client-has-gone)
+  ;; tuatara --stop to a daemon too busy to answer: the one who asked is told so, or has gone by itself, and the daemon
+  ;; stops once it is free, the changes in it kept as auto-saved copies and its clients told; a question the busy
+  ;; command asks after, in the second round, is given up and does not hold it
+  (dolist (gone '(nil t))
+    (with-test-directory (dir)
+      (let ((file (namestring (put-file (merge-pathnames "kept.txt" dir) "kept")))
+            (was tuatara-user:*auto-save*))
+        (unwind-protect
+             (with-test-daemon (name thread)
+               (setf tuatara-user:*auto-save* t)
+               (multiple-value-bind (local runner) (attach-test-client name :directory dir :files (list file))
+                 (true (shows local "kept"))
+                 (type-keys local "i y")
+                 (true (shows local "ykept"))
+                 (multiple-value-bind (ended stands)
+                     (stop-while-busy name dir :gone gone
+                                               :then (lambda ()
+                                                       (when gone (tuatara.command:read-string "Which? "))))
+                   (true stands "the stop stands")
+                   (unless gone
+                     (is eql 1 (and (consp ended) (first ended)))
+                     (true (search (format nil "The daemon ~a (pid:~d) is busy and still runs: it stops once it is free"
+                                           name (sb-posix:getpid))
+                                   (and (consp ended) (second ended)))
+                           "~s" ended)))
+                 (is equal '(1 "The daemon was stopped (tuatara --stop)") (client-ends runner))
+                 (true (not (eq :late (sb-thread:join-thread thread :timeout 30 :default :late))) "the daemon ended")
+                 (let ((copy (tuatara.defaults::auto-save-path file)))
+                   (unwind-protect (is equal "ykept" (and (probe-file copy) (file-text copy)))
+                     (ignore-errors (delete-file copy))))))
+          (setf tuatara-user:*auto-save* was))))))
+
+(define-modal-test (daemon stop-that-stands-loses-nothing)
+  ;; a stop done after its client was let go, with a change no copy keeps: the daemon goes on with the change, says in
+  ;; its client why, and the stop is dropped, not done later when the change is saved
+  (with-test-directory (dir)
+    (let ((file (namestring (put-file (merge-pathnames "kept.txt" dir) "kept")))
+          (was tuatara-user:*auto-save*))
+      (unwind-protect
+           (with-test-daemon (name thread)
+             (multiple-value-bind (local runner) (attach-test-client name :directory dir :files (list file))
+               (true (shows local "kept"))
+               (type-keys local "i y")
+               (true (shows local "ykept"))
+               (setf tuatara-user:*auto-save* nil)
+               (let ((said (messages-mark))
+                     (daemon (in-daemon (lambda () tuatara.defaults::*daemon*))))
+                 (true (nth-value 1 (stop-while-busy name dir)) "the stop stands")
+                 (true (shows local "Asked to stop while it was busy"))
+                 (true (wait-until (lambda () (not (tuatara.defaults::daemon-stop-waits-p daemon (daemon-editor)))) 10)
+                       "the stop is dropped")
+                 (true (search "kept.txt" (messages-since said)))
+                 (is equal "ykept" (string-right-trim '(#\Newline) (text-now "kept.txt")))
+                 (setf tuatara-user:*auto-save* t)
+                 (type-keys local "z")
+                 (true (shows local "yzkept"))
+                 (is eq :late (client-ends runner 1/2))
+                 (true (sb-thread:thread-alive-p thread)))))
+        (setf tuatara-user:*auto-save* was)))))
+
+(define-test (daemon refused-greeting-gives-nothing-to-wait-for)
+  ;; a greeting refused, or that fails, gives NIL: nothing arrived whose frame is to be waited for
+  (with-test-daemon (name)
+    (let ((daemon (in-daemon (lambda () tuatara.defaults::*daemon*))))
+      (flet ((greeted (hello)
+               (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
+                 (raw-peer theirs :hello hello)
+                 (sb-thread:with-mutex ((tuatara.defaults::daemon-mutex daemon))
+                   (incf (tuatara.defaults::daemon-greeting daemon)))
+                 (unwind-protect (tuatara.defaults::greet daemon (daemon-editor) mine (sb-posix:getpid))
+                   (sb-posix:close theirs)))))
+        ;; no hello: refused
+        (is eq nil (greeted (constantly nil)))
+        (sb-int:encapsulate 'tuatara.defaults::live-client-count 'failing
+                            (lambda (function editor)
+                              (declare (ignore function editor))
+                              (error "A count that fails")))
+        (unwind-protect (is eq nil (greeted #'tuatara.frontend::put-hello))
+          (sb-int:unencapsulate 'tuatara.defaults::live-client-count 'failing))
+        (is = 0 (tuatara.defaults::daemon-greeting daemon))))))
+
+(define-test (daemon secrets-said-for-a-closed-client-told-to-nobody)
+  ;; what a thread says with a secret at hand is shown to its own client and kept nowhere; once that client has gone it
+  ;; is shown to nobody, and nor is what its work writes in the echo area, says with a later message or says as it is
+  ;; given up
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore two-runner))
+     (let ((said (messages-mark)) (threads '()) (jobs '()) (done 0))
+       (flet ((says (words secret)
+                (let ((go-on (sb-thread:make-semaphore)))
+                  (do-in-client 1 (lambda ()
+                                    (let ((tuatara.runtime:*secret-at-hand* secret))
+                                      (tuatara.runtime:make-guarded-thread
+                                       (lambda ()
+                                         (sb-thread:wait-on-semaphore go-on :timeout 60)
+                                         (tuatara.command:message "~a" words))))
+                                    nil))
+                  (lambda () (sb-thread:signal-semaphore go-on))))
+              (work (function)
+                (start-held-job 1 (lambda (result)
+                                    (declare (ignore result))
+                                    (incf done)
+                                    (let ((tuatara.runtime:*secret-at-hand* t)) (funcall function))))))
+         (funcall (says "kea hidden while here" t))
+         (true (shows one "kea hidden while here"))
+         (false (showing-now two "kea hidden"))
+         (setf threads (list (says "kea hidden once gone" t) (says "kea plain once gone" nil))
+               jobs (list (work (lambda () (tuatara.command::echo "kea hidden in the echo area")))
+                          (work (lambda ()
+                                  (let ((tuatara.command::*command-notes* (list '())))
+                                    (tuatara.command:say-with-command-messages "kea hidden with another")
+                                    (let ((tuatara.runtime:*secret-at-hand* nil))
+                                      (tuatara.command:message "kea read")))))
+                          (work (lambda () (tuatara.command::keyboard-quit-signal "kea hidden as given up")))
+                          (work (lambda ()
+                                  (handler-case (tuatara.command::keyboard-quit-signal "kea hidden twice")
+                                    (tuatara.runtime:quit (quit)
+                                      (let ((tuatara.runtime:*secret-at-hand* nil))
+                                        (tuatara.runtime:quit-saying
+                                         quit (tuatara.runtime:quit-words quit)))))))))
+         (first-client-closes one one-runner)
+         (work-in-client 2 two)
+         (funcall (first threads))
+         (sleep 0.3)
+         (false (showing-now two "kea hidden") "~a" (screen-text two))
+         (funcall (second threads))
+         (true (shows two "kea plain once gone") "what holds no secret is said")
+         (loop for job in jobs
+               for count from 1
+               do (funcall job)
+                  (true (wait-until (lambda () (= count done)) 10))
+                  (in-daemon (constantly nil))
+                  (false (showing-now two "kea hidden") "~a" (screen-text two)))
+         (false (search "kea hidden" (not-done-for 1)) "~a" (not-done-for 1))
+         (false (search "kea hidden" (messages-since said)) "~a" (messages-since said)))))))
+
+(define-test (daemon job-begun-on-a-thread-is-its-clients)
+  ;; a job begun on a thread of a client's work, not on the editor's, is that client's, and wakes the editor
+  (call-with-two-clients
+   (lambda (one two one-runner two-runner)
+     (declare (ignore one one-runner two-runner))
+     (let ((go-on (sb-thread:make-semaphore)) (whose nil) (wakes nil))
+       (do-in-client 1 (lambda ()
+                         (tuatara.runtime:make-guarded-thread
+                          (lambda ()
+                            (sb-thread:wait-on-semaphore go-on :timeout 60)
+                            (setf wakes (functionp (tuatara.command::editor-job-waker)))
+                            (tuatara.defaults::work-later nil "begun on a thread" (constantly nil)
+                                                          (lambda (result)
+                                                            (declare (ignore result))
+                                                            (setf whose (worked-for-now))))))
+                         nil))
+       (work-in-client 2 two)
+       (sb-thread:signal-semaphore go-on)
+       (true (wait-until (lambda () whose) 10))
+       (true wakes)
+       (is eql 1 whose)))))

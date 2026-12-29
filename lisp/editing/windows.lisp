@@ -295,10 +295,10 @@ kept for them and selected."
   (show-help
    (with-output-to-string (out)
      (format out "Where buffers are shown~2%")
-     (format out "Of the rules that fit a buffer the first counts; a buffer no rule fits~%")
-     (format out "is shown in another window (the place :other). Rules are made in the~%")
-     (format-with-keys out "init file with (place-buffers WHICH PLACE ...); \\[describe-function] place-buffers~%")
-     (format out "has the details.~2%")
+     (write-filled out "" "Of the rules that fit a buffer the first counts; a buffer no rule fits is shown in ~
+another window (the place :other). Rules are made in the init file with (place-buffers WHICH PLACE ...); ~
+\\[describe-function] place-buffers has the details.")
+     (terpri out)
      (format out "  ~30a ~10a ~6a ~5a ~a~%" "Buffers" "Place" "Size" "Kept" "Selected")
      (dolist (rule *buffer-places*)
        (format out "  ~30a ~10a ~6a ~5a ~a~%"

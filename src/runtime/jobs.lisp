@@ -21,7 +21,9 @@ BEGUN says whether THREAD began the work, or the job was forgotten first.
 STARTED is the internal real time it began. WAKE, a function of no arguments
 or NIL, wakes the editor for its thread, so that what it has to show shows at
 once. FRAME is the editor's frame it was begun in, where what it says is
-shown, or NIL. PROCESS is the program it runs, if any (JOB-PROGRAM-STARTED).
+shown, or NIL. OF-NO-ONE is true when no command there began it. SECRET is
+true when a secret was at hand as it was started. PROCESS is the program it
+runs, if any (JOB-PROGRAM-STARTED).
 Each kind of job is a structure including this one, and says how it differs
 through generic functions: JOB-PERCENT, JOB-DOING, JOB-DESCRIPTION, JOB-VERB,
 JOB-LEFT-WORDS, JOB-CONSEQUENCE, JOB-STOP, JOB-HOLDS-QUEUE-P,
@@ -37,7 +39,9 @@ whatever it did after setting the job's status.")
   (started (get-internal-real-time) :documentation "The internal real time a job began.")
   (wake nil :documentation "The function a job's thread calls to wake the editor, or NIL.")
   (frame nil :documentation "The editor's frame a job was begun in, where what it says is shown, or NIL.")
+  (of-no-one nil :documentation "True for a job no client's command began, one a tick function did.")
   (process nil :documentation "The program a job runs, ended when it is stopped, or NIL.")
+  (secret nil :documentation "True when a secret was at hand as a job was started (*SECRET-AT-HAND*).")
   (endings '() :documentation "The functions of no arguments called on the editor's thread once a job has been
 taken in, the last given first (WHEN-JOB-TAKEN-IN)."))
 
@@ -139,27 +143,36 @@ JOB-STOPPED when it has been asked to stop. Elsewhere, nothing."
   "The name of the buffer JOB belongs to, for reports."
   (funcall *job-buffer-name* (job-buffer job)))
 
+(defun secret-job-p (job)
+  "True when a secret was at hand as JOB was started (JOB-SECRET), or JOB is for
+a buffer of secret text: what it says of itself may hold some of it, the
+pattern a replacement looks for, the words of a search."
+  (or (job-secret job) (secret-buffer-p (job-buffer job))))
+
 (defun job-secret-p (job)
-  "True when JOB's work holds a secret: one was at hand where it is asked
-\(*SECRET-AT-HAND*), or JOB is for a buffer of secret text."
-  (or *secret-at-hand* (secret-buffer-p (job-buffer job))))
+  "True when JOB's work holds a secret: one is at hand where it is asked
+\(*SECRET-AT-HAND*), or JOB is told as one that does (SECRET-JOB-P)."
+  (or *secret-at-hand* (secret-job-p job)))
 
 (defun condition-words (condition &key headline)
   "CONDITION in words on one line, as an error is said: its report as ONE-LINE
 gives it, each run of spaces its printer laid out one space; a few words of its
 kind when it cannot be printed. That memory ran out is said in those words alone.
-A reader's error says what was wrong, not the stream it read from.
+A reader's error says what was wrong, not the stream it read from. A text held
+by a variable marked secret is left out (SECRETS-HIDDEN).
 With HEADLINE, only its first words, up to its first stop, colon or
 parenthesis, begun in lower case: \"control stack exhausted\"; the rest is
 left as it was written, a name or a character's code (<202E>) among it."
   (let ((words (cl-ppcre:regex-replace-all
                 "  +" (one-line (or (and (heap-exhausted-p condition) "memory ran out")
                                     (ignoring-errors-reported ("printing ~(~a~)" (type-of condition))
-                                      ;; a reader's error without the stream it read: its printed form says nothing
-                                      (if (and (typep condition 'reader-error) (typep condition 'simple-condition))
-                                          (apply #'format nil (simple-condition-format-control condition)
-                                                 (simple-condition-format-arguments condition))
-                                          (princ-to-string condition)))
+                                      ;; hidden before it is put on one line: a secret of several is found no more then
+                                      (secrets-hidden
+                                       ;; a reader's error without the stream it read: its printed form says nothing
+                                       (if (and (typep condition 'reader-error) (typep condition 'simple-condition))
+                                           (apply #'format nil (simple-condition-format-control condition)
+                                                  (simple-condition-format-arguments condition))
+                                           (princ-to-string condition))))
                                     (string-downcase (type-of condition))))
                 " ")))
     (if headline
@@ -181,6 +194,9 @@ left as it was written, a name or a character's code (<202E>) among it."
 Replacing, Working out the agenda. Its state in the list of jobs, and its
 stop question, are made of it."))
 
+(defparameter *secret-job-words* "Work on secret text"
+  "What a job on secret text is told as, in the list of jobs.")
+
 (defgeneric job-state-words (job)
   (:documentation "How far JOB has got, for the list of jobs: what it does and
 the per cent, Sorting 42%, or what it does alone when it cannot tell.")
@@ -199,12 +215,25 @@ standard, finish and what it is doing (finish comparing with git).")
   (:documentation "What stopping JOB leaves, for when it has stopped, as Stopped: WORDS.")
   (:method ((job job)) "nothing was changed"))
 
+(defun job-told (job)
+  "What JOB does, in full, for the list of jobs and the reports
+\(JOB-DESCRIPTION), a text held by a variable marked secret left out
+\(SECRETS-HIDDEN); of one on secret text (SECRET-JOB-P), that alone."
+  (if (secret-job-p job) *secret-job-words* (secrets-hidden (job-description job))))
+
+(defun job-state-told (job)
+  "How far JOB has got, for the list of jobs (JOB-STATE-WORDS), its words left
+out as JOB-TOLD leaves them out."
+  (if (secret-job-p job)
+      (format nil "Working~@[ ~d%~]" (job-percent job))
+      (secrets-hidden (job-state-words job))))
+
 (defmacro define-job-words (class &key (doing nil doing-p) (description nil description-p) (verb nil verb-p)
                                         (left-words nil left-words-p) (at-exit nil at-exit-p))
   "Say how the jobs of CLASS are told of, each a form evaluated with JOB bound
 to the job (a string, most often): DOING (JOB-DOING), DESCRIPTION
 \(JOB-DESCRIPTION), VERB (JOB-VERB), LEFT-WORDS (JOB-LEFT-WORDS); AT-EXIT
-\(JOB-AT-EXIT), :STOP, :QUIET or :WAIT. Those not given are as for any job.
+\(JOB-AT-EXIT), one of *KINDS-AT-EXIT*. Those not given are as for any job.
 JOB is the symbol of that name where the forms are written."
   (let ((job (intern "JOB" *package*)))
     `(progn
@@ -280,11 +309,26 @@ for work the mode line shows in words of its own (a save).")
 
 (defgeneric job-at-exit (job)
   (:documentation "What is done to JOB, running, when its buffer is killed or
-the editor left. :STOP stops it, after asking. :QUIET stops it without asking,
-for work that only shows something and is quick to do again (a sum, a count of
-words, an agenda worked out, a calendar's marks). :WAIT waits for it to end,
-after asking (a save, which stopping would leave not done).")
+the editor left, one of the kinds of *KINDS-AT-EXIT*. :STOP stops it, after asking.
+:QUIET stops it without asking, for work that only shows something and is quick
+to do again (a sum, a count of words, an agenda worked out, a calendar's marks).
+:WAIT waits for it to end, after asking (a save, which stopping would leave not
+done). :FINISH stops it, after asking, and leaving the editor then waits for it to
+end: for work that writes down as it ends how far it came (a report, filed as not
+finished).")
   (:method ((job job)) :stop))
+
+(defparameter *kinds-at-exit* '((:stop :asks :stops) (:quiet :stops) (:wait :asks :waits)
+                                (:finish :asks :stops :finishes))
+  "The kinds of JOB-AT-EXIT, each with what it means: :ASKS, it is asked about
+first; :STOPS, it is told to stop; :WAITS, it is waited for before the buffer or
+the editor goes; :FINISHES, once told to stop it is waited for before the editor
+goes.")
+
+(defun job-at-exit-p (job meaning)
+  "True when MEANING, :ASKS, :STOPS, :WAITS or :FINISHES, holds of JOB as its buffer is
+killed or the editor left (*KINDS-AT-EXIT*)."
+  (and (member meaning (rest (assoc (job-at-exit job) *kinds-at-exit*))) t))
 
 (defgeneric job-guarded-spans (job)
   (:documentation "The stretches of JOB's buffer whose change while JOB runs
@@ -397,20 +441,25 @@ below END would spoil (SPAN-TOUCHED-P), or NIL. O(spans)."
 
 (defun report-job (job event &optional details)
   "Report in the debug log that JOB, what it does and the buffer it is in, has
-reached EVENT (started, ended), DETAILS, a string or NIL, said after it."
-  (debug-report :job "~a in ~a ~a~@[: ~a~]" (job-description job) (job-buffer-name job) event details))
+reached EVENT (started, ended), DETAILS, a string or NIL, said after it, its
+length alone when JOB's work holds a secret (JOB-SECRET-P)."
+  (let ((*secret-at-hand* (job-secret-p job)))
+    (debug-report :job "~a in ~a ~a~@[: ~a~]"
+                  (safe-to-report (if *secret-at-hand* (format nil "a ~(~a~)" (type-of job)) (job-told job)))
+                  (job-buffer-name job) (safe-to-report event) details)))
 
 (defun report-job-ended (job)
   "Report in the debug log that JOB has ended, how, and why when it failed."
-  (report-job job "ended" (format nil "~(~a~)~@[, ~a~]" (job-status job)
-                                  (and (eq (job-status job) :failed) (job-error job)))))
+  ;; the job's error is in FAILURE-WORDS' words, taken with the job's secret at hand
+  (report-job job (format nil "ended: ~(~a~)~@[, ~a~]" (job-status job)
+                          (and (eq (job-status job) :failed) (job-error job)))))
 
 ;;; Running
 
 (defun job-wake-editor (job)
   "Wake the editor for JOB's thread, when JOB has a way to."
   (let ((wake (job-wake job)))
-    (when wake (ignoring-errors-reported ("waking the editor for ~a" (job-description job)) (funcall wake)))))
+    (when wake (ignoring-errors-reported ("waking the editor for ~a" (job-told job)) (funcall wake)))))
 
 (defun start-background-result (function name wake &optional cancel)
   "Call FUNCTION on a thread of its own named NAME, and return a cell whose car
@@ -488,6 +537,7 @@ that never looks, and background work (CALL-AS-LONG-WORK). WITH, a list, are
 jobs the same work is for, with JOB's cancel (JOB-CANCEL): kept in *JOBS* and
 on JOB's thread too, one WORK leaves running ends as JOB does. Returns JOB."
   (dolist (job (cons job with))
+    (setf (job-secret job) *secret-at-hand*)
     (host-job-started *host* job)
     (remember-job job)
     (report-job job "started" details))
@@ -509,7 +559,7 @@ on JOB's thread too, one WORK leaves running ends as JOB does. Returns JOB."
                     (dolist (job with) (sb-ext:compare-and-swap (job-begun job) nil :begun))
                     (handler-case
                         (progn
-                          (reporting-errors ("~a in ~a" (job-description job) (job-buffer-name job))
+                          (reporting-errors ("~a in ~a" (job-told job) (job-buffer-name job))
                             ;; M-x stop-job reaches into a call that never looks (STOP-WORK)
                             (call-as-long-work
                              (lambda ()
@@ -528,7 +578,7 @@ on JOB's thread too, one WORK leaves running ends as JOB does. Returns JOB."
                (dolist (job (append with (list job)))
                  (sb-ext:compare-and-swap (job-begun job) :begun :ended))
                (job-wake-editor job))))
-    (handling-errors-reported ("starting a thread for ~a" (job-description job))
+    (handling-errors-reported ("starting a thread for ~a" (job-told job))
         (let ((thread (make-guarded-thread #'run :name name)))
           (dolist (job (cons job with)) (setf (job-thread job) thread)))
       ;; no thread to be had (too many, no memory): the job ends at once, failed
@@ -553,21 +603,25 @@ on JOB's thread too, one WORK leaves running ends as JOB does. Returns JOB."
   "Call the functions waiting for JOB to end (WHEN-JOB-TAKEN-IN), each once,
 the one given last first. An error in one is said where it is seen
 \(HOST-SAY-PROBLEM), each time, and reported in the debug log with the calls
-under way; the others are still called. Called on the editor's thread."
+under way; the others are still called. Called on the editor's thread, where
+JOB belongs in the editor (HOST-TAKE-IN-JOB)."
   ;; the work has returned or never began: what it did is seen whole from here
   (published (job-begun job))
-  (loop for ending = (pop (job-endings job))
-        while ending
-        ;; what each lets go of is let go of, whatever becomes of the others
-        do (let ((*secret-at-hand* (or *secret-at-hand* (job-secret-p job))))
-             (handling-errors-reported ("~a, once taken in" (job-description job))
-                 (funcall ending)
-               (error (condition)
-                 (unless (typep condition 'quit)
-                   (host-say-problem *host* (if (typep condition 'refusal)
-                                                (failure-words condition :said t)
-                                                (format nil "Error after ~a: ~a" (job-description job)
-                                                        (failure-words condition :said t))))))))))
+  (flet ((end-all ()
+           (loop for ending = (pop (job-endings job))
+                 while ending
+                 ;; what each lets go of is let go of, whatever becomes of the others
+                 do (let ((*secret-at-hand* (or *secret-at-hand* (job-secret-p job))))
+                      (handling-errors-reported ("~a, once taken in" (job-told job))
+                          (funcall ending)
+                        (error (condition)
+                          (unless (typep condition 'quit)
+                            (host-say-problem *host* (if (typep condition 'refusal)
+                                                         (failure-words condition :said t)
+                                                         (format nil "Error after ~a: ~a" (job-told job)
+                                                                 (failure-words condition :said t)))))))))))
+    (when (job-endings job)
+      (host-take-in-job *host* job #'end-all))))
 
 (defvar *forgotten-jobs* '()
   "Jobs whose work has not yet returned, forgotten (FORGET-JOB) or taken in
@@ -643,4 +697,4 @@ editor's thread. Complexity: O(jobs)."
 seconds; true when it ended, else it is reported left to end on its own."
   (job-stop job)
   (or (join-within (job-thread job))
-      (progn (left-running (job-thread job) (job-description job)) nil)))
+      (progn (left-running (job-thread job) (job-told job)) nil)))

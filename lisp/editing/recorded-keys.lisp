@@ -79,7 +79,7 @@ recording of no keys leaves the keys recorded before as they were."
               (setf *last-recorded-keys* events
                     *last-recorded-keys-name* nil)
               (message "Recorded ~:d key~:p: ~a" (length events)
-                       (tuatara.display:shorten-string (recorded-keys-text events) 40)))))))
+                       (tuatara.display:shorten-told (recorded-keys-text events) 40)))))))
 
 (defun play-count ()
   "How many times the command running now plays recorded keys: its prefix
@@ -226,7 +226,8 @@ number or another thing than that symbol (-5, 1e3), or a name of Lisp's own
 \(t, nil, pi)."
   (let ((name (string-trim " "
                            (read-string (if default
-                                            (format nil "~a (default ~(~a~)): " prompt default)
+                                            (format nil "~a (default ~(~a~)): " prompt
+                                                    (tuatara.display:shorten-told (symbol-name default) 40))
                                             (format nil "~a: " prompt))))))
     (cond ((and (zerop (length name)) default) default)
           ((not (recorded-keys-name-p name))

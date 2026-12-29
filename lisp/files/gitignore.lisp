@@ -46,7 +46,7 @@ A * after a backslash is left as it is."
                         (write-char (char glob (1+ i)) out)
                         (incf i 2))
                        ((char= char #\*)
-                        (let* ((end (or (position #\* glob :start i :test-not #'char=) length))
+                        (let* ((end (or (position-if-not (lambda (c) (char= c #\*)) glob :start i) length))
                                (whole (and (or (zerop i) (char= (char glob (1- i)) #\/))
                                            (or (= end length) (char= (char glob end) #\/)))))
                           (if (and (> (- end i) 1) (not whole))

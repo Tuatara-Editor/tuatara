@@ -85,3 +85,8 @@ org-agenda-later org-agenda-deadlines a command against one kind of lines
 git-log-all git-show-refs a log of everything against the list of references
 import-on-server gpg-keys-import importing on a server against into the local keyring
 anchor-position anchor-move a position read against a position set
+docx-import-relations-of office-relations-part one gives the part a relations part belongs to, the other a part's relations part: each the inverse of the other
+odf-read-changes odf-text-changes one reads a text's changes as records, the other lists them with their words
+minibuffer-word-start minibuffer-word-end the two directions of a word move in the minibuffer's text
+poll-fd wait-for-fds one open file with any events, without garbage, against a list of them waited on for reading
+found-lines-cut found-lines-note the facts of a search of files as sentences above its list against a few words in its question

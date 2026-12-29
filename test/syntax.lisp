@@ -228,8 +228,10 @@ the parser. Release them with RELEASE-PARSE."
                     query tree rope 0 (length text))
                    (nreverse found))))
         (release-parse tree parser))))
-  ;; block comments ended by ||#, and nil for an empty lambda list
-  (dolist (text '("#|| a ||# (foo)" "(lambda nil 1)" "(defun f nil 1)"))
+  ;; block comments ended by ||#, nil for an empty lambda list, and the type of what a loop adds up
+  (dolist (text '("#|| a ||# (foo)" "(lambda nil 1)" "(defun f nil 1)" "(loop while x sum (pop x) of-type fixnum)"
+                  "(loop for i in x maximize i into most of-type fixnum finally (return most))"
+                  "(loop for i in x count i of-type fixnum when (= i 1) collect i into ones)"))
     (multiple-value-bind (tree rope parser) (parse-string "commonlisp" text)
       (declare (ignore rope))
       (false (tree-holds-error-p tree))
@@ -591,7 +593,10 @@ as JSON; the buffer is killed afterwards."
                    (dotimes (i 1500) (write-string sample s)))))
          (buffer (tuatara.buffer:make-buffer "*syntax-large*" :text text))
          (woken 0)
-         (tuatara.runtime:*host* (make-answering-host 'tuatara.runtime:host-wake (lambda () (incf woken)))))
+         (tuatara.runtime:*host* (make-answering-host 'tuatara.runtime:host-wake
+                                                      (lambda (shown ranges)
+                                                        (declare (ignore ranges))
+                                                        (when (equal shown (list buffer)) (incf woken))))))
     (unwind-protect
          (let* ((start (thread-cpu-time))
                 (syntax (tuatara.syntax:attach-syntax buffer (tuatara.syntax:find-grammar "rust"))))
@@ -1853,3 +1858,26 @@ has, ended after."
                                                                   nil))
     (unwind-protect (is eql (floor memory 1024) (tuatara.program::memory-kb))
       (sb-int:unencapsulate 'tuatara.program::memory-limit-kb 'none))))
+
+(define-test (syntax colours-of-a-part-of-very-many-pieces)
+  ;; as many pieces as the part is long, more than a function takes on a thread's stack: put together in order
+  (let ((pieces 0))
+    (sb-int:encapsulate 'tuatara.syntax::layers-highlights 'made-up
+                        (lambda (function resolve layers rope start end depth)
+                          (declare (ignore function resolve layers rope end depth))
+                          (incf pieces)
+                          (values (list (list start) (and (= start 8) (list :other))) (/= start 12))))
+    (unwind-protect
+         (destructuring-bind (colours settled)
+             (sb-thread:join-thread
+              (sb-thread:make-thread
+               (lambda ()
+                 (let ((tuatara.syntax::*later-colours-stretch* 1))
+                   (handler-case (multiple-value-list
+                                  (tuatara.syntax::layers-by-pieces nil '(:one :two) nil 0 1600000))
+                     (storage-condition () (list :too-deep nil)))))))
+           (is = 400000 pieces)
+           (false settled)
+           (true (and (consp colours) (equal '(0 4 8 12) (subseq (first colours) 0 4))))
+           (is equal '(400000 1) (and (consp colours) (mapcar #'length colours))))
+      (sb-int:unencapsulate 'tuatara.syntax::layers-highlights 'made-up))))

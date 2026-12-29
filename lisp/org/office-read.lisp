@@ -28,6 +28,10 @@
   "The most cells of an Excel workbook read as text, all its sheets together:
 the cells past them are left out, and the note says where it stopped.")
 
+(defparameter *sheet-cover-work* 2000000
+  "The most rows and cells gone through for the merged cells of a sheet of an Excel
+workbook, whose file may name any number of them, one over another.")
+
 (defparameter *sheet-most-columns* 16384
   "The most columns a sheet has, as Excel and LibreOffice count them (A to XFD):
 a column past them is none.")
@@ -208,19 +212,24 @@ from 1 and both marked; those past *SHEET-MOST-COLUMNS* are none."
     (when (< start end)
       (fill (sheet-cells-hidden-columns cells) 1 :start start :end end))))
 
-(defun sheet-add-cell (cells row column value &key hidden formula comment)
-  "Add to CELLS the cell in COLUMN of ROW, HIDDEN when the row is hidden: its
-VALUE, its FORMULA and the COMMENT on it, text no longer than
-*OFFICE-VALUE-LENGTH-LIMIT* characters or NIL, the VALUE kept from markup here
-\(ORG-SAFE-LINE), the FORMULA and the COMMENT already so; their length as the
-note shows it taken from the room left for it (OFFICE-SPEND). True when it was
-added; NIL when CELLS holds as many as it may, the first cell's place so
-refused kept as where they stop."
+(defun sheet-covered-value (value)
+  "VALUE, that of a cell as the note has it, when a merged cell covers it, so that no
+page shows it: [hidden: VALUE]."
+  (office-marked-text value '(:hidden)))
+
+(defun sheet-add-cell (cells row column value &key hidden covered formula comment)
+  "Add to CELLS the cell in COLUMN of ROW, HIDDEN when the row is hidden, COVERED
+when a merged cell lies over it (SHEET-COVERED-VALUE): its VALUE, its FORMULA
+and the COMMENT on it, text no longer than *OFFICE-VALUE-LENGTH-LIMIT*
+characters or NIL, the VALUE kept from markup here (ORG-SAFE-LINE), the FORMULA
+and the COMMENT already so; their length as the note shows it taken from the
+room left for it (OFFICE-SPEND). True when it was added; NIL when CELLS holds as
+many as it may, the first cell's place so refused kept as where they stop."
   (when (>= (sheet-cells-count cells) (sheet-cells-left cells))
     (unless (sheet-cells-cut cells)
       (setf (sheet-cells-cut cells) (sheet-place column row)))
     (return-from sheet-add-cell nil))
-  (let ((value (org-safe-line value)))
+  (let ((value (if covered (sheet-covered-value (org-safe-line value)) (org-safe-line value))))
     (office-spend (+ (length value) (length formula) (length comment)))
     (incf (sheet-cells-count cells))
     (let ((last (first (sheet-cells-rows cells))))
@@ -232,6 +241,46 @@ refused kept as where they stop."
   (when comment
     (push (cons (sheet-place column row) comment) (sheet-cells-comments cells)))
   t)
+
+(defun sheet-merged-ranges (tree)
+  "The merged cells of TREE, a workbook's sheet, each (COLUMN ROW LAST-COLUMN LAST-ROW),
+those that name no range of a sheet left out."
+  (loop for merged in (xml-find-all tree "mergeCell" :local t)
+        for range = (or (xml-attribute merged "ref") "")
+        for colon = (position #\: range)
+        for from = (and colon (multiple-value-list (sheet-cell-place (subseq range 0 colon))))
+        for to = (and colon (multiple-value-list (sheet-cell-place (subseq range (1+ colon)))))
+        when (and (first from) (first to) (every #'<= from to))
+          collect (append from to)))
+
+(defun sheet-cover-cells (cells ranges)
+  "Mark the values of the cells of CELLS that RANGES, merged cells
+\(SHEET-MERGED-RANGES), cover, all but the first of each, as SHEET-COVERED-VALUE has them.
+Returns how many of RANGES were not looked at, past *SHEET-COVER-WORK*. Complexity:
+O(cells log cells), and O(log cells) for each range beside the rows and cells in it."
+  (let ((rows (sort (map 'vector (lambda (row) (cons (first row) (sort (coerce (third row) 'vector) #'< :key #'car)))
+                         (sheet-cells-rows cells))
+                    #'< :key #'car))
+        (marked (make-hash-table :test 'eq)) (work *sheet-cover-work*))
+    (loop for ((left top right bottom) . more) on (and (plusp (length rows)) ranges)
+          do (loop for i from (tuatara.runtime:bisect (i 0 (length rows)) (< (car (svref rows i)) top))
+                     below (length rows)
+                   for (number . row) = (svref rows i)
+                   while (<= number bottom)
+                   do (decf work)
+                      (loop for k from (tuatara.runtime:bisect (k 0 (length row)) (< (car (svref row k)) left))
+                              below (length row)
+                            for cell = (svref row k)
+                            while (<= (car cell) right)
+                            do (decf work)
+                               (unless (or (and (= number top) (= (car cell) left)) (gethash cell marked)
+                                           (string= (cdr cell) ""))
+                                 (setf (gethash cell marked) t
+                                       (cdr cell) (sheet-covered-value (cdr cell)))
+                                 (office-spend (length "[hidden: ]")))))
+             (decf work)
+             (when (minusp work) (return (length more)))
+          finally (return 0))))
 
 (defun sheet-add-comment (cells place text)
   "Add to CELLS the comment TEXT on the cell at PLACE (B12), both already as
@@ -284,7 +333,8 @@ relations name for comments and for threaded comments, with who wrote each
 does: values as SHEET-CELL-VALUE gives them from STRINGS, STYLES and
 DATE1904, formulas as written, at most LEFT cells, each no longer than
 *OFFICE-VALUE-LENGTH-LIMIT* characters; then COMMENTS, the comments on its
-cells (SHEET-COMMENTS). Returns how many cells were written."
+cells (SHEET-COMMENTS). What merged cells cover is marked (SHEET-COVER-CELLS).
+Returns how many cells were written."
   (let ((cells (make-sheet-cells left))
         (masters (make-hash-table :test 'equal))
         (row-at 0))
@@ -310,7 +360,11 @@ cells (SHEET-COMMENTS). Returns how many cells were written."
                          (not (sheet-add-cell cells number column value :hidden hidden :formula text)))
                 (return-from rows)))))))
     (loop for (place . text) in comments do (sheet-add-comment cells place text))
-    (sheet-cells-write cells out)))
+    (let ((unread (sheet-cover-cells cells (sheet-merged-ranges tree))))
+      (prog1 (sheet-cells-write cells out)
+        (when (plusp unread)
+          (format out "~:d more merged cell~:p not looked at: what they cover is not marked hidden above.~%~%"
+                  unread))))))
 
 (defun sheet-formula-text (formula masters place)
   "The text of FORMULA, the f element of the cell at PLACE, as the note lists
@@ -706,9 +760,12 @@ a shape within it left out; NIL for none."
 
 (defun slide-cell-text (cell)
   "The text of CELL, a cell of a table on a slide, on one line as an Org table
-holds it, its length taken from the room left for the note (OFFICE-VALUE)."
-  (office-line (format nil "~{~a~^ ~}" (mapcar (lambda (p) (string-trim " " (slide-paragraph-text p)))
-                                               (slide-shown cell "p")))))
+holds it, its length taken from the room left for the note (OFFICE-VALUE); as
+hidden when a merged cell covers it."
+  (office-marked-text (office-line (format nil "~{~a~^ ~}"
+                                           (mapcar (lambda (p) (string-trim " " (slide-paragraph-text p)))
+                                                   (slide-shown cell "p"))))
+                      (and (or (xml-flag-p cell "hMerge") (xml-flag-p cell "vMerge")) '(:hidden))))
 
 (defun slide-placeholder (shape)
   "The kind of placeholder SHAPE of a slide is (title, ctrTitle, body), or NIL
@@ -757,7 +814,7 @@ when it writes anything; then COMMENTS, the reviewers' comments on it, each
 (defun slide-described (names)
   "The title and the words that describe a shape or a picture of a slide, of NAMES,
 its cNvPr or NIL; NIL for none."
-  (and names (office-described (xml-attribute names "title") (xml-attribute names "descr"))))
+  (and names (office-described (list (xml-attribute names "title") (xml-attribute names "descr")))))
 
 (defun slide-write-shapes (tree out &key notes relations)
   "Write to OUT the text of the shapes of TREE, a slide or its notes, in

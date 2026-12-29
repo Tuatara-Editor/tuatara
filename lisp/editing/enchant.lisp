@@ -39,7 +39,8 @@ words asked about: :RIGHT, :WRONG, or :ASKED while the answer is on its way.")
   "True while the speller has been given SPELLING-DRAIN to run.")
 
 (defvar *spelling-wanted-lock* (sb-thread:make-mutex :name "spelling wanted")
-  "Held while *SPELLING-WANTED* and *SPELLING-DRAINING* are read or changed.")
+  "Held while *SPELLING-WANTED*, *SPELLING-WAITING* and *SPELLING-DRAINING* are
+read or changed.")
 
 (defun speller-mailbox ()
   "The speller thread's mailbox, the thread started the first time."
@@ -59,7 +60,7 @@ words asked about: :RIGHT, :WRONG, or :ASKED while the answer is on its way.")
                                         (error (e)
                                           (tuatara.runtime:debug-report :spelling "~a"
                                                                         (tuatara.runtime:failure-words e)))))))
-                            :name "tuatara speller")
+                            :name "tuatara speller" :kept t)
                            mailbox)))))))
 
 (defun speller-run (function)
@@ -172,12 +173,6 @@ WORD as right, else :WRONG; :RIGHT when none of them has a dictionary."
 taken as right: what a window was found to show spelt wrong before a change
 of it may differ.")
 
-(defun spelling-answered ()
-  "Have the editor redraw with the answers."
-  (sb-ext:atomic-incf (car *spelling-generation*))
-  (ignoring-errors-reported ("waking the editor for the spelling")
-    (tuatara.runtime:host-wake tuatara.runtime:*host*)))
-
 (defun spelling-known (languages word &optional buffer)
   "What is known of WORD's spelling in LANGUAGES, among the answers kept for
 BUFFER's words (SPELLING-TABLE): :RIGHT, :WRONG, or NIL while it has not been
@@ -200,18 +195,35 @@ again: the words on the screen are answered first, however fast it moves.")
 TABLE SECRET . WORDS), SECRET true for words of a text kept secret; taken
 newest first by SPELLING-DRAIN.")
 
+(defvar *spelling-waiting* '()
+  "The buffers showing words that had no answer when they were last shown,
+since the editor was last woken with answers (SPELLING-ANSWERED). While there
+are any, SPELLING-DRAIN runs or is about to.")
+
+(defun spelling-answered (buffers)
+  "On the speller thread: have the editor show the answers in BUFFERS, those
+whose words waited for some."
+  (sb-ext:atomic-incf (car *spelling-generation*))
+  (when buffers
+    (ignoring-errors-reported ("waking the editor for the spelling")
+      (tuatara.runtime:host-wake tuatara.runtime:*host* buffers))))
+
 (defun spelling-drain ()
   "On the speller thread: answer the lots of words waiting, the newest first,
-the editor woken after each, until none is left. A lot whose words cannot be
-answered (the speller failing) has them taken as right, so that they are not
-asked again and again, and the words after it are still answered. Ended
-another way, the words of the lot in hand are left unasked, to be asked again
-when they are shown."
+the editor woken after each for the buffers with words waiting, until none is
+left. A buffer waiting for a later lot asks again as it is shown. A lot whose
+words cannot be answered (the speller failing) has them taken as right, so
+that they are not asked again and again, and the words after it are still
+answered. Ended another way, the words of the lot in hand are left unasked, to
+be asked again when they are shown."
   (let ((done nil) (lot nil))
     (unwind-protect
          (loop
            (setf lot (sb-thread:with-mutex (*spelling-wanted-lock*)
-                       (or (pop *spelling-wanted*) (progn (setf *spelling-draining* nil) nil))))
+                       ;; a buffer that came to wait as the last lot was answered: once more round, for it alone
+                       (or (pop *spelling-wanted*)
+                           (and *spelling-waiting* (list '() nil nil))
+                           (progn (setf *spelling-draining* nil) nil))))
            (unless lot (setf done t) (return))
            (destructuring-bind (languages table secret . words) lot
              (handler-case
@@ -222,7 +234,7 @@ when they are shown."
                    (tuatara.runtime:debug-report :spelling "~a" (tuatara.runtime:failure-words e)))
                  (dolist (w words) (when (eq (gethash w table) :asked) (setf (gethash w table) :right))))))
            (setf lot nil)
-           (spelling-answered))
+           (spelling-answered (sb-thread:with-mutex (*spelling-wanted-lock*) (shiftf *spelling-waiting* '()))))
       ;; ended any other way: the words in hand left unasked, and the next asked about start it again
       (unless done
         (when lot
@@ -233,9 +245,10 @@ when they are shown."
 (defun spelling-ask (languages words &optional buffer)
   "Have WORDS checked in LANGUAGES on the speller thread, those not yet asked
 about among the answers kept for BUFFER's words (SPELLING-TABLE); when they
-are answered the editor redraws (SPELLING-ANSWERED).
-The newest asked are answered first (*SPELLING-BACKLOG*). Returns true when
-some were asked about; nothing is asked, or marked as asked, without enchant."
+are answered, also those asked about for another buffer, the frames showing
+BUFFER are drawn again (SPELLING-ANSWERED). The newest asked are answered
+first (*SPELLING-BACKLOG*). Returns true when some were asked about; nothing
+is asked, or marked as asked, without enchant."
   (let ((table (and (enchant-p) (spelling-table languages buffer))))
     (when (and table (> (hash-table-count table) *spelling-answers-limit*)) (clrhash table))
     (let ((new '()))
@@ -244,10 +257,11 @@ some were asked about; nothing is asked, or marked as asked, without enchant."
           (unless (gethash w table)
             (setf (gethash w table) :asked)
             (push w new))))
-      (when new
+      (when (and table words (or new buffer))
         (let ((start nil))
           (sb-thread:with-mutex (*spelling-wanted-lock*)
-            (push (list* languages table *secret-at-hand* new) *spelling-wanted*)
+            (when buffer (pushnew buffer *spelling-waiting*))
+            (when new (push (list* languages table *secret-at-hand* new) *spelling-wanted*))
             ;; the oldest lots over the backlog: dropped, their words to be asked again when shown
             (let ((old (nthcdr *spelling-backlog* *spelling-wanted*)))
               (when old
@@ -256,7 +270,7 @@ some were asked about; nothing is asked, or marked as asked, without enchant."
                       do (dolist (w old-words) (when (eq (gethash w old-table) :asked) (remhash w old-table))))))
             (unless *spelling-draining* (setf *spelling-draining* t start t)))
           (when start (speller-run #'spelling-drain)))
-        t))))
+        (and new t)))))
 
 (defun spelling-suggest (languages word)
   "Suggestions for WORD from LANGUAGES' dictionaries, worked out on the
@@ -289,7 +303,9 @@ among them (SPELLING-TABLE)."
         (let ((own (tuatara.buffer:buffer-local b :spelling-answers)))
           (when own (mark own))))))
   (setf (gethash word (spelling-table languages buffer)) :right)
-  (spelling-answered)
+  (sb-ext:atomic-incf (car *spelling-generation*))
+  ;; the word may be shown in any buffer
+  (incf *display-generation*)
   (speller-run (lambda ()
                  (if session
                      (dolist (l languages)

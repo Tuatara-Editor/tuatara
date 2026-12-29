@@ -2,7 +2,7 @@
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
 ;;;; The names Lisp typed here can use, completed from a list beside the cursor
-;;;; as Emacs completes Elisp's (completion-at-point, shown as Corfu shows it):
+;;;; (completion at point):
 ;;;; after an open bracket or #' the operators; elsewhere the variables,
 ;;;; operators and classes; after a colon the keywords; after a package's name
 ;;;; and a colon that package's names. Beside each name what it is, and beside
@@ -87,9 +87,9 @@ class; an empty string for none of them."
   "VALUE printed readably and short: a string's first 60 characters, other
 things cut to a line of 60."
   (let ((*print-length* 8) (*print-level* 3) (*print-circle* t))
-    (tuatara.display:shorten-string (printed-value (if (stringp value) (tuatara.display:shorten-string value 60) value)
-                                                   61)
-                                    60 :one-line t)))
+    (tuatara.display:shorten-told (printed-value (if (stringp value) (tuatara.display:shorten-told value 60) value)
+                                                 :most 61 :told t)
+                                  60)))
 
 (defun lisp-name-documentation (symbol)
   "What the box beside the list of completions shows of SYMBOL: an operator's
@@ -104,7 +104,7 @@ documentation."
            (format-with-keys nil "~a~2%~a" (or (lisp-signature symbol) (lisp-name-text symbol)) (doc 'function)))
           ((boundp symbol)
            (format-with-keys nil "~a = ~a~2%~a" (lisp-name-text symbol)
-                             (lisp-completion-value-preview (symbol-value symbol)) (doc 'variable)))
+                             (variable-value-words symbol #'lisp-completion-value-preview) (doc 'variable)))
           ((find-class symbol nil)
            (format-with-keys nil "~a, a class~2%~a" (lisp-name-text symbol) (doc 'type)))
           (t (lisp-name-text symbol)))))

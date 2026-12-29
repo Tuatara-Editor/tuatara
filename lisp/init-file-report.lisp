@@ -94,7 +94,7 @@ and its mode, then the command that gives leave. Nothing is run."
   (multiple-value-bind (path stamp) (unreadable-part (tuatara.io:native file))
     (if (null stamp)
         (list (format nil "Look at who owns ~a and the directories it is in, and its mode." (report-words path)))
-        (let* ((directory (= (logand (tuatara.io:stamp-mode stamp) #o170000) #o040000))
+        (let* ((directory (eq (tuatara.io:stamp-kind stamp) :directory))
                (uid (tuatara.io:stamp-uid stamp))
                (mine (= uid (sb-posix:getuid)))
                (wanted (if directory #o100 #o400))
@@ -286,13 +286,30 @@ once, when the start has shown all it shows."
   (show-init-file-report)
   nil)
 
+(defun make-init-file-report ()
+  "Make the report of what went wrong with the init file (INIT-FILE-REPORT) anew."
+  (setf *init-file-report* (ignoring-errors-reported ("telling what went wrong with the init file")
+                             (init-file-report))))
+
+(defun renew-init-file-report ()
+  "Make the report of what went wrong with the init file again, when there is one,
+as something of it is mended: what is still to be shown, and the buffer that
+shows it, which says so when nothing is wrong any more."
+  (when *init-file-report*
+    (make-init-file-report)
+    (unless *init-file-report* (setf *init-file-report-due* nil))
+    (let ((buffer (tuatara.buffer:find-buffer "*Init file*")))
+      (when (and buffer (tuatara.buffer:buffer-local buffer :tells-of-init-file))
+        (render-pieces buffer (or *init-file-report*
+                                  (list (format nil "What went wrong with your init file is mended: the packages it ~
+                                                     names have loaded.~%")))
+                       :keys t)))))
+
 (defun prepare-init-file-report (editor)
   "Make the report of what went wrong with the init file, now read, and have it
 shown once EDITOR has shown what it starts with; a daemon shows it to the first
 client that comes (START-CLIENT)."
-  (setf *init-file-report* (ignoring-errors-reported ("telling what went wrong with the init file")
-                             (init-file-report))
-        *init-file-report-due* (and *init-file-report* t)
+  (setf *init-file-report-due* (and (make-init-file-report) t)
         *tick-functions* (remove 'init-file-report-tick *tick-functions*))
   (when (and *init-file-report-due* (null (editor-idle-frontend editor)))
     ;; last, after the session's windows are laid out

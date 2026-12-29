@@ -28,15 +28,15 @@ descriptions.")
            #:frontend-begin-frame #:frontend-put-row #:frontend-set-cursor #:frontend-end-frame
            #:image #:image-p #:make-image #:image-width #:image-height #:image-fit-scale #:image-channels #:image-pixels
            #:image-id
-           #:clipboard-kept #:clipboard-kept-p #:make-clipboard-kept #:clipboard-kept-text #:clipboard-kept-known
-           #:clipboard-kept-reads #:clipboard-kept-ended #:clipboard-kept-lock #:clipboard-kept-wake
-           #:clipboard-read-begun #:clipboard-read-done #:clipboard-kept-end
+           #:clipboard-kept #:make-clipboard-kept #:clipboard-read-begun #:clipboard-read-done #:clipboard-kept-end
+           #:clipboard-kept-wake #:clipboard-kept-settled-p #:clipboard-kept-value
+           #:clipboard-write-begun #:clipboard-write-done
            #:frontend-primary-selection #:frontend-set-primary-selection #:frontend-images-p #:frontend-reorders-text-p
            #:frontend-cell-pixels #:frontend-put-image #:*kitty-marks* #:+kitty-placeholder+
            ;; frontends in another process (src/frontend/remote.lisp)
            #:remote-frontend #:make-remote-frontend #:remote-client #:make-remote-client #:run-remote-client
            #:remote-refused #:remote-refused-words #:remote-refused-other #:malformed-message #:malformed-message-reason
-           #:message-timeout
+           #:message-timeout #:await-frame #:*frame-seconds*
            #:remote-request #:remote-exit-code #:remote-exit-words #:refuse-connection #:shut-and-close #:shown-words
            #:request #:make-request #:request-p #:request-directory #:request-terminal #:request-environment
            #:request-files #:request-safe #:request-hex #:request-standard-input #:request-diff #:request-merge

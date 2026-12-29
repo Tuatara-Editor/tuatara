@@ -472,8 +472,9 @@ called =*xref*=, and ~RET~ on one goes there. ~M-,~ or ~C-c D~
 further back. ~C-M-,~ (=xref-go-forward=) goes forward again.
 
 In Lisp files this works with no setup, because the running Lisp knows its own
-definitions. For other languages it needs a language server, as the next section
-describes.
+definitions. A long file is looked through in the background: the echo area says
+so, ~C-g~ stops it, and keys you type meanwhile are done after it. For other
+languages it needs a language server, as the next section describes.
 
 With a server, you can also ask more of the project:
 
@@ -657,20 +658,48 @@ A /formatter/ is a program that sets code out as the language's community has
 agreed, so that every file of a project looks alike and a change shows only
 what changed. ~C-c f~ (=format-buffer=) runs the language's formatter in the
 background. It is shut in the sandbox, which lets it read the project and change
-nothing else. It runs from the project's directory, so a settings file of the
-formatter's own is found. A file with no project around it, lying directly in
-your home directory, is formatted from its text alone: the home directory is
-never shown to it. If no formatter is installed the language server lays
-the code out, and if neither is there Tuatara indents each line by its own
-rules. The whole change is one step: ~u~ (non-modal: ~C-x u~) takes all of it
-back. ~C-c F~ (=format-region=) does the same for the selected lines.
+nothing else. If no formatter is installed the language server lays the code
+out, and if neither is there Tuatara indents each line by its own rules. The
+whole change is one step: ~u~ (non-modal: ~C-x u~) takes all of it back.
+~C-c F~ (=format-region=) does the same for the selected lines.
+
+What a formatter sees follows one rule:
+
+- A file in a project: the whole project, from its top directory, wherever that
+  is, so a settings file of the formatter's own is found. The top is the nearest
+  directory above the file with a file such as =Cargo.toml= or =pyproject.toml=
+  in it, or =.git=. That holds for a project in =~/.config= too, with any
+  password or token kept in its files.
+- A file in no project: the directory it lies in, but not one hidden in your home
+  directory, such as =~/.ssh=, however a link leads there.
+- Never your home directory, one that holds it, one your private keys are kept
+  in (=~/.ssh=, =~/.gnupg= and =$GNUPGHOME=), or one that holds such a
+  directory, as a project of your settings does when =~/.ssh= is a link into it.
+
+A file in no project whose directory is not shown is formatted from its text
+alone. Of a project that is not shown, the formatter sees the file itself and,
+in its directory and those above it up to the top of the project, the settings
+files formatters read, such as =.clang-format=, =.editorconfig= and
+=pyproject.toml=: each alone, and none that is a link. The echo area names a
+link left out so, once. When there is no such file the echo area says that the
+project's settings were not used, and why. Keep =$GNUPGHOME= outside a project,
+and the project is shown whole.
+
+A language server for a file lying directly in your home directory is given no
+directory to read or watch. It is started in an empty one, and asks before it
+changes a file you have not opened.
 
 To choose another formatter for a language, set =*language-formatters*= in the
 init file. =*format-on-save*= names the languages formatted before each save, or
 =t= for every language with a formatter installed. A formatter that takes longer
 than =*format-seconds*= is stopped and nothing changes. Save while ~C-c f~ is
 still at work and the file is saved once it is over, laid out or not; save it
-under another name meanwhile with ~C-x C-w~ and both files are written.
+under another name meanwhile with ~C-x C-w~ and both files are written. While a
+save waits so, the mode line shows =Save waits=. When you leave Tuatara and
+answer yes to saving the file, it waits for that too. Answer no, and the file is
+not written: ~M-x recover-file~ takes the changes back. When Tuatara is ended from
+outside, as at logout or with the terminal closed, the file is written as it
+stands, not laid out.
 =*format-in-sandbox*= turns off the sandbox for a formatter that cannot work
 shut in; a formatter run so is given the files of a trusted project only. A file
 larger than =*lsp-largest-document*= (8 MB), the most a language server is
@@ -752,7 +781,8 @@ In the text, =$1=, =$2= and so on are the places to fill in, in order.
 =${1|a,b|}= offers a choice. =$0= is where the cursor ends up. A name with a
 dollar stands for a value: =$CURRENT_YEAR=, =$CURRENT_MONTH= and =$CURRENT_DATE=
 for today, =$TM_FILENAME= for the file, =$AUTHOR= for the name in
-=*user-full-name*=.
+=*user-full-name*=. A name Tuatara does not know goes in as it is, without the
+dollar, unless the snippet gives a text for it: =${NAME:text}=.
 
 Type the key and press ~TAB~, and the text goes in with the cursor in the first
 place. ~TAB~ moves on to the next place and ~S-TAB~ back to the one before.

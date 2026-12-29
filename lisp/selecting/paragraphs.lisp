@@ -249,7 +249,7 @@ the mark one word further from point (back, when it is before point)."
          (mark (extending-mark-p 'mark-word))
          (from (or mark (point)))
          (count (or (prefix-argument) (if (and mark (< mark (point))) -1 1))))
-    (let ((to (if (minusp count) (words-backward b from (- count)) (words-forward b from count))))
+    (let ((to (word-mover b from count)))
       ;; a new mark puts the one before on the mark ring
       (if mark (activate-mark-at to) (push-mark :position to :activate t)))))
 
@@ -267,9 +267,8 @@ more paragraph."
 
 (define-command mark-end-of-sentence ()
   "Set the mark at the end of the sentence, point staying, and activate the
-region; with a count, that many sentences. Again at once, move the mark on by
-one more sentence."
-  (let* ((b (current-buffer))
-         (mark (and (eq (editor-last-command *editor*) 'mark-end-of-sentence) (tuatara.buffer:buffer-mark b))))
+region; with a count, that many sentences. Again, or with the region active,
+move the mark on by one more sentence."
+  (let ((b (current-buffer)) (mark (extending-mark-p 'mark-end-of-sentence)))
     (let ((to (sentence-motion b (or mark (point)) (prefix))))
       (if mark (activate-mark-at to) (push-mark :position to :activate t)))))

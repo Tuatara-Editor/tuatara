@@ -81,7 +81,7 @@ from there on not listed."
   (let ((matches-p (tuatara.syntax:file-pattern-test scanner pattern)) (given-up nil))
     (show-formatted-files (lambda ()
                             (format nil "Files matching ~a~:[~; (takes too long: not all were looked at)~]: "
-                                    (tuatara.display:shorten-string pattern (if given-up 30 60)) given-up))
+                                    (tuatara.display:shorten-told pattern (if given-up 30 60)) given-up))
                           (lambda (relative)
                             (handler-case (and (not given-up) (funcall matches-p relative))
                               (tuatara.runtime:refusal () (setf given-up t) nil)))
@@ -95,7 +95,7 @@ OPTIONS are for TUATARA.SYNTAX:COMPILE-PATTERN."
       (apply #'tuatara.syntax:compile-pattern-or-why regex :untrusted t options)
     (if scanner
         (show-files-matching scanner regex safe)
-        (message "~a is ~:[no regular expression~;~:*~a~]" (tuatara.display:shorten-string regex 40)
+        (message "~a is ~:[no regular expression~;~:*~a~]" (tuatara.display:shorten-told regex 40)
                  (and (typep why 'tuatara.syntax:pattern-refused) why)))))
 
 (defun follow-formatted-files-link (regex &optional safe)

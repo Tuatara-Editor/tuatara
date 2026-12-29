@@ -184,6 +184,16 @@ at most once a second (DIAGNOSTICS-LIST-KEY).")
   "The count of changes (*DIAGNOSTICS-CHANGES*) the list of diagnostics was
 last made for, and when, in internal time units.")
 
+(defun file-in-project-p (server path)
+  "True when the file at PATH is in SERVER's project, its links followed. The
+answer is kept with the server: a server tells of the same files again and
+again, and each look at the disk is one the editor's thread waits on."
+  (let ((known (lsp-server-files-within server)))
+    (when (> (hash-table-count known) 4096) (clrhash known))
+    (eq :in (or (gethash path known)
+                (setf (gethash path known)
+                      (if (tuatara.io:really-within-p path (lsp-server-root server)) :in :out))))))
+
 (defun keep-file-diagnostics (server uri items)
   "Keep ITEMS, what SERVER found wrong in the file uniform resource identifier
 (URI) names, not open, when the file is in its project, the worst
@@ -191,7 +201,7 @@ last made for, and when, in internal time units.")
 all files would be more than *LSP-MOST-FILE-DIAGNOSTICS*; the list of them
 shown again. Complexity: O(items + files with something found)."
   (let ((path (uri-path uri)))
-    (when (and path (tuatara.io:really-within-p path (lsp-server-root server)))
+    (when (and path (file-in-project-p server path))
       (let* ((others (remove server (gethash path *lsp-file-diagnostics*) :key #'car))
              (kept (loop for file being the hash-keys of *lsp-file-diagnostics* using (hash-value found)
                          sum (loop for (by . file-items) in found

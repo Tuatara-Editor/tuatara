@@ -337,6 +337,8 @@ crossing."
                         ((:sequence :alternation) (some #'walk (rest x)))
                         ((:group :register :standalone :positive-lookahead :negative-lookahead) (walk (car (last x))))
                         (:named-register (or (filter-crosses-lines-p (second x)) (walk (third x))))
+                        ;; one that takes nothing stands for a boundary, and looks no further than the line's end
+                        (:filter (not (eql 0 (third x))))
                         ((:greedy-repetition :non-greedy-repetition) (walk (fourth x)))
                         ((:positive-lookbehind :negative-lookbehind) nil) ; before the match, in the context
                         (:property (or (funcall (character-property (second x)) #\Newline)
@@ -558,7 +560,7 @@ tells whether the pattern ignores case where it sets no flag of its own; (?i)
 and (?-i) turn it on and off for what follows them, and a group's own for the
 group. As a second value, every such character met. TREE itself when it has
 none."
-  (let ((met '()))
+  (let ((met '()) (widened (make-hash-table :test 'equal)))
     (labels ((mode-after (flags fold)
                (cond ((member :case-insensitive-p flags) t)
                      ((member :case-sensitive-p flags) nil)
@@ -582,6 +584,9 @@ none."
                                        (loop for other across class do (pushnew other more))))
                                    **fold-classes**))))
                  (append items (set-difference more items))))
+             (set-items (items)
+               ;; WIDENED-ITEMS, once for sets that are alike
+               (or (gethash items widened) (setf (gethash items widened) (widened-items items))))
              (walk (node fold)
                (cond ((characterp node)
                       (let ((class (and fold (folds-of node))))
@@ -600,7 +605,7 @@ none."
                           node))
                      ((atom node) node)
                      ((member (first node) '(:char-class :inverted-char-class))
-                      (if fold (cons (first node) (widened-items (rest node))) node))
+                      (if fold (cons (first node) (set-items (rest node))) node))
                      ((eq (first node) :sequence)
                       ;; inline flags change the mode for the rest of the sequence
                       (let ((fold fold))
@@ -911,6 +916,7 @@ of the 128, or NIL when it may take any; every character past ASCII may be
 taken. Where it cannot be told it counts as taken. CASE-FOLD, or a flag in
 TREE ignoring case, takes both cases of a letter."
   (let ((taken (make-array 128 :element-type 'bit :initial-element 0))
+        (sets (make-hash-table :test 'equal))
         (fold (or case-fold (tree-has tree :case-insensitive-p)))
         (single (tree-has tree :single-line-mode-p)))
     (labels ((all () (return-from ascii-taken nil))
@@ -947,6 +953,19 @@ TREE ignoring case, takes both cases of a letter."
                         (if (eq (first item) :property) has (not has))))
                      ((symbolp item) (class-p item code))
                      (t :unknown)))
+             (set-codes (node)
+               ;; the codes the set NODE may take, a list, worked out once for sets that are alike
+               (multiple-value-bind (codes known) (gethash node sets)
+                 (if known
+                     codes
+                     (setf (gethash node sets)
+                           (if (eq (first node) :inverted-char-class)
+                               ;; taken unless an item surely holds it
+                               (loop for code below 128
+                                     unless (some (lambda (item) (eq t (item-p item code))) (rest node)) collect code)
+                               (let ((items (if (eq (first node) :char-class) (rest node) (list node))))
+                                 (loop for code below 128
+                                       when (some (lambda (item) (item-p item code)) items) collect code)))))))
              (walk (node)
                (cond ((characterp node)
                       (take (char-code node))
@@ -958,16 +977,8 @@ TREE ignoring case, takes both cases of a letter."
                         (dotimes (code 128) (when (class-p node code) (take code)))))
                      ((atom node) nil)
                      (t (case (first node)
-                          ((:char-class :property :inverted-property)
-                           (let ((items (if (eq (first node) :char-class) (rest node) (list node))))
-                             (dotimes (code 128)
-                               (let ((any (some (lambda (item) (item-p item code)) items)))
-                                 (when any (take code))))))
-                          (:inverted-char-class
-                           ;; taken unless an item surely holds it
-                           (dotimes (code 128)
-                             (unless (some (lambda (item) (eq t (item-p item code))) (rest node))
-                               (take code))))
+                          ((:char-class :inverted-char-class :property :inverted-property)
+                           (mapc #'take (set-codes node)))
                           ((:filter) (all))
                           ((:back-reference :flags) nil)
                           (:named-register

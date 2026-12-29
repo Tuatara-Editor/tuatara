@@ -492,6 +492,9 @@ having written LOG in its log and SAID on its error output."
   (is equal "git commit: nothing added to commit"
       (tuatara.git:git-failure-words "commit" (format nil "On branch main~%nothing added to commit~%~%")))
   (is equal "git status: it failed" (tuatara.git:git-failure-words "status" ""))
+  (is equal (concatenate 'string "git fetch: fatal: transport 'http' not allowed (http is never used, as anyone on "
+                         "the way can read and change it: give its https address)")
+      (tuatara.git:git-failure-words "fetch" (format nil "fatal: transport 'http' not allowed~%")))
   ;; no key the server takes: said plainly, with how to give ssh yours
   (is equal "git push: the server took none of the ssh keys offered (Permission denied (publickey)): ssh-add puts yours in your ssh agent"
       (git-words-after-ssh "push" *git-no-server-text* (format nil "git@github.com: Permission denied (publickey).~%")))
@@ -1634,7 +1637,9 @@ beside it."
                            (list :until (asking "Check bundle:"))
                            (format nil "C-a C-k ~a RET" (rimu-typed (native-in dir "all.bundle")))
                            (list :until (lambda () (search "is good" (messages))))
-                           "O s" (list :until (asking "Subtree directory to split:")) "d o c s RET" (list :wait 0.5))
+                           "O s" (list :until (asking "Subtree directory to split:")) "d o c s RET"
+                           (list :until (lambda () (or (search "docs split off" (messages))
+                                                       (search "not a git command" (messages))))))
                      :width 120 :height 30)))
             (true (probe-file (merge-pathnames "docs/guide.txt" repo)))
             (let ((refs (tuatara.buffer:buffer-string (git-buffer-named "*git refs:"))))
@@ -1645,8 +1650,13 @@ beside it."
             (is equal (format nil "main~%") (tuatara.buffer:buffer-string (git-buffer-named "*git output*")))
             (true (search "all.bundle is good" (messages)))
             (true (search "Wrote 1 patch in" (messages)))
-            ;; git without subtree says so, in git's words
-            (true (tuatara.frontend.fake:fake-frame-showing f "subtree"))))))))
+            ;; the commit the split ends at; a git without subtree says so, in git's words
+            (if (probe-file (concatenate 'string (string-trim '(#\Newline) (git-output repo "--exec-path"))
+                                         "/git-subtree"))
+                (true (search (format nil "docs split off, ending at ~a"
+                                      (string-trim '(#\Newline) (git-output repo "subtree" "split" "--prefix=docs")))
+                              (messages)))
+                (true (tuatara.frontend.fake:fake-frame-showing f "subtree")))))))))
 
 (define-test (git many-changes-shown-in-part)
   ;; a file changed in many lines shows the first *git-diff-lines* of them and
@@ -3003,14 +3013,14 @@ on the PATH and the system's are both of VERSION."
   ;; p, n and r in a history not read yet say so, and run nothing on what is not there
   (with-test-directory (dir)
     (scratch-repository dir)
-    (let ((tuatara.defaults::*modal-editing* t) (start 0))
+    (let ((tuatara.defaults::*modal-editing* t) (start nil))
       (auto-save-session
        (list (lambda ()
-               (setf start (tuatara.buffer:buffer-size (tuatara.command::messages-buffer)))
+               (setf start (messages-mark))
                (tuatara.git::git-rewind-buffer (tuatara.io:native dir) "*git rewind: a.txt*"
                                                'tuatara.modes:fundamental-mode))
              "p n r" (list :wait 0.2)))
-      (let ((said (tuatara.buffer:buffer-string (tuatara.command::messages-buffer) :start start)))
+      (let ((said (messages-since start)))
         (true (search "No commit shown yet: it is being read" said) "~a" said)
         (false (search "error" said :test #'char-equal))))))
 

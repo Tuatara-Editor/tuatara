@@ -117,8 +117,7 @@ a divider, it moves that instead, sizing the windows on either side."
                                   (not (tuatara.display:row-last-p (aref rows (1- (length rows))))))
                          (tuatara.display:window-scroll window 1))
                        (setf row (1- bottom))))
-                (setf (tuatara.buffer:buffer-mark b) (min (third anchor) (tuatara.buffer:buffer-size b))
-                      (tuatara.buffer:buffer-mark-active-p b) t)
+                (activate-mark-at (min (third anchor) (tuatara.buffer:buffer-size b)) b)
                 (mouse-goto (window-cell-position window column row)))))))))
 
 (define-command mouse-yank-primary ()

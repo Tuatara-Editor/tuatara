@@ -473,6 +473,10 @@ one after one it holds for; the number of stretches when none. O(log n)."
   (tuatara.runtime:bisect (k 0 (ash (length bounds) -1))
                           (not (funcall test (aref bounds (* 2 k)) (aref bounds (1+ (* 2 k)))))))
 
+(defun hidden-starting-before (bounds position)
+  "How many stretches of BOUNDS (HIDE-RANGES) start before POSITION. O(log n)."
+  (hidden-index bounds (lambda (start end) (declare (ignore end)) (>= start position))))
+
 (defun hidden-stretch (bounds k)
   "Stretch K of BOUNDS as (START . END), or NIL past the last."
   (and (< (* 2 k) (length bounds)) (cons (aref bounds (* 2 k)) (aref bounds (1+ (* 2 k))))))
@@ -492,7 +496,7 @@ typed there would go on the last line it hides; from the start of the text
 for the lines hidden there. NIL when there is none. O(log n)."
   (let ((bounds (hidden-bounds buffer)))
     (when bounds
-      (let* ((k (1- (hidden-index bounds (lambda (s e) (declare (ignore e)) (> s position)))))
+      (let* ((k (1- (hidden-starting-before bounds (1+ position))))
              (stretch (and (>= k 0) (hidden-stretch bounds k))))
         (when stretch
           (multiple-value-bind (from to leading)
@@ -594,31 +598,24 @@ with LATER the one starting last; the other when one is NIL."
         ((if later (> (car stretch) (car fold)) (< (car stretch) (car fold))) stretch)
         (t fold)))
 
-(defun fold-from (buffer position)
-  "The first fold of BUFFER starting at POSITION or after it, as (START .
-END), or NIL; the lines search filters hide count as folds."
-  (let ((fold (when (tuatara.buffer:buffer-local buffer :folds)
-                (let* ((folds (fold-vector buffer))
-                       (i (fold-index folds (lambda (fold) (>= (car fold) position)))))
-                  (and (< i (length folds)) (svref folds i)))))
-        (stretch (let ((bounds (hidden-bounds buffer)))
-                   (and bounds
-                        (hidden-stretch bounds
-                                        (hidden-index bounds (lambda (s e) (declare (ignore e)) (>= s position))))))))
-    (nearer-stretch fold stretch nil)))
+(defun fold-from (buffer position &key before)
+  "The first fold of BUFFER starting at POSITION or after it, or with BEFORE
+the last starting before it, as (START . END), or NIL; the lines search
+filters hide count as folds. O(log n) in the folds."
+  (let ((back (if before 1 0)))
+    (nearer-stretch (when (tuatara.buffer:buffer-local buffer :folds)
+                      (let* ((folds (fold-vector buffer))
+                             (i (- (fold-index folds (lambda (fold) (>= (car fold) position))) back)))
+                        (and (< -1 i (length folds)) (svref folds i))))
+                    (let ((bounds (hidden-bounds buffer)))
+                      (when bounds
+                        (let ((k (- (hidden-starting-before bounds position) back)))
+                          (and (>= k 0) (hidden-stretch bounds k)))))
+                    before)))
 
 (defun fold-before (buffer position)
-  "The last fold of BUFFER starting before POSITION, as (START . END), or
-NIL; the lines search filters hide count as folds."
-  (let ((fold (when (tuatara.buffer:buffer-local buffer :folds)
-                (let* ((folds (fold-vector buffer))
-                       (i (fold-index folds (lambda (fold) (>= (car fold) position)))))
-                  (and (plusp i) (svref folds (1- i))))))
-        (stretch (let ((bounds (hidden-bounds buffer)))
-                   (when bounds
-                     (let ((k (hidden-index bounds (lambda (s e) (declare (ignore e)) (>= s position)))))
-                       (and (plusp k) (hidden-stretch bounds (1- k))))))))
-    (nearer-stretch fold stretch t)))
+  "The last fold of BUFFER starting before POSITION, as FOLD-FROM gives one."
+  (fold-from buffer position :before t))
 
 (define-record (fold-set (:constructor make-fold-set (folds bounds leading rope)) (:copier nil))
   "A buffer's folds as they stand at a moment (FOLDS-NOW): FOLDS, a vector of (START

@@ -193,7 +193,8 @@ License, version 3 or later.
      :why ("Use it to free the memory of a daemon you no longer need, or to start it"
            "again after you change the init file or a package. Nothing is asked, so a"
            "script can stop it without waiting; to be asked about each change, stop it"
-           "from a client with C-x C-d."))
+           "from a client with C-x C-d. A daemon busy for a minute stops once it is"
+           "free: that is said, and the exit code is 1."))
     (:flags (("-Q") ("--no-init"))
      :text ("start without the init file and so without packages, with what"
             "Tuatara keeps between sessions (files visited lately, the"
@@ -583,6 +584,14 @@ may take it so (*NAMED-OPTIONS*).")
 well as --NAME VALUE: those *OPTION-HELP* gives one value, but the ones a
 command line takes alone.")
 
+(defparameter *flags*
+  '(("--start" . :start) ("--fallback" . :fallback) ("--generate-autostart" . :generate-autostart)
+    ("--version" . :version) ("-V" . :version) ("--help" . :help) ("-h" . :help)
+    ("--gui" . :gui) ("--generate-config" . :generate-config) ("--safe" . :safe) ("-R" . :safe)
+    ("--hex" . :hex) ("--tutor" . :tutor) ("-Q" . :bare) ("--no-init" . :bare))
+  "The options that take nothing after them, as written, each with the key
+READ-OPTIONS gives it.")
+
 (defun option-and-value (argument options)
   "When ARGUMENT is written OPTION=VALUE, OPTION one of OPTIONS (strings, as
 *NAMED-OPTIONS* or *OPTIONS-WITH-A-VALUE*), the option and the value, as two
@@ -719,8 +728,7 @@ in DIRECTORY, where the program was started: write ./NAME for the file, or --
 before the files. After --, every argument is a file's name. An option of
 one value given twice with two values is refused."
   (let ((options '()) (named '()))
-    (labels ((given (key) (setf (getf options key) t))
-             (fail (&rest words) (return-from read-options (list :error (apply #'format nil words))))
+    (labels ((fail (&rest words) (return-from read-options (list :error (apply #'format nil words))))
              (given-once (key value option)
                (let ((before (getf options key)))
                  (when (and before (not (equal before value)))
@@ -758,28 +766,19 @@ one value given twice with two values is refused."
                            (fail "~a cannot name a daemon: letters, digits, - and _, at most 40" name))
                          (when host (given-once :host host option))
                          (given-once (intern (string-upcase (subseq option 2)) :keyword) name option))))))
-                ((string= argument "--start") (given :start))
-                ((string= argument "--fallback") (given :fallback))
-                ((string= argument "--generate-autostart") (given :generate-autostart))
-                ((member argument '("--version" "-V") :test #'string=) (given :version))
-                ((member argument '("--help" "-h") :test #'string=) (given :help))
-                ((string= argument "--gui") (given :gui))
-                ((string= argument "--generate-config") (given :generate-config))
+                ((assoc argument *flags* :test #'string=)
+                 (setf (getf options (cdr (assoc argument *flags* :test #'string=))) t))
                 ((string= argument "--receive-file")
                  (let ((path (pop arguments)))
                    (if (plusp (length path))
                        (given-once :receive-file path argument)
                        (fail "--receive-file needs SIZE:PATH, the size and the path to write, after it"))))
-                ((member argument '("--safe" "-R") :test #'string=) (given :safe))
-                ((string= argument "--hex") (given :hex))
-                ((string= argument "--tutor") (given :tutor))
                 ((string= argument "--frames")
                  (let ((count (tuatara.text:whole-number (pop arguments))))
                    (if (and count (<= 1 count tuatara.command:*most-frames*))
                        (given-once :frames count argument)
                        (fail "--frames needs how many frames to open after it, from 1 to ~d"
                              tuatara.command:*most-frames*))))
-                ((member argument '("-Q" "--no-init") :test #'string=) (given :bare))
                 ((string= argument "--merge")
                  (if (and (>= (length arguments) 4) (every #'plusp (mapcar #'length (subseq arguments 0 4))))
                      (given-once :merge (loop repeat 4 collect (pop arguments)) argument)
@@ -805,6 +804,10 @@ one value given twice with two values is refused."
         (if (stringp files)
             (list :error files)
             (list* :files files options))))))
+
+(defun standard-input-named-p (files)
+  "True when FILES, those of a command line (READ-OPTIONS), hold a -, standard input."
+  (and (find '(:standard-input) files :test #'equal) t))
 
 (defun place-like-p (argument)
   "True when ARGUMENT looks like a place asked for, a + and then only digits
@@ -847,7 +850,7 @@ DIRECTORY."
               ((string= argument "-")
                (when line
                  (return-from read-places (format nil "+~d needs a file, not standard input" line)))
-               (when (find '(:standard-input) files :test #'equal)
+               (when (standard-input-named-p files)
                  (return-from read-places "- is given twice: standard input is read once"))
                (push (list :standard-input) files))
               (asked-line
@@ -876,9 +879,11 @@ written out, to be put on the terminal."
   (values (tuatara.display:escape-controls text)))
 
 (defun say-why (why &optional (stream *error-output*))
-  "Say WHY, words or a condition (a refusal, a failure), on STREAM after
-\"tuatara: \", its control characters written out (SHOWN)."
-  (format stream "tuatara: ~a~%" (shown (princ-to-string why)))
+  "Say WHY, words or a condition (a refusal, a failure; FAILURE-WORDS), on
+STREAM after \"tuatara: \", its control characters written out (SHOWN)."
+  (format stream "tuatara: ~a~%" (shown (if (typep why 'condition)
+                                            (tuatara.runtime:failure-words why :said t)
+                                            why)))
   (finish-output stream))
 
 (defun named-here (name)
@@ -1001,7 +1006,7 @@ error with a line pointing at --help, and for a terminal it cannot be shown in
           ((getf options :host)
            (run-client options))
           ((missing-file-exit (getf options :diff) "compare"))
-          ((and (find '(:standard-input) (getf options :files) :test #'equal) (terminal-p 0))
+          ((and (standard-input-named-p (getf options :files)) (terminal-p 0))
            (format *error-output* "tuatara: - reads standard input, which is the terminal here: pipe something in~%")
            2)
           ((let ((merge (getf options :merge)))
@@ -1046,14 +1051,8 @@ has ended."
           (multiple-value-bind (files start)
               (handler-case (startup-from options)
                 (tuatara.runtime:refusal (condition)
-                  (format *error-output* "tuatara: ~a~%" condition)
+                  (format *error-output* "tuatara: ~a~%" (tuatara.runtime:failure-words condition :said t))
                   (return-from run-instance 2)))
-            ;; a copy started to measure how the window draws (self-check): no init
-            ;; file, the window's font as the one measuring has it
-            (let ((measure (tuatara.runtime:own-variable "TUATARA_MEASURE_DRAWING")))
-              (when measure
-                (setf tuatara.defaults:*config-file* (tuatara.io:path-join measure "no-init-file.lisp")
-                      tuatara-user:*gui-font* (tuatara.runtime:own-variable "TUATARA_MEASURE_FONT"))))
             ;; logout, kill, its terminal closed: its changes kept as auto-saved copies, then it ends
             (let ((signals (list sb-unix:sigterm sb-unix:sighup sb-unix:sigint)))
               (if gui
@@ -1139,6 +1138,24 @@ and the exit code is 1 where CODE was 0."
             (t (tuatara.runtime:ignoring-errors-reported ("saying what was not written") (say-why condition))
                (if (eql code 0) 1 code))))))
 
+(defun end-unhandled (condition hook)
+  "End the program, with the exit code 1, for CONDITION, an error nothing
+handled, as Steel Bank Common Lisp (SBCL) does with no debugger: said on the
+standard error, with the calls under way, but as the debug log says one
+\(FAILURE-WORDS, BACKTRACE-LINES), so that a secret at hand or in a variable
+marked secret is not written there. SBCL calls it (*INVOKE-DEBUGGER-HOOK*),
+giving itself as HOOK."
+  (declare (ignore hook))
+  (tuatara.runtime:ignoring-errors-reported ("saying what ended the program")
+    (tuatara.runtime:write-error-log
+     (tuatara.runtime:stamped (format nil "Tuatara: ended by an unhandled error on the thread ~a: ~a~{~%  ~a~}"
+                                      (sb-thread:thread-name sb-thread:*current-thread*)
+                                      (tuatara.runtime:failure-words condition)
+                                      (and (not (typep condition 'storage-condition))
+                                           (tuatara.runtime:backtrace-lines))))))
+  ;; the threads kept for all work never end: not waited for as long as is standard, a minute
+  (sb-ext:exit :code 1 :timeout 5))
+
 (defun image-toplevel ()
   "What the saved executable runs: MAIN on its command-line arguments, then exit
 with its code at once, the terminal already given back.
@@ -1162,6 +1179,7 @@ own (--fallback). All of it runs with a store of scratch vectors for this
 thread (WITH-SCRATCH-STORE)."
   (tuatara.runtime:with-scratch-store
     (sb-ext:disable-debugger)
+    (setf sb-ext:*invoke-debugger-hook* #'end-unhandled)
     (setf sb-ext:*posix-argv* (command-line-arguments))
     (fresh-random-state)
     (setf tuatara.io:*saved-program* (tuatara.runtime:ignoring-errors-reported ("finding this program")

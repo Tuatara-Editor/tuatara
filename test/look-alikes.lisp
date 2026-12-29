@@ -21,11 +21,11 @@ two letters were not looked for in every place, and where stretches were given u
   (let* ((rope (if (stringp text) (tuatara.text:string->rope text) text))
          (matcher (tuatara.defaults::make-pattern-matcher pattern :regex regex))
          (wider (tuatara.syntax:compile-look-alikes (tuatara.defaults::pattern-regex pattern regex)
-                                                    (tuatara.defaults::matcher-fold matcher))))
+                                                    (tuatara.defaults::matcher-fold matcher) (length pattern))))
     (multiple-value-bind (places total unsure joined cuts)
         (tuatara.syntax:look-alike-places
          rope wider
-         (tuatara.defaults::matcher-collector matcher rope)
+         (tuatara.defaults::matcher-collector matcher rope (or end (tuatara.text:rope-octet-length rope)))
          :threads threads :start start :end (or end (tuatara.text:rope-octet-length rope)))
       (values (mapcar (lambda (place) (subseq place 0 2)) places) total wider unsure joined cuts))))
 
@@ -88,7 +88,7 @@ two letters were not looked for in every place, and where stretches were given u
                ("[a-z]+@kiwi" ,(coded "tui@kiwi t~i@kiwi" #x443) ,(coded "t~i@kiwi" #x443))
                ("(kiwi|tui) nest" ,(coded "tui nest tu~ nest" #x456) ,(coded "tu~ nest" #x456))
                ("(?i)KIWI" ,(coded "k~wi" #x456) ,(coded "k~wi" #x456))
-               ("(ki)+" ,(coded "kik~ki" #x456) ,(coded "k~ki" #x456))
+               ("(ki)+" ,(coded "kik~ki" #x456) ,(coded "kik~ki" #x456))
                ("^kiwi$" ,(coded "~kiwi~%kiwi~~%kiwi~%" #x200B 10 #x200B 10 10)
                 ,(coded "~kiwi" #x200B) ,(coded "kiwi~" #x200B))
                ("\\bkiwi\\b" ,(coded "k~wi kiwi" #x456) ,(coded "k~wi" #x456))
@@ -101,6 +101,225 @@ two letters were not looked for in every place, and where stretches were given u
                (".*kiwi" ,(coded "k~wi kiwi" #x456)))
         for text-of = (cl-ppcre:regex-replace-all "%" text "")
         do (is equal wanted (look-alike-texts text-of pattern) "~a in ~a" pattern text-of)))
+
+(define-test (look-alikes found-only-in-part)
+  ;; a match of the search that stops early, begins late or both does not hold the whole place; two that hold a half
+  ;; each do not either
+  (loop for (pattern text . wanted)
+          in `(("ID \\d+" ,(coded "ID 12~34 ID 56" #x200B) ,(coded "ID 12~34" #x200B))
+               ("ID \\d{2,}" ,(coded "ID 12~34" #x200B) ,(coded "ID 12~34" #x200B))
+               ("\\d+" ,(coded "a 12~34 b 5" #x200B) ,(coded "12~34" #x200B))
+               ("kiwis?" ,(coded "kiwi~s kiwis" #xAD) ,(coded "kiwi~s" #xAD))
+               ("kiwis?" ,(coded "kiwi~ tree" #xAD)) ("kiwis?" ,(coded "kiwi~" #x455) ,(coded "kiwi~" #x455))
+               ("ab+" ,(coded "ab~bb" #xAD) ,(coded "ab~bb" #xAD)) ("ab*" ,(coded "a~b" #xAD) ,(coded "a~b" #xAD))
+               ("[a-z]+" ,(coded "pay~pal@x" #x200B) ,(coded "pay~pal" #x200B))
+               ("kiwi( tree)?" ,(coded "kiwi~tree" #xA0) ,(coded "kiwi~tree" #xA0))
+               ("t?ui" ,(coded "~ui" #x442) ,(coded "~ui" #x442))
+               ("t?uis?" ,(coded "~ui~s" #x442 #xAD) ,(coded "~ui~s" #x442 #xAD))
+               ;; a lazy repeat asks for no more than it has to
+               ("ab+?" ,(coded "ab~bb" #xAD)) ("ab+?c" ,(coded "ab~bc" #xAD) ,(coded "ab~bc" #xAD))
+               ("a.+?" ,(coded "a~b" #x200B) ,(coded "a~b" #x200B))
+               ;; what is left at an end draws nothing, or on the letter before
+               ("\\s*kiwi\\s*" ,(coded "~kiwi~" #xA0 #x2003)) ("caf." ,(coded "cafe~" #x301))
+               ("\\w" ,(coded "e~" #x301)) ("\\w+" ,(coded "cafe~s" #x301) ,(coded "cafe~s" #x301))
+               ;; one character for two letters, the match going on into it or not
+               ("of?" ,(coded "o~" #xFB00) ,(coded "o~" #xFB00)) ("of??" ,(coded "o~" #xFB00))
+               ("kiwis*" ,(coded "kiwi~" #xDF) ,(coded "kiwi~" #xDF)) ("i*" ,(coded "~" #xFB01) ,(coded "~" #xFB01))
+               ("(?:is)*o?" ,(coded "ii~" #xDF) ,(coded "i~" #xDF))
+               ;; and where it may take nothing: all it can first, then such a character, and no way that is never tried
+               ("\\w*|[a-z0-9]" ,(coded "~~zs" #xDF #x200B) ,(coded "~~zs" #xDF #x200B))
+               ("(?:\\w*|[a-z0-9])k?" ,(coded "~~zs" #x153 #x200B) ,(coded "~~zs" #x153 #x200B))
+               ("\\d*|\\w*" ,(coded "k~wi" #x200B)) ("(?:^|k)s*" ,(coded "k~s" #x200B))
+               ("i*?" ,(coded "~" #xFB01))
+               ;; a part taken twice, whose other way asks for the line's end: not once and no more
+               ("(?:kiwi|$){2}" ,(coded "k~wi x" #x456)) ("(?:[a-z]|^){2}" ,(coded ".~a." #x430) ,(coded "~a" #x430))
+               ("(?:s?){2}" ,(coded "x~x" #x455) ,(coded "~" #x455))
+               ;; a word's edge is between what is seen: an invisible character makes none, nor hides one
+               ("foo\\s+\\bbar" ,(coded "foo ~bar" #x200B) ,(coded "foo ~bar" #x200B))
+               ("tui\\b" ,(coded "tui~s tui" #x200B)) ("\\bbar" ,(coded "foo~bar" #x200B))
+               ("tui\\Bs" ,(coded "tui~s" #x200B) ,(coded "tui~s" #x200B))
+               ("\\bk.wi\\b" ,(coded "~k~wi~" #x200B #x456 #x200B)))
+        do (is equal wanted (look-alike-texts text pattern) "~a in ~a" pattern text)))
+
+(define-test (look-alikes never-empty-way-of-a-repeat)
+  ;; the way of a repeat that takes something: none where it cannot be told, nor for a great many parts
+  (flet ((way (pattern) (tuatara.syntax::never-empty-tree (cl-ppcre:parse-string pattern) '())))
+    (true (way "(?:k|s?){2}"))
+    (false (way "(?:k|^){2}"))
+    (true (way "(?:k?s?)*"))
+    (false (way (apply #'concatenate 'string (loop repeat 17 collect "k?"))))))
+
+(define-test (look-alikes found-behind-what-is-not-seen)
+  ;; a part that takes any one character takes an invisible one by itself, and the letter after it by itself too: found
+  (let ((texts (list (coded "~name,age" #xFEFF) (coded "Do~nau~dampf~schiff" #xAD #xAD #xAD)
+                     ;; Persian, whose spelling has the zero-width non-joiner
+                     (coded "می~خواهم کتاب~ها را بخوانم" #x200C #x200C)
+                     ;; Arabic with its vowels and a mark of direction, Hindi with a joiner, Thai with
+                     ;; a zero-width space
+                     (coded "السَّلَامُ~ عَلَيْكُمْ" #x200F) (coded "क्~ष में लिखा" #x200D) (coded "สวัสดี~ครับ ผมชื่อ" #x200B)
+                     (coded "ok ~~ yes" #x2714 #xFE0F))))
+    (dolist (text texts)
+      (dolist (pattern '("." "[^,]" "\\S" "[^q]" ".+?" ".+" "\\S+" "[^\\s,]+"))
+        (is equal '() (look-alike-texts text pattern) "~a on ~a" pattern text))))
+  ;; what no one match holds is listed all the same, and a disguised letter
+  (loop for (pattern text . wanted)
+          in `(("^." ,(coded "~name" #xFEFF) ,(coded "~n" #xFEFF)) ("a.{2}" ,(coded "ab~~c" #x200B #x200B)
+                                                                    ,(coded "ab~~c" #x200B #x200B))
+               ("k.wi" ,(coded "~ki~wi" #x200B #x200B) ,(coded "~ki~wi" #x200B #x200B))
+               ("[^q]iwi" ,(coded "~k~wi" #x200B #x456) ,(coded "~k~wi" #x200B #x456)))
+        do (is equal wanted (look-alike-texts text pattern) "~a on ~a" pattern text)))
+
+(define-test (look-alikes nothing-seen-is-no-place)
+  ;; marks and what draws nothing, taken by themselves, are no place; an odd space is one
+  (loop for text in (list (coded "س~ ا" #x200F) (coded "السَّلَامُ~ عَلَيْكُمْ" #x200F) (coded "สวัสดี~ครับ" #x200B)
+                          (coded "kiwi~" #x200B) (coded "e~~f" #x301 #x200B))
+        do (dolist (pattern '("\\B." "\\b." ".\\b" "\\W\\b" "x?$" "\\s*$"))
+             (false (find-if (lambda (place) (every (lambda (char) (or (tuatara.syntax::invisible-char-p char)
+                                                                       (tuatara.syntax::mark-char-p char)))
+                                                    place))
+                             (look-alike-texts text pattern))
+                    "~a on ~a" pattern text)))
+  (is equal (list (coded "~" #xA0)) (look-alike-texts (coded "tui~moa" #xA0) " ")))
+
+(define-test (look-alikes word-edge-in-a-long-row)
+  ;; a row of what is not seen is gone through once, not again from each place in it
+  (dolist (code '(#x200B #x301))
+    (let ((row (make-string 20000 :initial-element (code-char code))))
+      (multiple-value-bind (places total wider unsure joined cuts)
+          (look-alikes-in (concatenate 'string "a" row (coded " k~wi" #x456)) "\\bkiwi\\b")
+        (declare (ignore places wider unsure joined))
+        (is = 1 total)
+        (is eq nil cuts "a row of ~x" code))))
+  ;; it is read on past either end of the window scanned: of 300 before a piece, and of more than a window after it
+  (flet ((row (count) (make-string count :initial-element (code-char #x200B))))
+    (let ((tuatara.syntax:*parallel-piece* 2) (tuatara.syntax::*look-alike-block* 1))
+      (is equal '() (look-alikes-in (concatenate 'string "foo" (row 300) (coded "~ki" #x456)) "\\biki")))
+    (is equal '((0 5)) (look-alikes-in (concatenate 'string (coded "k~wi" #x456) (row 400000) "s") "k.wi\\B"))))
+
+(define-test (look-alikes word-edge-after-a-mark)
+  ;; what stands behind the last character past ASCII is looked at too, wherever a piece of the text begins
+  (let ((text (coded "x ye~ tui, tui" #x301)))
+    (is equal '((6 7)) (look-alikes-in text "\\b\\s\\b"))
+    (dolist (piece '(1 2 3 6))
+      (let ((tuatara.syntax:*parallel-piece* piece) (tuatara.syntax::*look-alike-block* 1))
+        (is equal '((6 7)) (look-alikes-in text "\\b\\s\\b") "in pieces of ~d" piece)))))
+
+(define-test (look-alikes looked-at-inside-a-character)
+  ;; what a lookahead asks for may be the first letter of a character for two; one that begins before it is counted
+  (is equal '("e") (look-alike-texts (coded "e~ x" #xFB01) "e(?=[a-z])"))
+  (is equal '("e") (look-alike-texts (coded "e~ x" #x153) "e(?=o)"))
+  (is equal '() (look-alike-texts (coded "e~ x" #x153) "e(?=k)"))
+  (is = 1 (nth-value 4 (look-alikes-in (coded "~ x" #xFB01) "f(?=i)")))
+  ;; one that may ask for nothing holds inside such a character too
+  (is equal (list (coded "~" #xFB01)) (look-alike-texts (coded "a~ x" #xFB01) "f(?= ?)")))
+
+(define-test (look-alikes nothing-seen-past-the-end)
+  ;; as the text a buffer is narrowed to ends: no place runs over it, and one that ends with it is whole
+  (let ((text (coded "xx k~wi yy ki~" #x456 #x456)))
+    (loop for (pattern end wanted) in '(("kiwi" 4 ()) ("kiwi" 7 ()) ("kiwi" 8 ((3 8))) ("ki?w?i?" 6 ((3 6)))
+                                        ("ki$" 6 ((3 6))) ("ki$" 8 ()) ("ki(?=w)" 6 ()) ("ki(?=w)" 7 ((3 6))))
+          do (is equal wanted (look-alikes-in text pattern :end end) "~a to ~d" pattern end))))
+
+;; A pattern of some thousands of letters needs more stack or memory than there is: said in words, never Lisp's own.
+(define-test (look-alikes pattern-too-long-said)
+  ;; the longest taken fits in the stack of a job's thread, in letters that join or as groups in groups
+  (flet ((tried (pattern)
+           (sb-thread:join-thread
+            (tuatara.runtime:make-guarded-thread
+             (lambda ()
+               (handler-case (progn (look-alikes-in "kiwi" pattern) :taken)
+                 (tuatara.syntax:pattern-refused (e) (princ-to-string e))
+                 (serious-condition (e) (type-of e))))
+             :name "a long pattern")
+            :default :died))
+         (row (count char) (make-string count :initial-element char)))
+    (is eq :taken (tried (row 300 #\s)))
+    (is eq :taken (tried (row 3000 #\1)))
+    (is eq :taken (tried (concatenate 'string (row 200 #\() "s" (row 200 #\)))))
+    (is equal "too large: written out, it has more than 200,000 parts" (tried (row 4000 #\s)))
+    (is equal "too long to look for what looks like it" (tried (row 4001 #\s))))
+  ;; literal text is as long as it was typed, not as it is with its stars escaped
+  (let ((stars (make-string 3000 :initial-element #\*)))
+    (is = 0 (nth-value 1 (look-alikes-in "kiwi" stars :regex nil)))
+    (is equal "too long to look for what looks like it"
+        (handler-case (look-alikes-in "kiwi" (make-string 4001 :initial-element #\*) :regex nil)
+          (tuatara.syntax:pattern-refused (e) (princ-to-string e))))
+    (let* ((buffer (tuatara.buffer:make-buffer "kiwi" :text "kiwi")) (version (tuatara.buffer:buffer-version buffer)))
+      (is = 0 (nth-value 1 (tuatara.defaults::look-for-look-alikes
+                            buffer version 0 4 stars nil (tuatara.defaults::make-pattern-matcher stars :regex nil)))))))
+
+(defun look-alikes-made-ready (pattern seconds)
+  "Make PATTERN ready for its look-alikes on a thread of its own, asked to stop
+after SECONDS: :MADE, :REFUSED, :STOPPED or, when it is still at it five seconds
+after that, :DEAF; and how many seconds it took."
+  (let* ((cancel (list nil)) (start (get-internal-real-time))
+         (thread (tuatara.runtime:make-guarded-thread
+                  (lambda ()
+                    (or (tuatara.runtime:stoppable-work (cancel)
+                          (handler-case (progn (tuatara.syntax:compile-look-alikes pattern t) :made)
+                            (tuatara.syntax:pattern-refused () :refused)
+                            (tuatara.runtime:job-stopped () :stopped)))
+                        :stopped))
+                  :name "an odd pattern")))
+    (values (or (sb-thread:join-thread thread :timeout seconds :default nil)
+                (progn (tuatara.runtime:stop-work cancel)
+                       (sb-thread:join-thread thread :timeout 5 :default nil))
+                (progn (sb-thread:terminate-thread thread) :deaf))
+            (/ (- (get-internal-real-time) start) internal-time-units-per-second 1.0))))
+
+(define-test (look-alikes odd-patterns-are-made-ready-or-stopped)
+  (flet ((nested (depth open inside close)
+           (format nil "~{~a~}~a~{~a~}" (make-list depth :initial-element open) inside
+                   (make-list depth :initial-element close))))
+    ;; each star in a star may cost twice as much
+    (is eq :made (look-alikes-made-ready (nested 6 "(" "s" ")*") 20))
+    (is eq :refused (look-alikes-made-ready (nested 40 "(" "s" ")*") 20))
+    ;; one that would take all memory, and end the program, is refused
+    (is eq :refused (look-alikes-made-ready (nested 20 "(?:s|" "f" ")*") 60))
+    ;; one that would take minutes is left within a moment
+    (is eq :stopped (look-alikes-made-ready (nested 1333 "" "" "\\w*") 1/2)))
+  (let ((*random-state* (sb-ext:seed-random-state 20261228)))
+    (labels ((one-of (&rest things) (elt things (random (length things))))
+             (odd (depth)
+               (if (zerop depth)
+                   (one-of "s" "f" "i" "ss" "[a-z]" "\\w" "." "\\b" "s?" "f*")
+                   (format nil (one-of "(~a)" "(?:~a|~a)" "(?:~a~a)" "~a(?=~a)" "(?:s?~a)" "(?>~a)" "(?:~a|$)")
+                           (repeated (1- depth)) (repeated (random depth)))))
+             (repeated (depth)
+               (format nil "(?:~a)~a" (odd depth) (one-of "" "*" "+" "?" "{2}" "{0,3}" "{2,}" "*?"))))
+      (loop repeat 40
+            for pattern = (repeated (+ 2 (random 6)))
+            do (multiple-value-bind (how seconds) (look-alikes-made-ready pattern 1/2)
+                 (isnt eq :deaf how "~a" pattern)
+                 ;; and asked half way
+                 (when (eq how :made)
+                   (isnt eq :deaf (look-alikes-made-ready pattern (/ seconds 2)) "~a, half way" pattern)))))))
+
+(define-test (look-alikes long-row-of-letters-that-join)
+  ;; each two s may be ß: past so many each is looked for by itself, and said; what one more costs does not grow
+  (flet ((octets (count)
+           (loop repeat 3
+                 minimize (let ((before (sb-ext:get-bytes-consed)))
+                            (tuatara.syntax:compile-look-alikes (make-string count :initial-element #\s) t)
+                            (- (sb-ext:get-bytes-consed) before)))))
+    (octets 8)
+    (let ((few (octets 150)) (many (octets 300)))
+      (true (< (/ (- many few) 150) 1000000) "~d octets a letter" (floor (- many few) 150))))
+  (let ((row (make-string 300 :initial-element #\s)))
+    (is = 1 (nth-value 1 (look-alikes-in (substitute (code-char #x455) #\s row :start 150 :end 151) row)))
+    (is = 1 (nth-value 1 (look-alikes-in (concatenate 'string (string (code-char #xDF)) (subseq row 2)) row)))
+    (is = 1 (nth-value 4 (look-alikes-in (concatenate 'string (subseq row 2) (string (code-char #xDF))) row))))
+  ;; in a short row, one place in eight is counted and not listed
+  (let ((row (make-string 24 :initial-element #\s)))
+    (is equal '(7 15)
+        (loop for at from 0 to 22
+              for text = (concatenate 'string (subseq row 0 at) (string (code-char #xDF)) (subseq row (+ at 2)))
+              for (nil total nil nil joined) = (multiple-value-list (look-alikes-in text row))
+              do (true (plusp (+ total joined)) "ß at ~d" at)
+              when (zerop total) collect at)))
+  ;; asked to stop, it does before it is compiled
+  (let ((tuatara.runtime::*work-cancel* (list t)))
+    (fail (tuatara.syntax:compile-look-alikes "kiwi" t) 'tuatara.runtime:job-stopped)))
 
 (define-test (look-alikes what-is-taken-as-written-is-said)
   (flet ((said (pattern)
@@ -373,7 +592,51 @@ two letters were not looked for in every place, and where stretches were given u
          (text (concatenate 'string row "k" row "iwi" row "tui" (string #\Newline)))
          (start (get-internal-real-time)))
     (is = 1 (nth-value 1 (look-alikes-in text "kiwi")))
-    (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 10))))
+    (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 10)))
+  ;; where the pattern finds each of them by itself too
+  (let ((text (coded "a~b" #x200B)))
+    (dolist (pattern '("." "[^,]"))
+      (is equal '(() 0 () 0)
+          (multiple-value-bind (places total pattern unsure joined cuts)
+              (look-alikes-in (cl-ppcre:regex-replace-all (code-char #x200B) text
+                                                          (make-string 100000 :initial-element (code-char #x200B)))
+                              pattern)
+            (declare (ignore pattern unsure))
+            (list places total cuts joined))
+          "~a" pattern))))
+
+(define-test (look-alikes dot-star-in-pieces-as-in-one)
+  ;; a pattern whose .* comes after a word's edge begins where the edge is, in one scan as in small pieces
+  (let ((text (coded "s~~2kk1~~ sfk" #x200D #x200D #xAD #x200D)))
+    (let ((whole (look-alikes-in text "\\b.*?\\w*")))
+      (dolist (piece '(1 3 7 20))
+        (let ((tuatara.syntax:*parallel-piece* piece) (tuatara.syntax::*look-alike-block* 1))
+          (is equal whole (look-alikes-in text "\\b.*?\\w*") "in pieces of ~d" piece))))))
+
+(define-test (look-alikes slow-matches-of-a-place-are-given-up)
+  ;; the matches the search finds in one place, a few at a time, take no longer together than one try may
+  (let* ((rope (tuatara.text:string->rope
+                (concatenate 'string (make-string 20000 :initial-element (code-char #x200B)) "a")))
+         (tuatara.syntax::*look-alike-seconds* 1/5))
+    (true (nth-value 4 (tuatara.syntax:look-alike-places
+                        rope (tuatara.syntax:compile-look-alikes "." t)
+                        (lambda (start end)
+                          (sleep 1/50)
+                          (loop for at from start below (min end 60000) by 3
+                                repeat tuatara.syntax::*matches-at-once* collect (cons at (+ at 3)))))))))
+
+(define-test (look-alikes given-up-in-the-smallest-pieces)
+  ;; pieces that begin and end between characters, all Cyrillic here: what is given up is never less than one
+  (let* ((rope (tuatara.text:string->rope "е ѕк еііѕ ееік2а"))
+         (tuatara.syntax::*look-alike-seconds* 1/50) (tuatara.syntax:*parallel-piece* 1)
+         (late (+ (get-internal-real-time) (* 20 internal-time-units-per-second))))
+    (multiple-value-bind (places total unsure joined cuts)
+        (tuatara.syntax:look-alike-places rope (tuatara.syntax:compile-look-alikes "(?:\\w+|.*?)*?e{1,2}(?=\\s{2,}?)" t)
+                                          (constantly '()) :stop (lambda () (> (get-internal-real-time) late)))
+      (declare (ignore unsure joined))
+      (is eq '() places)
+      (isnt eq :stopped total)
+      (true cuts))))
 
 (define-test (look-alikes text-is-searched-once-for-all-places)
   ;; not again for each place the search finds itself, nor where a match has to hold a character past ASCII
@@ -381,7 +644,7 @@ two letters were not looked for in every place, and where stretches were given u
            ;; how often the matches of the pattern as written are asked for over 3000 of LINE
            (let* ((rope (tuatara.text:string->rope (apply #'concatenate 'string (loop repeat 3000 collect line))))
                   (matcher (tuatara.defaults::make-pattern-matcher pattern :regex t))
-                  (find (tuatara.defaults::matcher-collector matcher rope))
+                  (find (tuatara.defaults::matcher-collector matcher rope (tuatara.text:rope-octet-length rope)))
                   (count 0))
              (tuatara.syntax:look-alike-places rope (tuatara.syntax:compile-look-alikes pattern t)
                                                (lambda (start end) (incf count) (funcall find start end)))

@@ -286,6 +286,12 @@ permissions alone also makes such a buffer stale. A name you visited that is a
 link, such as =latest.log=, and is turned to a file in another directory is
 followed there.
 
+The system tells Tuatara of a change at once, through inotify. For a file on a
+network drive, Tuatara looks every two seconds instead. It does so for every
+file when your programs already hold as many inotify instances as the system
+allows (=fs.inotify.max_user_instances=); =*Messages*= says so once, and Tuatara
+asks for one again each minute until it has it.
+
 In every case Tuatara asks before it does anything to your text. A file that
 was changed on disk and a buffer with changes of your own are two versions
 of the same file, and you choose which to keep.
@@ -323,9 +329,13 @@ follow-file~ turns that on for the buffer you are in. What a program adds to the
 end of the file is added to your buffer as it arrives, and if point is at the
 end, it stays at the end, as =tail -f= does in a terminal. A file that is
 rewritten is read again in the background, if you have no changes of your own,
-so that you can go on typing meanwhile. Should you change the buffer before
-the reading is done, your change stays and Tuatara says so. The mode line says
-=Following= while it is on. Run the command again to stop.
+so that you can go on typing meanwhile. Should you change the buffer before the
+reading is done, your change stays and Tuatara says so. Undo takes a reading
+back. When the file was read again many times with nothing of yours between, the
+next undo goes to the text from before the first of those readings: the texts
+between are not kept, so that a file rewritten every second does not fill the
+memory. The mode line says =Following= while it is on. Run the command again to
+stop.
 
 =*reload-changed-files*= does the same for every buffer. It is off as
 standard, because most of the time you do not want the text to move under you.
@@ -623,6 +633,31 @@ When the server refuses the new file for another reason, such as a full disk or
 a quota, nothing is written in place. The save fails, the echo area says why,
 and the file on the server is as it was.
 
+Your text is kept in an auto-saved copy until it is on the server. Killing the
+buffer or leaving Tuatara waits for a file being sent, after asking. If the
+sending is cut off all the same, Tuatara says as it starts next that there are
+changes auto-saved. Visiting the file again says so too, and ~M-x recover-file~
+takes them into the buffer, after asking. So does ~RET~ in the list
+~M-x auto-saves-manager~ shows, which reads the file from the server first. The
+next save sends the text there.
+
+The file may have been changed on the server after the copy was made. Tuatara
+keeps the file's size and time with the copy, and compares them with what is
+there now, so it does not matter what the server's clock says. When the file has
+changed, the echo area says so as you visit it, and so does the question. If you
+take the changes all the same, the next save asks before it writes over the
+file. If Tuatara stopped while it was sending the file, the change there may be
+your own save. Tuatara then says that it is not known who made it. Some servers
+tell no time for a file. There it is not known whether the file has changed, and
+the save asks.
+
+Tuatara 0.90.78 and earlier named such a copy after its own copy of the file in
+the cache. The list has these in a section of their own. ~RET~ takes the changes
+into the file on the server as long as the cache still knows which file it was.
+When it does not, ~RET~ shows the text, read only, for you to copy from.
+How the file was when such a copy was made is not known, so the save asks here
+too.
+
 If the connection is lost while the new file is being written, the file on the
 server is as it was, and the new file is left beside it, named as the file
 with a dot before it and random letters after. Tuatara takes it away the next
@@ -633,12 +668,11 @@ that still has such a name is taken away, never a link or a directory.
 Tuatara keeps the file you work on as a copy under =~/.cache/tuatara/remote/=,
 which only you can read. The copy stays in the cache when you kill the buffer,
 so that opening the file again need not fetch it again (see "The cache" below).
-A file on another machine has no git marks, no language server, no auto-saved
-copy and no build, since those would read what is around the file, and what is
-around it is not here. A file's own settings are taken only from a machine you
-trust, listed by =M-x server-manager=, chapter 19. Each request has
-=*remote-seconds*= to be answered, 30 as standard. Past that, the work in hand
-fails and says so.
+A file on another machine has no git marks, no language server and no build,
+since those would read what is around the file, and what is around it is not
+here. A file's own settings are taken only from a machine you trust, listed by
+=M-x server-manager=, chapter 19. Each request has =*remote-seconds*= to be
+answered, 30 as standard. Past that, the work in hand fails and says so.
 
 Wherever Tuatara says or copies the name of such a file, it is the name you
 gave, =/ssh:pinetree:/etc/hosts=, never the copy's: ~M-x show-file-name~, a
@@ -646,7 +680,8 @@ link kept by ~M-x org-store-link~, a snippet's =$TM_FILEPATH=. git finds no
 repository for it. Commands that work only on files here, such as
 ~M-x diff-files~, ~M-x wipe-file~, ~M-x show-file-metadata~ and
 ~M-x gpg-encrypt-file~, say the file is on another machine and do nothing.
-~M-x sha256-sum~ sums the copy here and says so. A clock started in such a
+~M-x sha256-sum~ sums the copy here and says so; in a list of a directory on
+another machine it says that it works only on files here. A clock started in such a
 file stops when you kill its buffer.
 
 Exporting such an Org or LaTeX file, as a PDF, a web page, a Word document or
@@ -1051,7 +1086,10 @@ and clipboard managers, can read it and keep it.
 ~M-x gpg-sign-file~ signs a file with your key. It asks which kind: a detached
 signature, =FILE.sig=, which leaves the file as it is; clear-signed text,
 =FILE.asc=; or a signed file, =FILE.gpg=. ~M-x gpg-sign-region~ clear-signs the
-selected text in place. ~M-x gpg-verify-file~ and ~M-x gpg-verify-region~ check
+selected text in place. Anyone who has your public key can check a detached
+signature with =gpg --verify FILE.sig FILE=. The time in a signature is what the
+clock of your computer said, so it does not prove when the file was signed.
+~M-x gpg-verify-file~ and ~M-x gpg-verify-region~ check
 a signature. They say who signed, when, and how far that key is trusted. Given
 a file with =FILE.sig=, =FILE.sign=, =FILE.asc= or =FILE.sig.asc= beside it,
 ~M-x gpg-verify-file~ checks
@@ -1147,8 +1185,9 @@ a section. ~M-x gpg-keys-import~ and
 ~M-x gpg-keys-import-region~ add keys from a file or from selected text.
 ~M-x gpg-keys-export~ writes the public part of marked keys to a file, and
 ~M-x gpg-keys-insert~ puts it at the cursor in the buffer the list was opened
-from. Both work in the list of keys alone, and say so elsewhere. The directory
-list (chapter 11) has keys for the same jobs on files.
+from. Both work in the list of keys alone, and say so elsewhere. In the list,
+~i~ or ~C-c i~ imports from a file, ~e~ or ~C-c e~ exports, and ~I~ or ~C-c I~
+inserts. The directory list (chapter 11) has keys for the same jobs on files.
 
 #+begin_try Try it, with an encrypted note
 1. In a terminal, make a note:

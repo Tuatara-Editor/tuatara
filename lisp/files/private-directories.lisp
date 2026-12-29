@@ -17,6 +17,13 @@
 (alexandria:define-constant +made-mark+ ".tuatara-made" :test #'string=
   :documentation "The name of the file marking a directory Tuatara made where the file system keeps no birth times.")
 
+(alexandria:define-constant +writing-lock+ "writing.lock" :test #'string=
+  :documentation "The name of the lock beside a copy in the cache that a session is still writing.")
+
+(defparameter *own-entry-names* (list "in-use.lock" +writing-lock+ +made-mark+)
+  "The names of the files Tuatara keeps for itself in a directory of the cache,
+beside what the directory is for.")
+
 (defun made-mark (directory)
   "The word in the file marking DIRECTORY, a native name without its last /, as
 made by Tuatara (+MADE-MARK+), or NIL when there is none that makes sense."
@@ -143,22 +150,33 @@ PRIVATE-DIRECTORY-IN has it; its native name."
           (make-cache-top base top))))
     (tuatara.io:ensure-private-directory (tuatara.io:path-join base name))))
 
-(defvar *cache-directories-made* (make-hash-table :test 'equal :synchronized t)
-  "The native name of each directory PRIVATE-CACHE-DIRECTORY made or found,
-by the NAME it was asked for.")
+(defvar *cache-real-starts* (make-hash-table :test 'equal :synchronized t)
+  "The name each cache directory reached through a link has where it really is, by the
+name it is given by, both as CACHE-DIRECTORY-START has them, noted as a directory in it
+is made or found (PRIVATE-CACHE-DIRECTORY).")
 
 (defun private-cache-directory (name)
   "The directory NAME (ending in /) in the cache directory, for you alone, made
 when it is not there; its native name, ending in /."
-  (setf (gethash name *cache-directories-made*) (private-directory-in (tuatara.io:cache-directory) name)))
+  (let* ((cache (tuatara.io:cache-directory))
+         (start (cache-directory-start))
+         ;; only the cache directory's own links are followed: one put in the place of NAME leads to no copies
+         (real (ignoring-errors-reported ("finding where ~a really is" cache) (tuatara.io:real-path cache)))
+         (there (and real (tuatara.io:slash-ended real))))
+    (if (and there (string/= there start))
+        (setf (gethash start *cache-real-starts*) there)
+        (remhash start *cache-real-starts*))
+    (private-directory-in cache name)))
 
 (defun remote-copy-p (path)
   "True when PATH, a pathname or a native name, is in the directory of the
 copies of files read from another machine, kept in the cache only to save
-reading them again: a name not worth remembering. Told by name alone, the disk
-not asked."
-  (let ((copies (gethash "remote/" *cache-directories-made*)))
-    (and copies (uiop:string-prefix-p copies (tuatara.io:native path)))))
+reading them again: a name not worth remembering. Told by name alone, as given
+or with the links to the cache followed, the disk not asked."
+  (let* ((native (tuatara.io:native path)) (start (cache-directory-start))
+         (real (gethash start *cache-real-starts*)))
+    (flet ((in-p (cache) (uiop:string-prefix-p (concatenate 'string cache "remote/") native)))
+      (or (in-p start) (and real (in-p real))))))
 
 (defun private-state-directory (name)
   "The directory NAME (ending in /) in the state directory, which keeps what
@@ -363,7 +381,7 @@ directory, are its own to judge."
     (dolist (entry (ignoring-errors-reported ("listing ~a" all) (tuatara.io:directory-entries all)))
       (let* ((directory (tuatara.io:slash-ended (tuatara.io:path-join all (first entry))))
              (stamp (tuatara.io:path-stamp directory :follow nil :failure nil))
-             (old (and stamp known (< (mtime-universal-time (tuatara.io:stamp-mtime stamp)) hour-ago)))
+             (old (and stamp known (< (stamp-modified-time stamp) hour-ago)))
              (lock (tuatara.io:path-join directory "owner.lock")))
         (unless (equal directory own)
           (if (eq (tuatara.io:path-kind lock :follow nil) :regular)

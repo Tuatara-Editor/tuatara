@@ -104,13 +104,14 @@ leads to is kept: that may be a file of your own."
                                                        t))))))))
 
 (defun auto-saves-in-use ()
-  "The auto-saved copies of the changes not saved in this session's buffers,
-native names."
+  "The auto-saved copies of the changes not saved in this session's buffers, native
+names, the text on its way to another machine among them (TEXT-ONLY-HERE-P): of each
+the one it wrote (OWN-COPY), or, with none written yet, the first of its file."
   (loop for buffer in (copy-list tuatara.buffer:*buffers*)
-        for file = (or (tuatara.buffer:buffer-local buffer 'auto-save-file)
-                       (let ((file (tuatara.buffer:buffer-file buffer))) (and file (tuatara.io:native file))))
-        when (and file (tuatara.buffer:buffer-modified-p buffer))
-          collect (auto-save-path file)))
+        for file = (or (tuatara.buffer:buffer-local buffer 'auto-save-file) (buffer-visited-name buffer))
+        when (and file (text-only-here-p buffer))
+          collect (let ((own (own-copy buffer)))
+                    (if own (written-copy-path own) (auto-save-path file)))))
 
 (defun kept-auto-saves ()
   "The auto-saved copies of changes, as KEPT-THINGs: those of this session's
@@ -208,7 +209,7 @@ compiled packages are left out, as \\[cache-manager] leaves them out."
   "The lines saying which of THINGS, KEPT-THINGs, stay and why; empty when none does."
   (flet ((named (why)
            (mapcar (lambda (thing) (tuatara.text:one-line (kept-thing-name thing)))
-                   (remove why things :key #'kept-thing-stays :test-not #'eq))))
+                   (remove-if-not (lambda (stays) (eq stays why)) things :key #'kept-thing-stays))))
     (let ((busy (length (named :in-use))) (unreadable (named :unreadable)) (unknown (named :unknown)))
       (format nil "~@[~:d in use ~:*~[~;stays~:;stay~].~%~]~@[Stays, as its file cannot be read: ~{~a~^, ~}.~%~]~
                    ~@[Stays, as Tuatara may not have made it: ~{~a~^, ~}.~%~]"
@@ -224,22 +225,25 @@ Complexity: O(THINGS x sections)."
          (pinned (count-if #'kept-thing-pinned free))
          (sections (remove-duplicates (mapcar #'kept-thing-section free) :test #'equal :from-end t))
          (most (if (rest sections) 6 20)))
-    (with-output-to-string (out)
-      (dolist (section sections)
-        (let ((in (remove section free :key #'kept-thing-section :test-not #'equal)))
-          (format out "~a, ~a~%~a~%~%" (kept-section-title section)
-                  (tuatara.text:octets-words (reduce #'+ in :key #'kept-thing-octets))
-                  (names-shown in :most most
-                                  :name-of (lambda (thing)
-                                             (format nil "  ~a~@[: ~:d~]"
-                                                     (tuatara.text:one-line (kept-thing-name thing))
-                                                     (kept-thing-count thing)))))))
-      (write-string (staying-words things) out)
-      (when (plusp pinned) (format out "~:d you pinned ~:*~[~;goes~:;go~] too.~%" pinned))
-      (when (member :auto-saves sections)
-        (format out "The copies may be all there is of changes not saved: after a crash, or in~%~
-                     another Tuatara now open. Save there first.~%"))
-      (format out "This cannot be undone. Your own files are not touched."))))
+    (details-lines
+     (with-output-to-string (out)
+       (dolist (section sections)
+         (let ((in (remove-if-not (lambda (in) (equal in section)) free :key #'kept-thing-section)))
+           (format out "~a, ~a~%~a~%~%" (kept-section-title section)
+                   (tuatara.text:octets-words (reduce #'+ in :key #'kept-thing-octets))
+                   (names-shown in :most most
+                                   :name-of (lambda (thing)
+                                              (format nil "  ~a~@[: ~:d~]"
+                                                      (tuatara.text:one-line (kept-thing-name thing))
+                                                      (kept-thing-count thing)))))))
+       (write-string (staying-words things) out)
+       (when (plusp pinned) (format out "~:d you pinned ~:*~[~;goes~:;go~] too.~%" pinned))
+       (write-string "Your own files are not touched." out))
+     (and (member :auto-saves sections)
+          '(("The copies may be all there is of changes not saved: after a crash, or in another Tuatara now open."
+             . :warning)
+            "Save there first."))
+     '(("This cannot be undone." . :warning)))))
 
 (defun forget-things (things then)
   "Delete THINGS, KEPT-THINGs, in the background: their files on one thread, the

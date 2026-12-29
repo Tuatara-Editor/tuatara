@@ -365,13 +365,13 @@ when it is over (OPENINGS-TICK), with *UNTRUSTED-DIRECTORIES* as it was when
 it was decided. True."
   (let ((editor *editor*)
         (opening (cons nil nil))
-        (untrusted *untrusted-directories*))
+        (work (tuatara.runtime:carry-settings '(*untrusted-directories*) work)))
     (setf (car opening)
           (tuatara.runtime:make-guarded-thread
            (lambda ()
              (unwind-protect
                   (publish (cdr opening)
-                           (handler-case (let ((*untrusted-directories* untrusted)) (funcall work))
+                           (handler-case (funcall work)
                              (serious-condition (e) (format nil "~a not opened: ~a" name e))))
                ;; however it ends, the opening is over and said
                (unless (cdr opening) (publish (cdr opening) (format nil "~a not opened" name)))
@@ -390,25 +390,22 @@ it. The prompt is short; the kind, that the program runs outside the sandbox,
 what each answer does and REFUSAL are its details. When REFUSAL says why no
 copy may be opened, y is not offered, and with nothing asked the refusal is
 said and NIL returned."
-  (let ((prompt (format nil "Open ~a in ~a?" name label))
-        (e-words (if evidence
-                     "a copy of this evidence whatever its kind, which may run what it holds"
-                     "the file itself, which may run what it holds")))
+  (let* ((name (escape-controls name))
+         (prompt (format nil "Open ~a in ~a?" name label))
+         (e-words (if evidence
+                      "a copy of this evidence whatever its kind, which may run what it holds"
+                      "the file itself, which may run what it holds")))
     (cond ((not *open-externally-ask*)
            (if refusal (progn (message "~a" refusal) nil) #\y))
-          (refusal
-           (read-typed-answer prompt '((#\n "no") (#\e "execute"))
-                              :fresh t
-                              :details (format nil "~a is untrusted, ~a, and opened outside the sandbox.~%~a.~%~%~
-                                                    n: nothing is opened.~%e: ~a.~%"
-                                               name words refusal e-words)))
           (t
-           (read-typed-answer prompt '((#\y "yes") (#\n "no") (#\e "execute"))
+           (read-typed-answer prompt `(,@(unless refusal '((#\y "yes"))) (#\n "no") (#\e "execute"))
                               :fresh t
-                              :details (format nil "~a is untrusted, ~a, and opened outside the sandbox.~%~%~
-                                                    y: a copy, read only and yours alone.~%~
-                                                    n: nothing is opened.~%e: ~a.~%"
-                                               name words e-words))))))
+                              :details `(,(format nil "~a is untrusted, ~a, and opened outside the sandbox." name words)
+                                         ,(if refusal
+                                              (format nil "~a." refusal)
+                                              '(:answer "y" "a copy, read only and yours alone"))
+                                         (:answer "n" "nothing is opened")
+                                         (:answer "e" ,e-words)))))))
 
 (defun looked-at-to-open (native also)
   "What OPEN-EXTERNALLY-FILE has to know of the file at NATIVE before it asks, a
@@ -515,8 +512,8 @@ answered e, the file itself, whatever its kind, which may run what it holds."
 (defun install-open-externally ()
   "Bind \\`O' in lists of directories and PDFs' views to open the file in the
 desktop's program."
-  (define-key (symbol-value '*rimu-keymap*) "O" 'open-externally)
-  (define-key (symbol-value '*pdf-view-keymap*) "O" 'open-externally)
+  (define-key (mode-keymap 'rimu-mode) "O" 'open-externally)
+  (define-key (mode-keymap 'pdf-view-mode) "O" 'open-externally)
   (pushnew 'openings-tick *tick-functions*))
 
 (defparameter *mail-address-fields* '("to" "cc" "bcc" "subject" "body" "in-reply-to")
@@ -611,7 +608,7 @@ x-scheme-handler/mailto). An address of any other kind
             ((not (yes-or-no-p* (format nil "Open ~a in ~a?" (address-shown address) label)
                                 :details (format nil "~a~%~%It opens outside Tuatara.~:[~%What it asked for beyond ~
                                                       the address, subject and body is left out.~;~]~%"
-                                                 address (string= address asked))))
+                                                 (escape-controls address) (string= address asked))))
              (message "Not opened"))
             (t (start-detached program (append arguments (list address)) :label "open address")
                (message "Opened ~a" address))))))

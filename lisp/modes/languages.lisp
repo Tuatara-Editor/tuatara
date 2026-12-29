@@ -191,7 +191,7 @@ its own."
                       (cl-ppcre:create-scanner (format nil "^(?i)(~a)$" injection-names))
                     (error (e)
                       (refuse "The injection names of ~(~a~), ~s, are not a regular expression: ~a"
-                              name injection-names e)))))
+                              name injection-names (tuatara.runtime:failure-words e :said t))))))
            (queries (or queries grammar))
            (textobjects (let ((read (read-kind-query "textobjects" queries)))
                           (if (and read more-textobjects)
@@ -274,7 +274,7 @@ editor's thread.")
 (defun rules-failed (control &rest arguments)
   "Say that rules do not work, as MESSAGE does, or keep it to be said when in
 a thread of the background (*RULES-QUIET*)."
-  (tuatara.runtime:debug-report :error "~?" control arguments)
+  (tuatara.runtime:debug-report :error "~a" (apply #'format nil control arguments))
   (if *rules-quiet*
       (sb-concurrency:enqueue (apply #'format nil control arguments) *rules-unsaid*)
       (apply #'message control arguments)))
@@ -360,23 +360,20 @@ for again a little later (NOTE-RULES-UNANSWERED), until it has not answered
 *RULES-UNANSWERED-MOST* times. On the editor's thread they are compiled in
 the background, waited for at most *RULES-EDITOR-WAIT*: NIL past it, the
 editor carrying on as for a language without such rules, and the rules
-kept once compiled. Rules a key needs (all but those of colouring, which a
-later frame takes in) are waited for as a command's work is: the echo area
+kept once compiled. They are waited for as a command's work is: the echo area
 says they are being made ready once the wait has gone on a moment, and \\`C-g'
-gives up waiting."
+gives up waiting. A frame waits for none here: it asks only for rules kept
+already (RULES-AT-HAND)."
   (let ((known (funcall (second (assoc kind *language-queries*)) language)))
     (cond (known (and (tuatara.syntax:query-p known) known))
           ((not (on-editor-thread-p)) (compile-language-query language kind))
           ((rules-backing-off-p language) nil)
           (t (let ((thread (thread-once *compiling* (cons language kind)
                                         (lambda () (let ((*rules-quiet* t)) (compile-language-query language kind))))))
-               (if (member kind '(:colouring :injection :locals))
-                   ;; rules a frame draws by: a later frame takes them in
-                   (sb-thread:join-thread thread :timeout *rules-editor-wait* :default nil)
-                   (wait-interruptibly thread :seconds *rules-editor-wait*
-                                              :message (format nil "The ~a rules of ~(~a~) are being made ready..."
-                                                               (fourth (assoc kind *language-queries*))
-                                                               (language-name language))))
+               (wait-interruptibly thread :seconds *rules-editor-wait*
+                                          :message (format nil "The ~a rules of ~(~a~) are being made ready..."
+                                                           (fourth (assoc kind *language-queries*))
+                                                           (language-name language)))
                (let ((now (funcall (second (assoc kind *language-queries*)) language)))
                  (and (tuatara.syntax:query-p now) now)))))))
 
@@ -635,10 +632,17 @@ compiling, in the background, is done.")
 
 (defun rules-ready-p (language)
   "True when LANGUAGE's rules for colouring (its colours, its text in other
-languages, its local names) are compiled, or found not to compile."
-  (and (language-query language)
-       (or (null (language-injections language)) (language-injection-query language))
-       (or (null (language-locals language)) (language-locals-query language))))
+languages, its local names) are kept: compiled, or found not to compile or not
+to be there, so that asking for them waits for nothing."
+  (and (language-query language) (language-injection-query language) (language-locals-query language)))
+
+(defun compile-colouring-rules (language)
+  "Compile LANGUAGE's rules for colouring on this thread, the kinds RULES-READY-P asks
+for, quietly; in a job asked to stop, no further than the kind under way."
+  (let ((*rules-quiet* t))
+    (dolist (kind '(:colouring :injection :locals))
+      (tuatara.runtime:job-check-stop)
+      (language-compiled-query language kind))))
 
 (defun warm-rules (language)
   "Compile LANGUAGE's rules for colouring in a thread of its own, unless they
@@ -648,13 +652,25 @@ Returns the thread, or NIL."
     (thread-once *warming* language
                  (lambda ()
                    (unwind-protect
-                        (let ((*rules-quiet* t))
-                          (language-compiled-query language :colouring)
-                          (language-compiled-query language :injection)
-                          (language-compiled-query language :locals))
+                        (compile-colouring-rules language)
                      (sb-ext:atomic-incf (car tuatara.syntax:*rules-generation*))
                      (ignoring-errors-reported ("waking the editor for new rules")
                        (tuatara.runtime:host-wake tuatara.runtime:*host*)))))))
+
+(defun make-colouring-rules (language)
+  "Have LANGUAGE's rules for colouring compiled (RULES-READY-P), for work that
+colours only once they are there, however long it takes. On the editor's thread
+that is one wait for all of them, the editor reading keys, and \\`C-g' gives it
+up; in a job, asked to stop, it stops between two kinds of them. True when they
+were waited for to the end, NIL when that was given up."
+  (cond ((or (rules-ready-p language) (rules-backing-off-p language)) t)
+        ((on-editor-thread-p)
+         (let ((thread (warm-rules language)))
+           (or (null thread)
+               (values (wait-interruptibly thread
+                                           :message (format nil "The colouring rules of ~(~a~) are being made ready..."
+                                                            (language-name language)))))))
+        (t (compile-colouring-rules language) t)))
 
 (defun thread-once (table key function)
   "The thread running FUNCTION for KEY, kept in TABLE (a synchronized table)
@@ -674,6 +690,12 @@ its own."
                          (remhash key table)))))
                  :name "tuatara rules"))))))
 
+(defun say-unsaid-rules ()
+  "Say, on the editor's thread, what compiling rules in the background found
+wrong (*RULES-UNSAID*)."
+  (loop for text = (sb-concurrency:dequeue *rules-unsaid*)
+        while text do (message "~a" text)))
+
 (defun rules-at-hand (language &key (wait *rules-wait*))
   "True when LANGUAGE's rules for colouring are compiled, compiling them in the
 background when not, and waiting up to WAIT seconds for that; what failed
@@ -683,8 +705,7 @@ meanwhile is said."
                (when (and thread (plusp wait))
                  (sb-thread:join-thread thread :timeout wait :default nil))
                (rules-ready-p language)))
-    (loop for text = (sb-concurrency:dequeue *rules-unsaid*)
-          while text do (message "~a" text))))
+    (say-unsaid-rules)))
 
 (defun kind-face (kind style level)
   "The face for names defined as KIND (such as variable.parameter) in STYLE at
@@ -834,14 +855,15 @@ left alone be parsed afresh (SYNTAX-REFRESH-TICK)."
   (pushnew 'syntax-refresh-tick *tick-functions*))
 
 (defun syntax-refresh-tick (editor)
-  "Tick function: parse afresh, in the background, the text of each buffer
-left alone long enough since parses after its edits
-\(TUATARA.SYNTAX:REFRESH-SYNTAX), have colours only moved with its latest edits
-worked out anew (TUATARA.SYNTAX:SETTLE-INJECTIONS), and start parsing a buffer whose grammar was
-not to be had before. Asks to be called when the next one is due, or when
-rules not answered for may be asked for again (*RULES-UNANSWERED*).
-Complexity: O(buffers), one look at each."
+  "Tick function: parse afresh, in the background, the text of each buffer left
+alone long enough since parses after its edits (TUATARA.SYNTAX:REFRESH-SYNTAX),
+have colours only moved with its latest edits worked out anew
+\(TUATARA.SYNTAX:SETTLE-INJECTIONS), and start parsing a buffer whose grammar
+was not to be had before, as soon as it is loaded. Asks to be called when the
+next one is due, or when rules not answered for may be asked for again
+\(*RULES-UNANSWERED*). Complexity: O(buffers), one look at each."
   (declare (ignore editor))
+  (say-unsaid-rules)
   (let ((soonest nil) (now (get-internal-real-time)))
     (labels ((want (wait) (setf soonest (if soonest (min soonest wait) wait)))
              (unanswered (language entry)
@@ -864,7 +886,8 @@ Complexity: O(buffers), one look at each."
               (let ((language (tuatara.buffer:buffer-local buffer :syntax-pending)))
                 (when language
                   (let ((next (or (tuatara.buffer:buffer-local buffer :syntax-pending-next) 0)))
-                    (if (< now next)
+                    ;; a grammar loaded since, whose end woke the editor, is taken at once, however long the wait
+                    (if (and (< now next) (not (tuatara.syntax:grammar-answered-p (language-grammar language))))
                         (want (/ (float (- next now) 1f0) internal-time-units-per-second))
                         (let ((tries (setf (tuatara.buffer:buffer-local buffer :syntax-pending-tries)
                                            (1+ (or (tuatara.buffer:buffer-local buffer :syntax-pending-tries) 0)))))
@@ -914,6 +937,14 @@ one tree-sitter refuses."
   (let ((editor (running-editor)))
     (and editor (buffer-windows buffer editor) t)))
 
+(defmethod tuatara.syntax:host-shown-ranges ((host defaults-host) buffer)
+  "The octets of BUFFER's text in the rows of every window showing it in the
+editor running."
+  (let ((editor (running-editor)))
+    (and editor
+         (loop for window in (buffer-windows buffer editor)
+               append (tuatara.display:shown-ranges (tuatara.display:window-rows window))))))
+
 (defmethod tuatara.syntax:host-say-helper-ended ((host defaults-host) helper)
   "Say that HELPER, a program running the grammars, ended while no parse ran
 in it (a parse that was running says so itself); its text is parsed again
@@ -955,7 +986,7 @@ save and restart."
     (tuatara.runtime:debug-report :error "the ~a grammar failed reading ~a~@[: ~a~]"
                                   (tuatara.syntax:grammar-name grammar)
                                   (tuatara.buffer:buffer-name (tuatara.syntax:syntax-buffer syntax))
-                                  (and (typep fault 'condition) fault))
+                                  (and (typep fault 'condition) (tuatara.runtime:failure-words fault)))
     (if fault
         (message "The ~a grammar failed while reading ~a, as it did on other texts: its colours and syntax ~
                   are off until Tuatara starts again.~:[ Save your work and restart.~;~]"

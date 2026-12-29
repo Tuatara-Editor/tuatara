@@ -129,6 +129,10 @@ one in a comment is counted. Complexity: O(n) in HTML."
   "The value of NODE's attribute NAME, or NIL."
   (cdr (assoc name (second node) :test #'string=)))
 
+(defun xml-flag-p (node name)
+  "True when the attribute NAME of the element NODE is 1, true or on."
+  (and (member (xml-attribute node name) '("1" "true" "on") :test #'equal) t))
+
 (defun xml-children (node)
   "The children of the element NODE."
   (cddr node))
@@ -578,12 +582,12 @@ END) as XML-ELEMENTS gives them, or NIL; what follows it is not looked at."
           ((member (char xml (1+ at)) '(#\/ #\? #\!))
            (setf p (1+ at)))
           (t
-            (let* ((name-end (or (position-if #'xml-name-end-p xml :start (1+ at) :end end) (return)))
-                   (name (subseq xml (1+ at) name-end))
-                   (element (xml-element xml name :start at :end end)))
-              (unless element (return))
-              (push (list* name element) found)
-              (setf p (cdr element)))))))
+           (let* ((name-end (or (position-if #'xml-name-end-p xml :start (1+ at) :end end) (return)))
+                  (name (subseq xml (1+ at) name-end))
+                  (element (xml-element xml name :start at :end end)))
+             (unless element (return))
+             (push (list* name element) found)
+             (setf p (cdr element)))))))
     (nreverse found)))
 
 (defun xml-element-inner (xml element)

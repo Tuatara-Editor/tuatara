@@ -322,11 +322,11 @@ every editor session applies the startup theme, so tests about faces start clean
   (let ((tuatara.frontend.tui::*direct-colour* nil) (tuatara.frontend.tui::*terminal-colours* 256))
     (is = 233 (tuatara.frontend.tui::terminal-colour "#080d15"))))
 
-(defun themed-session (&key style keys init actions)
+(defun themed-session (&key style words keys init actions)
   "The theme in force after a session whose frontend reports the desktop's
-STYLE, with KEYS typed, INIT (a string) as the init file, and ACTIONS, a list of
+STYLE, and says WORDS of it, with KEYS typed, INIT (a string) as the init file, and ACTIONS, a list of
 (KEYS FUNCTION): KEYS typed, then FUNCTION called with the frontend in its turn."
-  (let ((f (tuatara.frontend.fake:make-fake-frontend :desktop-style style))
+  (let ((f (tuatara.frontend.fake:make-fake-frontend :desktop-style style :desktop-style-words words))
         (file (format nil "~atheme-init-~d.lisp" (namestring (uiop:temporary-directory)) (random 1000000))))
     (with-open-file (o file :direction :output :if-exists :supersede) (write-string (or init "") o))
     (unwind-protect
@@ -402,6 +402,24 @@ STYLE, with KEYS typed, INIT (a string) as the init file, and ACTIONS, a list of
         (themed-session :style :light :keys "M-x t o g g l e - l i g h t - d a r k - t h e m e RET"
                         :actions (list (list nil (lambda (f) (setf (tuatara.frontend.fake:fake-desktop-style f) :dark)))
                                        (list nil (lambda (f) (setf (tuatara.frontend.fake:fake-desktop-style f) :light))))))))
+
+(define-test (themes desktop-style-self-check)
+  ;; what self-check adds to the frontend's words: whether the theme follows, and why not
+  (with-theme-restored
+    (let ((tuatara-user:*follow-desktop-style* t)
+          (tuatara.defaults::*theme-chosen* nil))
+      (flet ((words (style &optional (words "it is so"))
+               (tuatara.defaults::style-self-check-words
+                (tuatara.frontend.fake:make-fake-frontend :desktop-style style :desktop-style-words words))))
+        (is equal "it is so; the theme follows it" (words :dark))
+        (is equal "it is so; the theme stays as it is: M-x load-theme chooses one" (words nil))
+        (false (words :dark nil))
+        (let ((tuatara.defaults::*theme-chosen* t))
+          (is equal "it is so; the theme does not follow it: a theme was chosen and is kept" (words :dark)))
+        (let ((tuatara-user:*follow-desktop-style* nil))
+          (is equal "it is so; the theme does not follow it, as *follow-desktop-style* is nil" (words :dark))))))
+  (true (search "a terminal does not tell it"
+                (nth-value 1 (tuatara.frontend:frontend-desktop-style (tuatara.frontend.tui:make-tui-frontend))))))
 
 (define-test (themes every-coloured-face-themed)
   ;; a face defined with colours has its own in the Ao themes, which choose them

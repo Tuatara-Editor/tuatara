@@ -8,7 +8,7 @@
 ;;;; grammar, brackets in strings, comments and character literals count for
 ;;;; nothing: the tree says where the partner is, however far when the two
 ;;;; brackets begin and end a node of it, else the brackets are counted within
-;;;; that node. Without a grammar they are counted within *show-paren-reach*
+;;;; that node. Without a grammar they are counted within *matching-bracket-reach*
 ;;;; octets either side. What was found is kept until point or the text
 ;;;; changes. Not in the lists and help buffers (special-mode's).
 
@@ -22,7 +22,7 @@ point when it closes, else the one after it when it opens.
 - nil: show none."
   :values boolean)
 
-(defparameter *show-paren-reach* (* 64 1024)
+(defparameter *matching-bracket-reach* (* 64 1024)
   "The most octets either side of a bracket looked through for its partner;
 a partner further away is not shown.")
 
@@ -60,11 +60,11 @@ child of, as two values; NIL when no bracket token is there."
 (defun counted-within (syntax at low high forward)
   "The partner of the bracket at octet AT found by counting brackets towards
 the end of the node around it, LOW or HIGH, FORWARD or back, SYNTAX's
-strings and comments not counting; at most *SHOW-PAREN-REACH* octets away,
+strings and comments not counting; at most *MATCHING-BRACKET-REACH* octets away,
 looked through a few kilobytes first. Two values as COUNTED-PARTNER gives
 them; :NONE when there is none within reach."
   (let ((rope (tuatara.syntax:syntax-rope syntax)))
-    (dolist (reach (list 4096 *show-paren-reach*) :none)
+    (dolist (reach (list 4096 *matching-bracket-reach*) :none)
       (let ((from (if forward at (max low (- at reach))))
             (to (if forward (min high (+ at 1 reach)) (1+ at))))
         (multiple-value-bind (partner same)
@@ -122,15 +122,15 @@ cannot tell: no bracket token at AT, or an error in the node around it."
 
 (defun counted-bracket-partner (buffer syntax at forward)
   "The partner of the bracket at octet AT of BUFFER found by counting brackets
-within *SHOW-PAREN-REACH* octets of it, FORWARD or back: in SYNTAX's strings
+within *MATCHING-BRACKET-REACH* octets of it, FORWARD or back: in SYNTAX's strings
 and comments, when SYNTAX is given, they count for nothing (asked of the tree
 for the side looked through only). Two values: the partner's octet and whether
 it is of AT's kind; or NIL and :END when the text ended first, NIL and NIL
 when the reach did."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (size (tuatara.text:rope-octet-length rope))
-         (from (if forward at (max 0 (- at *show-paren-reach*))))
-         (to (if forward (min size (+ at 1 *show-paren-reach*)) (1+ at)))
+         (from (if forward at (max 0 (- at *matching-bracket-reach*))))
+         (to (if forward (min size (+ at 1 *matching-bracket-reach*)) (1+ at)))
          (spans (if syntax (coerce (tuatara.syntax:opaque-spans syntax from to) 'simple-vector) #())))
     (multiple-value-bind (partner same) (counted-partner rope spans at forward from to)
       (cond (partner (values partner same))
@@ -144,7 +144,7 @@ closes, else the one after it when it opens; NIL when neither is a bracket,
 when it is in a string or comment, or when its partner cannot be found near
 enough. Where BUFFER's language has a grammar the tree says where the partner
 is (TREE-BRACKET-PARTNER); else, and where the tree has an error around the
-bracket, the brackets are counted within *SHOW-PAREN-REACH* octets."
+bracket, the brackets are counted within *MATCHING-BRACKET-REACH* octets."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (size (tuatara.text:rope-octet-length rope))
          (before (and (plusp point) (tuatara.text:rope-octet rope (1- point))))
@@ -219,7 +219,7 @@ after it when it opens, is shown with its partner in :paren-match, or in
 :paren-mismatch when the partner is of another kind or there is none. With a
 count, on when it is positive, off when it is zero or less."
   (setf *show-matching-bracket* (switched-by-count *show-matching-bracket*))
-  (message "Matching brackets ~:[not shown~;shown~]" *show-matching-bracket*))
+  (message "Matching brackets ~:[off~;on~]" *show-matching-bracket*))
 
 (define-setting *say-matching-bracket* t
   "Whether typing a closing bracket says what its partner is when it is out of
@@ -280,7 +280,7 @@ has none or one of another kind."
                         (echo "Matches ~a" (open-bracket-line-text buffer partner)))))
                 ((eq same :end) (echo "No matching parenthesis found"))))))))
 
-(defun install-show-paren ()
+(defun install-show-matching-bracket ()
   "Show the bracket that pairs with the one at point (*SHOW-MATCHING-BRACKET*),
 and say what a closing bracket typed pairs with (*SAY-MATCHING-BRACKET*)."
   (add-highlight-function 'paren-highlights :marks)

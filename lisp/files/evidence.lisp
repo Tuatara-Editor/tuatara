@@ -16,7 +16,8 @@
   "The PLACE-MARK that keeps NAME, a file on another machine (/ssh:HOST:/path), told
 by its name alone, nothing asked of the server: by the entries of
 *EVIDENCE-DIRECTORIES* as written, and by ALSO, further paths of theirs there,
-each (PATH . KEPT-ENTRY). NIL when it is kept by none."
+each (PATH . KEPT-ENTRY). An entry for the root there, /ssh:HOST:/, keeps every
+name on HOST. NIL when it is kept by none."
   (let ((kept (kept-places-now)))
     (when kept
       (let* ((entries (kept-places-entries kept))
@@ -24,14 +25,16 @@ each (PATH . KEPT-ENTRY). NIL when it is kept by none."
                                        when (eq :remote (kept-entry-kind entry))
                                          collect (cons (kept-entry-name entry) entry)))))
         (or (handler-case
-                (map-names-up (tuatara.io:without-end-slash (nfc-name name))
-                              (lambda (directory)
-                                (let ((entry (or (cdr (find-if (lambda (path)
-                                                                 (path-matches-p (car path) directory))
-                                                               paths))
-                                                 (find-if (lambda (entry) (pattern-marks-p entry directory))
-                                                          entries))))
-                                  (and entry (make-place-mark :marked directory (kept-entry-given entry))))))
+                (flet ((marked (directory &optional (paths paths))
+                         (let ((entry (or (cdr (find-if (lambda (path) (path-matches-p (car path) directory)) paths))
+                                          (find-if (lambda (entry) (pattern-marks-p entry directory)) entries))))
+                           (and entry (make-place-mark :marked directory (kept-entry-given entry))))))
+                  (let ((name (nfc-name name)))
+                    (or (map-names-up (tuatara.io:without-end-slash name) #'marked)
+                        ;; the root there, which going up ends short of; a * as an entry's last name is some
+                        ;; directory in it, never itself
+                        (let ((paths (remove-if (lambda (path) (uiop:string-suffix-p (car path) "/*")) paths)))
+                          (marked (concatenate 'string (subseq name 0 (remote-prefix-length name)) "/") paths)))))
               ;; an expression given up on
               (error (e) (make-place-mark :failed name nil (princ-to-string e))))
             (let ((entry (find :unread entries :key #'kept-entry-kind)))
@@ -128,19 +131,14 @@ leads to counting, or has another name that is or may be in an evidence
 directory: what no view of *FILE-VIEWS* reads in place."
   (and (evidence-reason path nil t) t))
 
-(defparameter *second-name-words*
-  "it has more than one name, and one may be in an evidence directory (*evidence-directories*)"
-  "The reason a file with another name that may be in an evidence directory
-opens safely (EVIDENCE-REASON).")
-
 (defun evidence-reason (path &optional stamp look)
   "Why the file at PATH, a full native name, opens safely as evidence, a phrase, or
 NIL, and as a second value the kind of reason (TUATARA.IO:SAFE-VISIT-KIND):
 :EVIDENCE when it is in an evidence directory, links followed; :HELD when whether
-it is cannot be told, as while an entry cannot be read; :SECOND-NAME when, by its STAMP, it has another name that may
-be in one. With LOOK and no STAMP, its stamp is looked at, only once its path has
-shown it is in none: looking reads the links on the way, which changes their
-access times."
+it is cannot be told, as while an entry cannot be read; :SECOND-NAME when, by its STAMP, it has another name
+that may be in one. With LOOK and no STAMP, its stamp is looked at, only once
+its path has shown it is in none: looking reads the links on the way, which
+changes their access times."
   (tuatara.io:with-places-looked-at-once ()
     (let ((mark (evidence-mark path :follow t)))
       (cond ((and mark (eq :marked (place-mark-kind mark)))
@@ -160,18 +158,24 @@ access times."
 might be, when it opened: it stays opened safely whatever becomes of its name."
   (and (member kind '(:evidence :second-name)) t))
 
-(defun evidence-refusal (operation path)
-  "The words refusing OPERATION (a verb phrase, \"save\") on PATH, a place that is
-kept from being written, as every refusal says them, or NIL: told by PATH and
-where it is (EVIDENCE-MARK), before anything is begun. The write itself asks more."
+(defun evidence-writing-refused (operation path)
+  "The WRITING-REFUSED, not signalled, for OPERATION (a verb phrase, \"save\") on
+PATH, a place that is kept from being written, or NIL: told by PATH and where it
+is (EVIDENCE-MARK), before anything is begun. The write itself asks more."
   (let ((mark (evidence-mark path)))
     (and mark
-         (princ-to-string
-          (make-condition 'tuatara.io:writing-refused
-                          :operation operation
-                          :path (abbreviated-path
-                                 (tuatara.io:clean-path (tuatara.io:native (tuatara.io:expand-path path))))
-                          :reason (place-mark-words mark))))))
+         (make-condition 'tuatara.io:writing-refused
+                         :operation operation
+                         :path (abbreviated-path
+                                (tuatara.io:clean-path (tuatara.io:native (tuatara.io:expand-path path))))
+                         :reason (place-mark-words mark)))))
+
+(defun evidence-refusal (operation path)
+  "The words refusing OPERATION (a verb phrase, \"save\") on PATH, a place that is
+kept from being written, as every refusal says them, or NIL
+\(EVIDENCE-WRITING-REFUSED)."
+  (let ((refused (evidence-writing-refused operation path)))
+    (and refused (princ-to-string refused))))
 
 ;;; Buffers of evidence
 
@@ -356,16 +360,16 @@ written. :KIND is :PATH, :PATTERN (one with ** in it, a name or a regular
 expression), :REMOTE (one on another machine, told as a file there is opened or
 written) or :UNREAD (every file is evidence until it is mended). :WHY says, in
 words, why one is unread, or by which links in evidence the way of another goes,
-as they are not read and what they lead to is not marked; else NIL. :PLACES are directories of this machine: for a path
-those it marks as far as is known, there now or not; for a pattern those to look
-below. :ANYWHERE is true for a pattern that names no directory to look below, so
-that it may match anywhere. :MARKS is a function of a directory's
-native name, :MARKED when this entry marks it, :FAR when it is on a drive of
-another machine, which may not answer, else NIL; it looks at nothing on the
-disk, and signals an error when an expression takes too long. :WAITING is the
-drive of another machine the entry leads through that has not been looked at, or
-NIL. Looks at the disk, so it is called in the background; an error when the
-drives mounted cannot be told."
+as they are not read and what they lead to is not marked; else NIL. :PLACES are directories of this
+machine: for a path those it marks as far as is known, there now or not; for a
+pattern those to look below. :ANYWHERE is true for a pattern that names no
+directory to look below, so that it may match anywhere. :MARKS is a function of
+a directory's native name, :MARKED when this entry marks it, :FAR when it is on
+a drive of another machine, which may not answer, else NIL; it looks at nothing
+on the disk, and signals an error when an expression takes too long. :WAITING is
+the drive of another machine the entry leads through that has not been looked
+at, or NIL. Looks at the disk, so it is called in the background; an error when
+the drives mounted cannot be told."
   (let* ((kept (kept-places-now)) (look (and kept (take-places-look kept))))
     (loop for entry in (and kept (kept-places-entries kept))
           collect

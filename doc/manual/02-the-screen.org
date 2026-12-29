@@ -450,6 +450,7 @@ follow the mode name, each when it applies.
 | Following                             | The buffer follows its file as it grows, like =tail -f= (=follow-file=).                                                          |
 | Counting lines 40%                    | Tuatara is counting the lines of a large file.                                                                                    |
 | Saving 50%                            | A save is under way. Another buffer's save shows with its name.                                                                   |
+| Save waits                            | The file is saved once something before it is done: its text laid out, say.                                                       |
 | Changed on disk                       | Another program changed the file after you read it.                                                                               |
 | Deleted on disk                       | The file was removed.                                                                                                             |
 | Stale, read-only                      | The file was rewritten on disk while it was shown, so the buffer is read-only. =revert-buffer= reads it again.                    |
@@ -657,11 +658,24 @@ A prompt is kept short: the thing asked about and the keys that answer it, as
 in =Trust ~/repo? (y, l or n)=. What each answer does, warnings and anything
 longer show in a window at the bottom of the frame, called =*Question*=, while
 the question waits. The keys it names are the ones bound now, coloured as
-keys are in help, and a file's name in it shows every character it has.
+keys are in help, and a file's name in it shows every character it has, a line
+end as =^J=. Where it says what each answer does, those lines begin with the
+key, and the rest is set in, so that no name can pass for an answer. In a small
+frame a long name is cut in its middle, and lines are left out and counted, so
+that the keys and what they do stay in view. A warning, such as =It cannot be
+put back.=, stays too: where there is no room for the window it stands before
+the question.
 What it says can change as you type: a reason the last answer was refused
 goes once you type something. The window goes when the question ends,
 whether you answer it, give it up with ~C-g~ or an error ends it. The
 questions of packages show their details the same way.
+
+You may type the answer before the question is there, as in ~C-x C-s y RET~,
+when the question follows your key at once. A question that comes after Tuatara
+waited for more than a tenth of a second, for a save, a program or other work in
+the background, or that such work asks, takes nothing you typed before it was
+shown. Those keys are thrown away, so press the answer again. Recorded keys
+answer the questions of their own commands either way (chapter 4).
 
 A question that offers a text to start with selects it, so that typing
 replaces it and ~RET~ takes it.

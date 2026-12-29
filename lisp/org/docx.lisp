@@ -16,6 +16,8 @@
   (relations '()
              :documentation "The files and addresses the XML of DOCX names, for each part naming any (PART . RELATIONS),
 each relation (ID TYPE TARGET EXTERNAL), the latest first.")
+  (relation-ids (make-hash-table :test 'equal)
+                :documentation "The id of each relation of DOCX by (PART TYPE TARGET) (DOCX-RELATION).")
   (drawings 0 :documentation "How many pictures DOCX shows.")
   (section '()
            :documentation "The page of DOCX, a plist, from which a section of columns takes its own: :REFERENCES,
@@ -66,16 +68,14 @@ names (DOCX-RELATION): its text, its footnotes, or a header or footer.")
   "The id of a relation of the part being written (*DOCX-PART*) to TARGET, of
 TYPE (image, hyperlink), made the first time it is asked for there: a relation
 belongs to the part that names it."
-  (let* ((relations (docx-relations-of *docx-part*))
-         (found (find-if (lambda (r) (and (string= (second r) type) (string= (third r) target))) relations)))
-    (if found
-        (first found)
+  (let ((key (list *docx-part* type target)) (ids (docx-relation-ids *office-document*)))
+    (or (gethash key ids)
         ;; a name of their own, so that a template's relations keep theirs
-        (let ((id (format nil "rIdTuatara~d" (1+ (length relations))))
+        (let ((id (format nil "rIdTuatara~d" (1+ (hash-table-count ids))))
               (entry (or (assoc *docx-part* (docx-relations *office-document*) :test #'string=)
                          (first (push (list *docx-part*) (docx-relations *office-document*))))))
           (push (list id type target external) (cdr entry))
-          id))))
+          (setf (gethash key ids) id)))))
 
 (defmethod office-bookmarked ((document docx) name text)
   "TEXT between Word's start and end of the bookmark NAME."

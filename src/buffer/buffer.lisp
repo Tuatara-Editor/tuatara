@@ -50,8 +50,8 @@ or NIL while they are not counted (BUFFER-UNDO-OCTETS counts them).")
               :documentation "For each batch on the undo and redo stacks that swapped the whole
 text, the octets it holds, worked out once.")
    (line-ending :initform :lf :reader buffer-line-ending
-                :documentation "How the buffer's lines end, as its :LINE-ENDING buffer-local says, kept
-here too: it is read for every line the display and line commands look at.")
+                :documentation "How the buffer's lines end, :LF, :CRLF or :CR: a slot and no buffer-local, as it
+is read for every line the display and line commands look at.")
    (locals :initform (make-hash-table :test 'eq :synchronized t) :accessor buffer-locals
            :documentation "Buffer-local variable values, keyed by symbol; safe to read and write from
 several threads at once (redisplay reads them while an evaluation may write them).")
@@ -98,6 +98,10 @@ buffers come and go, never changed in place, so that any thread may read it.")
 (defvar *find-file-functions* '()
   "Functions called with a buffer just made for a file it visits: this is
 where the defaults choose its major mode.")
+
+(defvar *make-buffer-functions* '()
+  "Functions called with a buffer just made (MAKE-BUFFER), before any list has
+it, on the thread making it: whose it is, say.")
 
 (defvar *kill-buffer-functions* '()
   "Functions called with a buffer just before KILL-BUFFER removes it, to release
@@ -158,7 +162,8 @@ past the limit."
 
 (defun make-buffer (name &key (text "") file)
   "Create and return a buffer called NAME holding TEXT (a string, an octet vector or
-a rope), visiting FILE if given. NAME must not be in use."
+a rope), visiting FILE if given. NAME must not be in use. Whoever wants to know
+of each buffer made is told (*MAKE-BUFFER-FUNCTIONS*)."
   (when (find-buffer name)
     (refuse "A buffer named ~s already exists" name))
   (let* ((rope (tuatara.text:make-rope text))
@@ -167,6 +172,7 @@ a rope), visiting FILE if given. NAME must not be in use."
     (setf (buffer-point-anchor buffer) (tuatara.text:make-anchor version 0 :bias :after)
           (buffer-content-number buffer) (tuatara.text:version-number version)
           (buffer-saved-number buffer) (tuatara.text:version-number version))
+    (tuatara.runtime:run-hook *make-buffer-functions* buffer)
     (publish *buffers* (cons buffer *buffers*))
     buffer))
 
@@ -492,9 +498,10 @@ bounds it was given."
 - a size, 1 octet or more: a whole number of octets, or words such as \"512M\".
 
 With nil every change is kept, so that each can be undone, back to the text
-as it was when the buffer was opened. Nothing is let go unless you ask for
-it: in forensic work, a change silently made impossible to take back would
-be evidence lost.
+as it was when the buffer was opened, but for the texts between when a file
+rewritten over and over is read again by itself (*RELOAD-CHANGED-FILES*).
+Nothing else is let go unless you ask for it: in forensic work, a change
+silently made impossible to take back would be evidence lost.
 
 With a number, a buffer's undo and redo together keep at most that many
 octets: the text each change took away and put in, one to two hundred
@@ -1048,11 +1055,47 @@ them (MAKE-UNDO-PLACE) goes on top of the one group."
     (when (and (not (eq stack since)) (tailp since stack))
       (let ((groups (ldiff stack since)))
         (when (rest groups)
-          (let ((merged (cons (loop for group in groups append group) since)))
-            (dolist (place (buffer-local buffer 'undo-places))
-              (when (and (tailp (car place) stack) (not (tailp (car place) since)))
-                (setf (car place) merged)))
-            (setf (buffer-undo-stack buffer) merged)))))))
+          (put-merged-group buffer since (loop for group in groups append group)))))))
+
+(defun put-merged-group (buffer since group)
+  "Put GROUP in BUFFER's undo stack in place of what is on it above SINCE,
+which GROUP takes back all of; a place in the history there goes on top of it."
+  (let ((stack (buffer-undo-stack buffer)) (merged (cons group since)))
+    (dolist (place (buffer-local buffer 'undo-places))
+      (when (and (tailp (car place) stack) (not (tailp (car place) since)))
+        (setf (car place) merged)))
+    (setf (buffer-undo-stack buffer) merged)))
+
+(defun forget-texts-between (buffer since)
+  "Make what was done in BUFFER since its undo stack was SINCE (BUFFER-UNDO-STACK,
+taken then) one change of the whole text, the texts between let go of: undo then
+goes from the text now to the one there was then, and a position goes through it
+where it is, cut to the other text's size. Returns true, or NIL with nothing done
+when that is not two undo groups or more, when SINCE is no longer under what is on
+the stack (undone, or let go of), or when a place in the history (MAKE-UNDO-PLACE)
+stands between. Complexity: O(what the edits among them changed)."
+  (let* ((stack (buffer-undo-stack buffer)) (now (buffer-text buffer)))
+    (when (and (tailp since stack) (not (eq stack since)) (not (eq (rest stack) since))
+               (notany (lambda (place) (loop for cell on (rest stack) until (eq cell since)
+                                               thereis (eq cell (car place))))
+                       (buffer-local buffer 'undo-places)))
+      (let* ((made (loop for group in (ldiff stack since) append group))
+             (before (let ((text now))
+                       (dolist (batch made text) (let ((swap (tuatara.text:batch-swap batch)))
+                                             (setf text (if swap
+                                                            (tuatara.text:swap-before swap)
+                                                            (values (tuatara.text:text-before-batch text batch))))))))
+             (contents (buffer-batch-contents buffer))
+             (batch (flet ((cut (rope)
+                             (let ((size (tuatara.text:rope-octet-length rope)))
+                               (lambda (position bias) (declare (ignore bias)) (min position size)))))
+                      (tuatara.text:swap-batch before now (cut now) (cut before)))))
+        (setf (gethash batch contents)
+              (cons (car (gethash (first (last made)) contents)) (cdr (gethash (first made) contents))))
+        (put-merged-group buffer since (list batch))
+        ;; counted again when it is asked for
+        (setf (buffer-undo-held buffer) nil)
+        t))))
 
 (defun make-undo-place (buffer &key let-go)
   "A place in BUFFER's undo history: where it stands now, for work given now
@@ -1155,7 +1198,7 @@ Visiting a file sets it from the file (DETECT-LINE-ENDING).")
 (defun (setf buffer-line-ending) (ending buffer)
   "Have BUFFER's lines end as ENDING says, :LF, :CRLF or :CR
 \(BUFFER-LINE-ENDING); its text is left as it is."
-  (setf (buffer-local buffer :line-ending) ending))
+  (setf (slot-value buffer 'line-ending) ending))
 
 (defun buffer-crlf-p (buffer)
   "True when BUFFER's lines end with a carriage return and a newline."
@@ -1649,8 +1692,6 @@ of its own package."
 
 (defun (setf buffer-local) (value buffer name)
   "Set buffer-local variable NAME in BUFFER to VALUE."
-  (when (eq name :line-ending)
-    (setf (slot-value buffer 'line-ending) (or value :lf)))
   (setf (gethash name (buffer-locals buffer)) value))
 
 (defun buffer-read-only-p (buffer)

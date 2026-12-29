@@ -913,9 +913,11 @@ list starts on its first line, on a screen WIDTH by HEIGHT."
 (defun as-daemon-client (client others)
   "A step of RUN-KEYS making its editor one running in the background (its
 idle frontend another fake one), its frame CLIENT's, CLIENT and OTHERS among
-its clients."
+its clients. The buffer shown stays every client's, as those a daemon has
+before its first client do."
   (lambda ()
     (let ((editor tuatara.command:*editor*))
+      (tuatara.command:keep-for-every-client (list (tuatara.command:selected-window-buffer editor)))
       (setf (tuatara.command:editor-idle-frontend editor) (tuatara.frontend.fake:make-fake-frontend)
             (tuatara.command:editor-clients editor)
             (append (tuatara.command:editor-clients editor) (cons client others))

@@ -115,10 +115,10 @@ passed over; only a hand edit, or a release breaking this rule, writes one. A
 later field may still only add information, never narrow or condition a trust; a
 narrowing is a line of a new kind. The cache, the packages fetched and the
 grammar store are rebuilt: they may be deleted at any time.
-`test/api/kept-files.sexp` pins each file's class and format version,
-`test/kept-files/` holds the lists as each release wrote them, and the
-`kept-files` tests fail when a release no longer reads them;
-`tools/pin-kept-files.sh` writes the pin again at each version bump.
+`data/kept-files.sexp` lists the files, `test/api/kept-files.sexp` pins each
+one's class and format version, `test/kept-files/` holds the lists as each
+release wrote them, and the `kept-files` tests fail when a release no longer
+reads them; `tools/pin-kept-files.sh` writes the pin again at each version bump.
 
 ## Dependencies
 

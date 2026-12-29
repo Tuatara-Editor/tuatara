@@ -358,6 +358,26 @@ that has sub-items, and Org counts for you. It shows how many boxes are
 ticked out of how many there are, such as =[2/5]=, and keeps the count
 current as you tick. =[%]= shows a percentage instead.
 
+An item with boxes under it takes its own box from them: ticked when all of
+them are, empty when all are empty, and =[-]= in between, also when one of them
+is only half done. What a count takes in can be said with the property
+=COOKIE_DATA= in the heading's drawer, as in Org. =checkbox= counts the boxes
+under a heading that has =TODO= headings under it as well, =todo= counts only
+those headings and leaves the counts of its items alone, and =recursive= counts
+everything below, not only what stands right under it:
+
+#+begin_example
+,* The house [2/5]
+:PROPERTIES:
+:COOKIE_DATA: recursive
+:END:
+- [-] Kitchen [1/2]
+  - [X] Walls
+  - [ ] Floor
+- [X] Hall
+- [ ] Bath
+#+end_example
+
 When you tick a box, Tuatara notes the time in a small drawer under the item.
 That lets the agenda show later what you finished on which day. If you do not
 want these notes, set =*org-log-checkboxes*= to =nil=. It is =t= as standard.
@@ -1916,6 +1936,12 @@ never holds up typing; the list comes up once that is done. This suits settings
 files well: the note says why each setting is there, and the file the program
 reads is made from it.
 
+In a note opened safely (chapter 13) neither command writes anything, and the
+message says so. The note itself says which files are written and what goes into
+them, and a note opened safely is one you do not trust to say that. ~M-x
+end-safe-visit~ opens it as usual, and then the commands list the files and ask,
+as they do in a note that is only read-only.
+
 A file name with directories in it, such as =:tangle ~/.config/foot/foot.ini=,
 needs the directories to exist. A block with =:mkdirp yes= makes them as it is
 written, and one with =:mkdirp no= never does. For a block that says nothing,
@@ -3246,7 +3272,12 @@ words of the template, before you pass it on.
 
 What the note of a LaTeX document does not have is said there too, with counts:
 its comments, the commands left out with their words, those that only set the
-look, and what stood in square brackets. A formula that holds what Org would
+look, what stood in square brackets, and what a table sets between its columns
+(=@{ : }=). A command or an environment not known
+here, such as =\ref= or =theorem=, leaves the words given to it in the note and
+is named there too, as what it writes itself, a number or a heading, is missing.
+Letters, accents and signs written as commands, =\ss{}=, =\k{a}= and
+=\textbackslash=, are the characters they stand for. A formula that holds what Org would
 read as a link, a macro, a date or other markup of its own is kept as words, and
 so is what =\verb= shows when it holds any, so that no link hides there. An
 address in a formula kept so or in =\verb= has an invisible space (a zero-width

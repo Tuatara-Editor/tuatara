@@ -438,21 +438,31 @@ second value."
         (:clear (setf unread '())))
       (setf entries (apply-state-change list entries change)))))
 
+(defun among-function (items)
+  "A function telling whether what it is given is one of ITEMS, by EQUAL, however many
+they are."
+  (if (nthcdr 8 items)
+      (let ((table (make-hash-table :test 'equal :size (length items))))
+        (dolist (item items) (setf (gethash item table) t))
+        (lambda (item) (values (gethash item table))))
+      (lambda (item) (member item items :test #'equal))))
+
 (defun apply-state-change (list entries change)
-  "ENTRIES of LIST with CHANGE made to them (APPLY-STATE-CHANGES)."
+  "ENTRIES of LIST with CHANGE made to them (APPLY-STATE-CHANGES). Complexity:
+O(ENTRIES and what CHANGE names), but for :REPLACE, which looks at each of NEW for
+each of ENTRIES."
   (flet ((key (entry) (state-entry-key list entry)))
     (ecase (first change)
       (:put (destructuring-bind (new most) (rest change)
-              (let* ((keys (mapcar #'key new))
-                     (all (append new (remove-if (lambda (entry) (member (key entry) keys :test #'equal)) entries))))
+              (let* ((among (among-function (mapcar #'key new)))
+                     (all (append new (remove-if (lambda (entry) (funcall among (key entry))) entries))))
                 (if (and most (> (length all) most)) (subseq all 0 most) all))))
       (:replace (let ((new (second change)))
                   (mapcar (lambda (entry) (or (find (key entry) new :key #'key :test #'equal) entry)) entries)))
-      (:drop (let ((paths (second change)))
-               (remove-if (lambda (entry) (member (funcall (state-list-path-of list) entry) paths :test #'equal))
-                          entries)))
-      (:forget (let ((keys (second change)))
-                 (remove-if (lambda (entry) (member (key entry) keys :test #'equal)) entries)))
+      (:drop (let ((among (among-function (second change))))
+               (remove-if (lambda (entry) (funcall among (funcall (state-list-path-of list) entry))) entries)))
+      (:forget (let ((among (among-function (second change))))
+                 (remove-if (lambda (entry) (funcall among (key entry))) entries)))
       (:cut (let ((most (second change)))
               (if (> (length entries) most) (subseq entries 0 most) entries)))
       (:clear '()))))
@@ -730,7 +740,36 @@ nothing."
                  (sb-thread:with-mutex (**state-writer-lock**)
                    (when (eq **state-writer** sb-thread:*current-thread*)
                      (setf **state-writer** nil)))))
-             :name "tuatara writing state")))))
+             :name "tuatara writing state" :kept t)))))
+
+(defun finish-state-list (list &key (within 10))
+  "Wait until the changes made to LIST so far are in its file, on the disk: for what
+must be kept before something else is done. Not past WITHIN seconds, a tenth of one
+on the editor's own thread (TUATARA.RUNTIME:HOST-WAITS-BRIEFLY-P). True once they are;
+NIL when they are not by then, which *Messages* says when WITHIN is more than 0,
+and :LATE as a second value; NIL alone when they cannot be written, or nothing is kept now
+\(*BARE-STATE-DIRECTORY*, TUATARA.IO:*OWN-DIRECTORIES-HELD-BACK*)."
+  (let ((mine (sb-thread:with-mutex ((state-list-lock list))
+                (append (state-list-pending list) (state-list-writing list))))
+        (end (+ (get-internal-real-time)
+                (* internal-time-units-per-second
+                   (if (tuatara.runtime:host-waits-briefly-p tuatara.runtime:*host*) (min within 1/10) within)))))
+    (loop while (sb-thread:with-mutex ((state-list-lock list))
+                  (some (lambda (change)
+                          (or (member change (state-list-pending list) :test #'eq)
+                              (member change (state-list-writing list) :test #'eq)))
+                        mine))
+          do (when (or *bare-state-directory* tuatara.io:*own-directories-held-back*)
+               (return nil))
+             (when (> (get-internal-real-time) end)
+               (when (plusp within)
+                 (log-message (format nil "The list ~a is still to be written: another session may be writing it, ~
+                                           or the disk is slow" (state-list-name list))))
+               (return (values nil :late)))
+             ;; one that ended as another session held the lock is started again
+             (start-state-writer)
+             (sleep 1/1000)
+          finally (return (null (state-list-failing list))))))
 
 (defun finish-state-writes (&optional editor)
   "Wait a moment (TUATARA.RUNTIME:*STOP-WAIT*) for the lists kept between

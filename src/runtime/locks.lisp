@@ -5,7 +5,9 @@
 ;;;; alone, and goes when the descriptor is closed. A log several sessions
 ;;;; write to is held with a shared lock, so that a session beginning a new
 ;;;; one puts the old aside only when no other is writing to it; the debug
-;;;; log is one (OPEN-DEBUG-LOG).
+;;;; log is one (OPEN-DEBUG-LOG). A lock on places in a file (fcntl's lock of an
+;;;; open file description) is another kind: one file has as many as there are
+;;;; numbers, and the two kinds do not see each other.
 
 (in-package #:tuatara.runtime)
 
@@ -14,8 +16,60 @@
 (defconstant +lock-no-wait+ 4 "flock's LOCK_NB: fail at once rather than wait for another holder.")
 (defconstant +lock-let-go+ 8 "flock's LOCK_UN: let go of the lock.")
 
+(defconstant +lock-description+ 37 "fcntl's F_OFD_SETLK: lock a place for an open file description, without waiting.")
+(defconstant +place-shared+ 0 "fcntl's F_RDLCK: a lock on a place others may share.")
+(defconstant +place-alone+ 1 "fcntl's F_WRLCK: a lock on a place held alone.")
+(defconstant +place-let-go+ 2 "fcntl's F_UNLCK: let go of the locks on places.")
+
 (defvar *no-locks-said* nil
   "True once the debug log has been told that a file system keeps no locks.")
+
+(defun try-lock (fd call)
+  "Try once to take a lock on the file open as FD by CALL, a function of none that makes
+the system call and returns its result: true when it was had, NIL when another holds it,
+:UNLOCKED and an error as LOCK-FD says."
+  (loop
+    (when (zerop (funcall call))
+      (return t))
+    (let ((errno (sb-alien:get-errno)))
+      (cond ((member errno (list sb-posix:ewouldblock sb-posix:eacces)) (return nil))
+            ((= errno sb-posix:eintr))
+            ((member errno (list sb-posix:enolck sb-posix:einval sb-posix:eopnotsupp))
+             (unless *no-locks-said*
+               (setf *no-locks-said* t)
+               (debug-report :file "A file system keeps no locks (~a): files are used unlocked"
+                             (sb-int:strerror errno)))
+             (return :unlocked))
+            (t (error "Cannot lock file descriptor ~d: ~a" fd (sb-int:strerror errno)))))))
+
+(defun try-place (fd kind start length)
+  "Try once to take, or let go of, the lock of KIND (+PLACE-ALONE+ and those beside it) on
+LENGTH places from START in the file open as FD, 0 for all from there on; as TRY-LOCK."
+  ;; struct flock: the kind and from where START counts (0, the file's start), 16 bits each, padding, START, LENGTH, no
+  ;; process
+  (let ((lock (make-array 32 :element-type '(unsigned-byte 8) :initial-element 0)))
+    (sb-sys:with-pinned-objects (lock)
+      (let ((sap (sb-sys:vector-sap lock)))
+        (setf (sb-sys:sap-ref-16 sap 0) kind
+              (sb-sys:sap-ref-64 sap 8) start
+              (sb-sys:sap-ref-64 sap 16) length)
+        (try-lock fd (lambda () (%lock-place fd +lock-description+ sap)))))))
+
+(defun lock-fd-places (fd places &key (wait 0))
+  "Take locks on PLACES in the file open as file descriptor (FD), each (NUMBER . SHARED), a
+number below 2^63, shared with others that take it shared, or with NIL held alone: all of
+them or none, waiting at most WAIT seconds. What is returned, and when the locks go, is as
+for LOCK-FD; the file need not be as long as the numbers."
+  (wait-until (lambda ()
+                (loop with had = t
+                      for (number . shared) in places
+                      do (setf had (try-place fd (if shared +place-shared+ +place-alone+) number 1))
+                         (unless had
+                           ;; none is kept while waiting, so that no two wait for each other
+                           (try-place fd +place-let-go+ 0 0))
+                      while (eq had t)
+                      finally (return had)))
+              wait :interval 1/200))
 
 (defun lock-fd (fd &key shared (wait 0))
   "Take a lock on the file open as file descriptor (FD), shared with others
@@ -26,19 +80,8 @@ fails with ENOLCK, EINVAL or EOPNOTSUPP) the lock is taken as had, the debug
 log told once, and :UNLOCKED returned; any other failure is an error."
   (wait-until (lambda ()
                 ;; with LOCK_NB: never blocked in the call itself
-                (loop
-                  (when (zerop (%flock fd (logior (if shared +lock-shared+ +lock-alone+) +lock-no-wait+)))
-                    (return t))
-                  (let ((errno (sb-alien:get-errno)))
-                    (cond ((= errno sb-posix:ewouldblock) (return nil))
-                          ((= errno sb-posix:eintr))
-                          ((member errno (list sb-posix:enolck sb-posix:einval sb-posix:eopnotsupp))
-                           (unless *no-locks-said*
-                             (setf *no-locks-said* t)
-                             (debug-report :file "A file system keeps no locks (~a): files are used unlocked"
-                                           (sb-int:strerror errno)))
-                           (return :unlocked))
-                          (t (error "Cannot lock file descriptor ~d: ~a" fd (sb-int:strerror errno)))))))
+                (try-lock fd (lambda ()
+                               (%flock fd (logior (if shared +lock-shared+ +lock-alone+) +lock-no-wait+)))))
               wait :interval 1/200))
 
 (defun unlock-fd (fd)
@@ -81,7 +124,7 @@ session writes to it (OPEN-ROTATED-LOG holds a shared lock on it), so
         (unwind-protect (and (sb-posix:s-isreg (sb-posix:stat-mode (sb-posix:fstat fd)))
                              (not (handler-case (lock-fd fd :shared (not shared))
                                     (error (condition)
-                                      (debug-report :file "Taking ~a as in use: ~a" native condition)
+                                      (debug-report :file "Taking ~a as in use: ~a" native (failure-words condition))
                                       nil))))
           (sb-posix:close fd)))))
 

@@ -151,6 +151,16 @@ a moment.")
     (true (assoc "Clipboard" facts :test #'string=)))
   (is equal '() (tuatara.frontend:frontend-self-check (tuatara.frontend.fake:make-fake-frontend))))
 
+(define-test (self-check desktop-style-in-the-report)
+  ;; what the frontend says of the desktop's style, and whether the theme follows it
+  (with-self-check-waited
+    (with-theme-restored
+      (themed-session :style :light :words "the desktop is light" :keys "M-x s e l f - c h e c k RET")
+      ;; the line is broken at the window's edge
+      (let ((words (format nil "~{~a~^ ~}" (remove "" (uiop:split-string (self-check-text) :separator '(#\Space #\Newline))
+                                                   :test #'string=))))
+        (true (search "Style the desktop is light; the theme follows it" words) "~s" words)))))
+
 (define-test (self-check appimage-said)
   ;; which libraries the AppImage brings, and the system's glibc
   (true (search "Ubuntu 26.04's libraries" (tuatara.defaults::appimage-words '(2 43))))
@@ -205,6 +215,30 @@ a moment.")
     (true (search "the one in use"
             (third (tuatara.defaults::drawing-words (list (cons :gl (figures 180 15.0)) (cons :vulkan nil)) :gl))))
     (false (tuatara.defaults::drawing-words '() :gl))))
+
+(define-test (self-check far-window-not-measured)
+  ;; a window of a client on another machine has none opened on its desktop to be measured, and the report says why
+  (let ((asked 0) (text nil))
+    (flet ((far-window ()
+             (sb-int:encapsulate 'tuatara.command:current-client 'far (lambda (real &rest a) (declare (ignore real a)) :kea))
+             (sb-int:encapsulate 'tuatara.command:client-far-p 'far (lambda (real client) (declare (ignore real client)) t))
+             (unwind-protect
+                  (let ((check (tuatara.defaults::start-self-check)))
+                    (sb-thread:join-thread (tuatara.runtime:job-thread check))
+                    (tuatara.runtime:forget-job check)
+                    (setf text (tuatara.defaults::self-check-report check)))
+               (sb-int:unencapsulate 'tuatara.command:current-client 'far)
+               (sb-int:unencapsulate 'tuatara.command:client-far-p 'far))))
+      (sb-int:encapsulate 'tuatara.frontend:frontend-renderers 'far
+                          (lambda (real frontend) (declare (ignore real frontend)) (values '(:gl :vulkan) nil)))
+      (sb-int:encapsulate 'tuatara.frontend:frontend-measure-drawing 'far
+                          (lambda (real frontend renderer) (declare (ignore real frontend renderer)) (incf asked) nil))
+      (unwind-protect (run-keys (list #'far-window))
+        (sb-int:unencapsulate 'tuatara.frontend:frontend-renderers 'far)
+        (sb-int:unencapsulate 'tuatara.frontend:frontend-measure-drawing 'far)))
+    (is = 0 asked)
+    (true (search "Not measured: the editor runs on another machine" (or text "")) "~a" text)
+    (false (search "could not be measured" (or text "")))))
 
 (define-test (self-check drawing-fallen-back)
   ;; a way GTK could not draw with, falling back to another, is said to have fallen back, its
@@ -411,3 +445,11 @@ a moment.")
     (true (search "CVE-2026-87766" (words "bubblewrap 0.11.0")))
     (true (search "no network" (words "bubblewrap 0.11.0")))
     (false (search "CVE" (words "bubblewrap 0.12.0")))))
+
+;; The table of modes says the width a tab has in their buffers, a setting that is none taken as 4 there too.
+(define-test (self-check tab-width-that-is-none)
+  (let ((tuatara-user:*tab-width* 0)
+        (tuatara-user:*tab-width-modes* '())
+        (tuatara-user:*indent-with-tabs* nil)
+        (tuatara-user:*indent-with-tabs-modes* '()))
+    (is string= "4 spaces" (tuatara.defaults::mode-tab-words 'tuatara.defaults::text-mode))))

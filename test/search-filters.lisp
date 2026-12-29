@@ -1996,6 +1996,18 @@ tiny pieces, a few lines each, so that a small text exercises it."
             (true (find-if (lambda (line) (search "tui" line)) shown))
             (false (find-if (lambda (line) (search " kea " line)) shown))))))))
 
+(define-test (search-filters longer-of-two-filters-lit)
+  ;; of two filters that match from one place the longer is lit whole, in whatever order they were kept
+  (multiple-value-bind (f editor list) (filtered-session "C-x / s r RET C-x / s r r RET")
+    (declare (ignore f editor))
+    (let ((other (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "lit") :text "cherry or beet")))
+      (tuatara:light-search-filters list other)
+      (is equal '("rr" "r")
+          (mapcar #'third (regex-oracle "cherry or beet" (tuatara.defaults::search-state-string
+                                                          (car tuatara.defaults::*search-lit*)))))
+      (setf tuatara.defaults::*search-lit* nil tuatara.defaults::*search-lit-shown* nil)
+      (tuatara.buffer:kill-buffer other))))
+
 (define-test (search-filters lit-with-their-own-groups)
   ;; filters lit together each keep their own groups: the second's \1 is its own first
   (multiple-value-bind (f editor list) (filtered-session "C-x / s ( r ) \\ 1 RET C-x / s ( e ) \\ 1 RET")

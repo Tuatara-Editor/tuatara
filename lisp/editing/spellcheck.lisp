@@ -465,8 +465,8 @@ as the window may have been drawn anew meanwhile."
               (spelling-ask languages words buffer)
               ;; asked again while waiting: a lot dropped for newer ones (*SPELLING-BACKLOG*) still gets answered
               (unless (wait-until-interruptibly (lambda ()
-                                                  (spelling-ask languages words buffer)
-                                                  (every (lambda (w) (spelling-known languages w buffer)) words))
+                                                  (or (every (lambda (w) (spelling-known languages w buffer)) words)
+                                                      (progn (spelling-ask languages words buffer) nil)))
                                                 :message "Checking the spelling...")
                 (keyboard-quit-signal "Stopped: the spelling is not all checked"))
               (values (nth-value 0 (wrong-in-rows)) languages)))))))
@@ -614,7 +614,8 @@ language when words are checked in more than one."
       (if (null word)
           (message "No word at point")
           (let ((language (if (rest languages)
-                              (completing-read (format nil "Add “~a” to the word list of: " (third word)) languages
+                              (completing-read (format nil "Add “~a” to the word list of: "
+                                                      (tuatara.display:shorten-told (third word) 40)) languages
                                                :require-match t)
                               (first languages))))
             (spelling-add languages (third word) language :buffer buffer)

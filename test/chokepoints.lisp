@@ -157,7 +157,8 @@ form or a variable too, or start a program that writes (*WRITING-PROGRAMS*) or w
     ("unlink-entry-at" :given) ("open-unnamed-at" :given) ("open-new-entry" :given) ("call-with-new-entry" :given)
     ("link-unnamed-at" :given) ("copy-xattrs" :given) ("give-mode" :given) ("take-over-file" :given)
     ("rename-new-copy" :given) ("copy-entry-at" :given) ("copy-file-at" :given) ("copy-open-contents" :given)
-    ("set-fd-modification-time" :given)
+    ("set-fd-modification-time" :given) ("remove-copied-name" :given) ("open-locked-directory" :given)
+    ("open-to-its-owner" :given)
     ;; what it takes away it made itself, once that was asked
     ("take-away-new-copy" "a new text not to be kept, made where that was asked")
     ("take-away-part-written" "a file a write that failed has just made, and that very file alone")
@@ -337,3 +338,203 @@ EXCEPT, another, does not match what it found: (FILE LINE TEXT) lists."
 (define-test (definitions refusals-of-one-sentence-end-without-a-full-stop)
   ;; a refusal is shown in the echo area as other messages are: one sentence, no full stop after it
   (is equal '() (core-text-matches "\\(refuse\\s+\"([^\"\\\\]|\\\\.)*\\.\"" :except "\\. [A-Z]")))
+
+(define-test (definitions losses-in-questions-are-warnings)
+  ;; what a question says is lost for good is (TEXT . :WARNING), always in view, never a plain line beside it
+  (is equal '() (core-text-matches (format nil ":details\\s+(\\(format nil\\s+)?\"[^\"]*(~{~a~^|~})[^\"]*\""
+                                           '("undone" "put back" "got back" "lost" "taken away" "this branch go")))))
+
+(define-test (definitions names-asked-about-written-out-once)
+  ;; NAMES-SHOWN and LIST-QUESTION write out the control characters of a name: what gives them the names (:NAME-OF) gives
+  ;; them as they are
+  (labels ((given-written-out (form)
+             (when (consp form)
+               (or (and (symbolp (first form))
+                        (member (symbol-name (first form)) '("NAMES-SHOWN" "LIST-QUESTION") :test #'string=)
+                        (let ((name-of (rest (member :name-of (form-parts form)))))
+                          (and name-of (find 'escape-controls (alexandria:flatten (list (first name-of)))
+                                             :test #'string=))))
+                   (some #'given-written-out (form-parts form))))))
+    (is equal '() (loop for file in (core-source-files)
+                        append (loop for form in (source-file-forms file)
+                                     when (given-written-out form)
+                                       collect (list (tree-relative-name file) (second form)))))))
+
+;;; What a condition caught says, only through FAILURE-WORDS
+
+(define-chokepoint error-log-written
+  (("*error-output*"))
+  (("src/runtime/debug.lisp" "WRITE-ERROR-LOG, the one way the running editor writes its error log")
+   ("src/program/main.lisp" "what the command line is told, before an editor runs or after it")
+   ("src/program/client.lisp" "what a client's terminal is told")
+   ("src/program/ssh.lisp" "what a client's terminal is told of ssh")
+   ("src/program/desktop.lisp" "what the command line is told of the desktop entries")
+   ("frontends/tui/tui.lisp" "the log kept in memory, given to the terminal as the editor ends")
+   ("lisp/modes/lisp.lisp" "bound to what Lisp evaluated prints")
+   ("lisp/packages/loading.lisp" "bound to what compiling a package prints")
+   ("lisp/packages/sandbox-call.lisp" "what a package shut in prints, in a process of its own"))
+  "The error log, stderr.log or a daemon's, is written by WRITE-ERROR-LOG, which leaves out what a variable marked
+secret holds.")
+
+(define-chokepoint texts-cut-as-they-are
+  (("shorten-string"))
+  (("lisp/api.lisp" "names it for the packages")
+   ("src/display/package.lisp" "exports it")
+   ("src/display/width.lisp" "defines it, and SHORTEN-TOLD, which hides first")
+   ("lisp/packages/signing.lisp" "a signer's name")
+   ("lisp/modes/csv.lisp" "a column's name in the mode line")
+   ("lisp/modes/lisp.lisp" "the values evaluated, put in a text")
+   ("lisp/org/dblock.lisp" "a headline in a clock table")
+   ("lisp/org/latex-import.lisp" "a note made of a file")
+   ("lisp/org/docx-read.lisp" "a note made of a file")
+   ("lisp/org/office-read.lisp" "a note made of a file")
+   ("lisp/org/office-package.lisp" "a note made of a file")
+   ("lisp/org/odf-read.lisp" "a note made of a file"))
+  "A text to be said or logged is cut by SHORTEN-TOLD, which takes out what a variable marked secret holds before the
+cut: half a secret is not found afterwards.")
+
+(defparameter *raw-conditions-file* (asdf:system-relative-pathname :tuatara "test/api/raw-conditions.sexp")
+  "The definitions that say a condition caught in its own words, a row (PATH NAME COUNT) each.")
+
+(defparameter *log-writers* '("DEBUG-REPORT" "QUEUE-DEBUG-REPORT" "WRITE-ERROR-LOG" "LOG-MESSAGE")
+  "The functions that write in a log, by name.")
+
+(defparameter *condition-tellers*
+  '("MESSAGE" "ECHO" "HOST-SAY-PROBLEM" "SAY-ENDING" "SAY-WITH-COMMAND-MESSAGES" "PRINC-TO-STRING" "PRIN1-TO-STRING"
+    "PRINC" "PRIN1" "FORMAT" "REFUSE" "ERROR" "CERROR" "WARN")
+  "The functions that say something, or make the words of a condition or of another condition, by name.")
+
+(defun source-file-forms (file)
+  "The forms of the Lisp source FILE, read in the packages it names, nothing of it run but its IN-PACKAGE forms."
+  (with-open-file (in file :external-format :utf-8)
+    (let ((*package* (find-package :cl-user)))
+      (loop for form = (read in nil in)
+            until (eq form in)
+            when (and (consp form) (eq (first form) 'in-package))
+              do (setf *package* (or (find-package (second form)) *package*))
+            collect form))))
+
+(defun form-parts (form)
+  "The parts of FORM, a list, to be looked through: its elements, those of what a comma stands before too."
+  (loop for rest = form then (cdr rest)
+        while (consp rest) collect (car rest)))
+
+(defun raw-condition-sayings (form)
+  "The places in FORM where a condition caught there is said in its own words: a list of the names of the functions
+it is given to, of *LOG-WRITERS* or *CONDITION-TELLERS*. A condition is the variable of a clause of HANDLER-CASE and
+the like, of a handler of HANDLER-BIND, of WITH-FAILURE-SAID, an argument called CONDITION or FAILURE, the second value
+of IGNORE-ERRORS, or another variable bound to one of these. Given to FAILURE-WORDS, TYPE-OF or a reader it is not
+said, nor signalled again as it is."
+  (let ((found '()))
+    (labels ((named (thing names) (and (symbolp thing) (member (symbol-name thing) names :test #'string=)))
+             (raw-p (part conditions)
+               ;; PART gives the condition itself, or words made of it
+               (cond ((symbolp part) (member part conditions))
+                     ((consp part)
+                      (and (named (first part) '("OR" "AND" "IF" "WHEN" "UNLESS" "PROGN" "LIST" "APPLY" "FORMAT"))
+                           (some (lambda (p) (raw-p p conditions)) (rest (form-parts part)))))))
+             (arguments (list)
+               (loop for argument in (form-parts list)
+                     for name = (if (consp argument) (first argument) argument)
+                     when (named name '("CONDITION" "FAILURE")) collect name))
+             (clause (clause conditions)
+               ;; (TYPE (VARIABLE) BODY...)
+               (if (and (consp clause) (consp (cdr clause)) (listp (second clause)))
+                   (dolist (part (cddr (form-parts clause)))
+                     (walk part (append (remove-if-not #'symbolp (form-parts (second clause))) conditions)))
+                   (walk clause conditions)))
+             (walk-all (forms conditions)
+               (dolist (form forms) (walk form conditions)))
+             (walk (form conditions)
+               (cond ((sb-int:comma-p form) (walk (sb-int:comma-expr form) conditions))
+                     ((and (consp form) (not (eq (first form) 'quote)))
+                      (walk-call (first form) (form-parts (rest form)) conditions))))
+             (walk-call (operator rest conditions)
+               (cond ((named operator '("HANDLER-CASE"))
+                      (walk (first rest) conditions)
+                      (dolist (c (rest rest)) (clause c conditions)))
+                     ((named operator '("HANDLING-ERRORS-REPORTED"))
+                      (walk (second rest) conditions)
+                      (dolist (c (cddr rest)) (clause c conditions)))
+                     ((named operator '("HANDLER-BIND"))
+                      (dolist (binding (form-parts (first rest)))
+                        (let ((handler (second (form-parts binding))))
+                          (if (and (consp handler) (eq (first handler) 'lambda))
+                              (clause (cons nil (rest handler)) conditions)
+                              (walk handler conditions))))
+                      (walk-all (rest rest) conditions))
+                     ((named operator '("WITH-FAILURE-SAID"))
+                      (walk-all (rest rest) (cons (second (form-parts (first rest))) conditions)))
+                     ((named operator '("LET" "LET*"))
+                      (let ((inside conditions))
+                        (dolist (binding (form-parts (first rest)))
+                          (when (consp binding)
+                            (walk (second binding) inside)
+                            (when (raw-p (second binding) inside) (push (first binding) inside))))
+                        (walk-all (rest rest) inside)))
+                     ((and (named operator '("MULTIPLE-VALUE-BIND")) (consp (second rest))
+                           (eq (first (second rest)) 'ignore-errors))
+                      (walk (second rest) conditions)
+                      (walk-all (cddr rest) (append (rest (form-parts (first rest))) conditions)))
+                     ((named operator '("DEFUN" "DEFMACRO" "LAMBDA"))
+                      (walk-all rest (append (arguments (find-if #'consp rest)) conditions)))
+                     (t
+                      (when (and (or (named operator *log-writers*) (named operator *condition-tellers*))
+                                 (some (lambda (part) (raw-p part conditions))
+                                       ;; (error e) signals it again: whoever catches it then says it
+                                       (if (named operator '("ERROR" "CERROR" "WARN")) (rest rest) rest)))
+                        (push (symbol-name operator) found))
+                      (walk operator conditions)
+                      (walk-all rest conditions)))))
+      (walk form '()))
+    (nreverse found)))
+
+(defun definition-name (form)
+  "The name of the definition FORM in lower case, a method's with its first class; the form's own first words else."
+  (string-downcase (let ((name (if (consp (rest form)) (second form) (first form))))
+                     (if (consp name) (princ-to-string (first name)) (princ-to-string name)))))
+
+(define-test (definitions conditions-said-through-failure-words)
+  :description "No condition caught is written in a log in its own words, which may hold a secret at hand: FAILURE-WORDS
+gives them. The places that say one so elsewhere are pinned in test/api/raw-conditions.sexp, a list that only gets
+shorter: say a new one through FAILURE-WORDS, and take a row out when its place does."
+  (let ((logged '()) (said '()))
+    (dolist (file (core-source-files))
+      (dolist (form (source-file-forms file))
+        (when (consp form)
+          (let* ((places (raw-condition-sayings form)) (path (tree-relative-name file)) (name (definition-name form))
+                 (in-logs (count-if (lambda (place) (member place *log-writers* :test #'string=)) places)))
+            (when (plusp in-logs) (push (list path name) logged))
+            (when (> (length places) in-logs)
+              (let ((row (find-if (lambda (row) (and (string= path (first row)) (string= name (second row)))) said)))
+                (if row
+                    (incf (third row) (- (length places) in-logs))
+                    (push (list path name (- (length places) in-logs)) said))))))))
+    (is equal '() logged)
+    (let ((pinned (uiop:read-file-forms *raw-conditions-file*)) (said (sort said #'string< :key #'first)))
+      (is equal '() (set-difference said pinned :test #'equal) "said raw, and not pinned so")
+      (is equal '() (set-difference pinned said :test #'equal) "pinned, and no longer so: take the row out"))))
+
+(define-test (definitions raw-conditions-are-seen)
+  :description "The reading of the source sees a condition said raw in each way it is caught, and none that FAILURE-WORDS tells."
+  (flet ((seen (text) (let ((*package* (find-package :tuatara.defaults))) (raw-condition-sayings (read-from-string text)))))
+    (dolist (text '("(handler-case (f) (error (e) (message \"no: ~a\" e)))"
+                    "(handling-errors-reported (\"x\") (f) (error (e) (log-message (format nil \"~a\" e))))"
+                    "(handler-bind ((error (lambda (c) (tuatara.runtime:debug-report :error \"~a\" (or c 1))))) (f))"
+                    "(defun failed (name condition) (format *error-output* \"~a ~a\" name condition))"
+                    "(defmacro m () `(handler-case (f) (error (e) (message \"~a\" e))))"
+                    "(handler-case (f) (error (e) (list (princ-to-string e))))"
+                    "(handler-case (f) (error (e) (refuse \"no: ~a\" e)))"
+                    "(handler-case (f) (error (e) (error \"no: ~a\" e)))"
+                    "(handler-case (f) (error (e) (princ e out)))"
+                    "(handler-case (f) (error (e) (format out \"~a\" e)))"
+                    "(handler-case (f) (error (e) (let ((why e)) (log-message (format nil \"~a\" why)))))"
+                    "(multiple-value-bind (v e) (ignore-errors (f)) (log-message (format nil \"~a\" e)))"))
+      (true (seen text) "~a" text))
+    (dolist (text '("(handler-case (f) (error (e) (message \"no: ~a\" (tuatara.runtime:failure-words e :said t))))"
+                    "(handler-case (f) (error (e) (message \"no: ~a\" (type-of e))))"
+                    "(handler-case (f) (error (e) (refuse \"no: ~a\" (tuatara.runtime:failure-words e :said t))))"
+                    "(handler-case (f) (error (e) (error e)))"
+                    "(handler-case (f) (error () (message \"no: ~a\" e)))"
+                    "(let ((e 1)) (message \"~a\" e))"))
+      (is equal '() (seen text) "~a" text))))

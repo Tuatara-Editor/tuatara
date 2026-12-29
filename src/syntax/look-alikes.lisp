@@ -102,6 +102,9 @@ and the like in mathematics, a Roman numeral that is one letter.")
   "The characters that stand for two letters or more, each with those: the
 ligature of f and i, ß and the beta drawn like it, œ, æ, the ellipsis.")
 
+(defparameter *joined-letters-most* (reduce #'max *joined-letters* :key (lambda (joined) (length (cdr joined))))
+  "The most letters that one of *JOINED-LETTERS* stands for.")
+
 (defparameter *plain-forms*
   (let ((plain (make-hash-table :test 'eql)))
     (maphash (lambda (char forms) (dolist (form forms) (setf (gethash form plain) char))) *written-forms*)
@@ -189,6 +192,11 @@ them on alone, so that a long row of them is read once, not from each of them."
         `(:greedy-repetition 0 1 (:sequence (:negative-lookbehind ,set) (:greedy-repetition 1 nil ,set)))
         `(:greedy-repetition 0 nil ,set))))
 
+(defun unseen-row-tree (ranges)
+  "The parse tree of a row of characters in RANGES, a list as *INVISIBLE-RANGES*
+is, taken whole or not at all."
+  `(:standalone (:greedy-repetition 1 nil (:char-class ,@(range-items ranges)))))
+
 (defun leaf-matches-p (leaf char)
   "True when LEAF of a parse tree, which takes one character (REGEX-LEAF-P),
 takes CHAR, in either case."
@@ -198,15 +206,15 @@ takes CHAR, in either case."
         (t (class-matches-p (list leaf) nil char))))
 
 (defun leaf-invisibles (leaf)
-  "Which invisible characters LEAF of a parse tree takes: :ALL, :SOME or NIL."
-  (let ((taken 0) (all 0))
-    (loop for (low . high) in *invisible-ranges*
-          do (loop for code from low to high
-                   ;; the long row of tags and what is kept for more of them, by its ends
-                   when (or (< (- high low) 256) (= code low) (= code high))
-                     do (incf all)
-                        (when (leaf-matches-p leaf (code-char code)) (incf taken))))
-    (cond ((= taken all) :all) ((plusp taken) :some))))
+  "The code ranges of the invisible characters LEAF of a parse tree takes, NIL for
+none; as a second value, true when it takes them all."
+  (flet ((takes-p (code) (leaf-matches-p leaf (code-char code))))
+    (let ((taken (loop for (low . high) in *invisible-ranges*
+                       append (if (< (- high low) 256)
+                                  (code-ranges (loop for code from low to high when (takes-p code) collect code))
+                                  ;; the long row of tags and what is kept for more of them, by its ends
+                                  (and (takes-p low) (takes-p high) (list (cons low high)))))))
+      (values taken (equal taken *invisible-ranges*)))))
 
 (defun leaf-without (leaf ranges newlines)
   "The parse tree of one character that LEAF takes and that is not in RANGES.
@@ -237,16 +245,20 @@ begin alike have that part once, so that it is not tried again for each."
                    (t (list tree))))
            (row (elements) (if elements (apply #'sequence-tree elements) :void))
            (either (rows)
-             (let ((groups '()))
+             (let ((shared '()) (groups '()))
+               ;; what all begin with is passed in a loop: thousands of letters, one call for each, overran the stack
+               (loop while (and (rest rows) (first rows)
+                                (every (lambda (row) (and row (equal (first row) (first (first rows))))) (rest rows)))
+                     do (push (first (first rows)) shared)
+                        (setf rows (mapcar #'rest rows)))
                (dolist (row rows)
                  (let ((group (and row (find-if (lambda (group) (equal (first (first group)) (first row)))
                                                 groups))))
                    (if group (nconc group (list row)) (push (list row) groups))))
-               (let ((trees (loop for group in (nreverse groups)
-                                  collect (if (rest group)
-                                              (sequence-tree (first (first group)) (either (mapcar #'rest group)))
-                                              (row (first group))))))
-                 (if (rest trees) (cons :alternation trees) (first trees))))))
+               (let* ((trees (loop for group in (nreverse groups)
+                                   collect (if (rest group) (either group) (row (first group)))))
+                      (tree (if (rest trees) (cons :alternation trees) (first trees))))
+                 (if shared (apply #'sequence-tree (nreconc shared (list tree))) tree)))))
     (either (mapcar #'elements trees))))
 
 (defun letter-tree (string fold)
@@ -321,38 +333,66 @@ each with how many it stands for; with FOLD in either case."
                    finally (return (>= count (length plain))))
           collect (cons char (length plain))))
 
-(defun letters-tree (letters fold first said)
+(defun weigher ()
+  "A function of a parse tree that returns it, weighed together with those given
+before: the first that makes them too large is refused (CHECK-PATTERN-WEIGHT), so
+that no more is made of a pattern far too large."
+  (let ((weight 0))
+    (lambda (tree)
+      (setf weight (nth-value 1 (check-pattern-weight tree weight)))
+      tree)))
+
+(defun letters-tree (letters fold first said room-p)
   "The parse tree of LETTERS, strings of a letter and its marks each, one after
 another in every way of writing them (LETTER-TREE), invisible characters between
-them, and those one character can stand for so written too (*JOINED-LETTERS*).
-FIRST as INVISIBLES-TREE has it. Refused as soon as it is too large
-\(CHECK-PATTERN-WEIGHT)."
-  (let ((letters (coerce letters 'vector)) (parts '()) (at 0) (weight 0))
-    (labels ((joined (i) (joined-at (coerce (subseq letters i) 'list) fold))
-             (gap (i) (invisibles-tree (and first (zerop i))))
+them, and those one character can stand for so written too (*JOINED-LETTERS*),
+all that stand for the same ones as one set, as long as ROOM-P, called with how
+many letters and sets the ways of writing a few of them take, answers true; SAID
+is called with each such character that is not looked for. FIRST as
+INVISIBLES-TREE has it. Refused as soon as it is too large (WEIGHER)."
+  (let ((letters (coerce letters 'vector)) (parts '()) (at 0) (weighed (weigher)) (between (invisibles-tree nil))
+        (made (make-hash-table :test 'equal)))
+    (labels ((joined (i)
+               (joined-at (coerce (subseq letters i (min (+ i *joined-letters-most*) (length letters))) 'list) fold))
+             (joined-sets (i end)
+               ;; what stands for the letters from I on that end by END: (SET . HOW MANY)
+               (let ((sets '()))
+                 (loop for (char . count) in (joined i)
+                       for known = (assoc count sets)
+                       do (cond ((> (+ i count) end))
+                                (known (push char (cdr known)))
+                                (t (push (list count char) sets))))
+                 (loop for (count . chars) in sets
+                       collect (cons (if (rest chars) (cons :char-class chars) (first chars)) count))))
+             (gap (i) (if (and first (zerop i)) (invisibles-tree t) between))
+             (one (letter)
+               (or (gethash letter made) (setf (gethash letter made) (letter-tree letter fold))))
              (ways (i end)
                ;; each way to write the letters from I below END, a list of trees each
                (if (= i end)
                    (list '())
-                   (append (loop with one = (letter-tree (aref letters i) fold)
+                   (append (loop with one = (one (aref letters i))
                                  for rest in (ways (1+ i) end) collect (list* (gap i) one rest))
-                           (loop for (char . count) in (joined i)
-                                 when (<= (+ i count) end)
-                                   append (loop for rest in (ways (+ i count) end)
-                                                collect (list* (gap i) char rest)))))))
+                           (loop for (set . count) in (joined-sets i end)
+                                 append (loop for rest in (ways (+ i count) end)
+                                              collect (list* (gap i) set rest)))))))
       (loop while (< at (length letters))
-            do (let ((end (1+ at)))
+            do (tuatara.runtime:job-check-stop)
+               (let ((end (1+ at)))
                  (loop for i from at
                        while (and (< i end) (< (- end at) 8))
                        do (loop for (nil . count) in (joined i) do (setf end (max end (+ i count)))))
                  (loop for i from at below end
                        do (loop for (char . count) in (joined i)
                                 when (> (+ i count) end) do (funcall said char)))
-                 (let ((ways (mapcar (lambda (way) (apply #'sequence-tree way)) (ways at end))))
-                   (push (if (rest ways) (cons :alternation ways) (first ways)) parts))
-                 ;; a long row of s is too large before it is all made
-                 (setf weight (nth-value 1 (check-pattern-weight (first parts) weight))
-                       at end))))
+                 (let ((ways (ways at end)))
+                   (unless (or (null (rest ways)) (funcall room-p (reduce #'+ ways :key #'length)))
+                     ;; the first way writes each letter by itself
+                     (setf ways (list (first ways)))
+                     (loop for i from at below end do (loop for (char) in (joined i) do (funcall said char))))
+                   (let ((trees (mapcar (lambda (way) (apply #'sequence-tree way)) ways)))
+                     (push (funcall weighed (if (rest trees) (cons :alternation trees) (first trees))) parts)))
+                 (setf at end))))
     (if parts (apply #'sequence-tree (nreverse parts)) :void)))
 
 (defun joined-across (tree fold named)
@@ -371,6 +411,8 @@ for as one. NAMED is what NAMED-TREES gives, whose insides do not count."
                                            append (ends child last)
                                            until (plusp (tree-least-characters child))))
                           (:alternation (loop for child in (rest node) append (ends child last)))
+                          ;; what comes after is looked at there
+                          (:positive-lookahead (and (not last) (ends (second node) nil)))
                           ((:group :register :standalone :named-register :greedy-repetition :non-greedy-repetition)
                            (ends (car (last node)) last))
                           (t '())))))
@@ -426,7 +468,7 @@ last; a list of (LETTERS . CHARACTERS)."
              (:flags t)
              (:sequence (every #'empty-inside-p (rest tree)))
              (:alternation (some #'empty-inside-p (rest tree)))
-             ((:group :register :standalone) (empty-inside-p (car (last tree))))
+             ((:group :register :standalone :positive-lookahead) (empty-inside-p (car (last tree))))
              ((:greedy-repetition :non-greedy-repetition) (or (zerop (second tree)) (empty-inside-p (fourth tree))))
              (t nil)))))
 
@@ -437,8 +479,10 @@ them. FOLD as LEAF-TAKES-P has it; NAMED is what NAMED-TREES gives, into which
 no letter is followed."
   (labels ((beside (rest others)
              ;; REST where a child of a sequence was, OTHERS the children after it, or before it from the last on
-             (cons :sequence (if last (append (reverse others) (list rest)) (cons rest others))))
-           (rests (node char)
+             (let ((parts (remove :void (if last (append (reverse others) (list rest)) (cons rest others)))))
+               (if parts (apply #'sequence-tree parts) :void)))
+           (rests (node char tail)
+             ;; TAIL when what follows NODE may be nothing: a lazy repeat takes no more there than it has to
              (cond ((stringp node)
                     (let ((end (length node)))
                       (cond ((zerop end) '())
@@ -446,54 +490,132 @@ no letter is followed."
                             (t (list (if last (subseq node 0 (1- end)) (subseq node 1)))))))
                    ((regex-leaf-p node) (and (leaf-takes-p node char fold) (list :void)))
                    ((or (atom node) (assoc node named :test #'equal)) '())
-                   (t (case (first node)
+                   (t (tuatara.runtime:job-check-stop)
+                      (case (first node)
                         (:sequence
                          (loop with flags = '()
                                for (child . others) on (if last (reverse (rest node)) (rest node))
-                               append (loop for rest in (rests child char)
+                               append (loop for rest in (rests child char
+                                                               (and tail (or last (every #'empty-inside-p others))))
                                             collect (let ((beside (beside rest others)))
                                                       (if flags `(:sequence ,@(reverse flags) ,beside) beside)))
                                while (empty-inside-p child)
                                do (when (and (not last) (consp child) (eq (first child) :flags)) (push child flags))))
-                        (:alternation (loop for child in (rest node) append (rests child char)))
+                        (:alternation (loop for child in (rest node) append (rests child char tail)))
                         ((:group :register :standalone)
-                         (loop for rest in (rests (car (last node)) char)
+                         (loop for rest in (rests (car (last node)) char tail)
                                collect (append (butlast node) (list rest))))
                         ((:greedy-repetition :non-greedy-repetition)
                          (destructuring-bind (how least most body) node
+                           (when (and tail (eq how :non-greedy-repetition)) (setf most least))
                            (and (not (eql most 0))
                                 (loop with more = (if (eql most 1)
                                                       '()
                                                       `((,how ,(max 0 (1- least)) ,(and most (1- most)) ,body)))
-                                      for rest in (rests body char)
+                                      for rest in (rests body char tail)
                                       collect (beside rest more)))))
                         (t '()))))))
     (let ((trees (list tree)))
       (loop for char across (if last (reverse letters) letters)
-            do (setf trees (loop for one in trees append (rests one char))))
+            do (setf trees (loop for one in trees append (rests one char t))))
       (remove-duplicates trees :test #'equal))))
 
-(defun trees-cut-inside (tree fold named wide)
-  "Parse trees of the matches of TREE, a parse tree, that begin or end inside a
-character standing for two letters or more, as if on the ligature of two f and i
-before it: each takes that character whole. WIDE is a function that makes of
-the rest of TREE what looks like it; FOLD and NAMED as TREE-RESTS has them."
-  (labels ((cuts (tree last)
-             ;; (REST . CHARACTERS) for each rest of TREE, less the characters TREE itself takes there
-             (let ((cuts '()))
-               (loop for (letters . chars) in (if last *joined-starts* *joined-ends*)
-                     do (dolist (rest (tree-rests tree letters last fold named))
-                          (let ((known (assoc rest cuts :test #'equal))
-                                (chars (remove-if (lambda (char)
-                                                    (member rest (tree-rests tree (string char) last fold named)
-                                                            :test #'equal))
-                                                  chars)))
-                            (cond (known (setf (cdr known) (union (cdr known) chars)))
-                                  (chars (push (cons rest chars) cuts))))))
-               cuts))
-           (ending (tree)
-             (loop for (rest . chars) in (cuts tree t)
-                   collect (sequence-tree (funcall wide rest) (invisibles-tree nil) (cons :char-class chars))))
+(defun joined-cuts (tree last fold named)
+  "What of TREE, a parse tree, is left where a match begins, or with LAST ends,
+inside a character for two letters: a list of (REST . CHARACTERS), REST a parse
+tree of the match less the letters in that character, any of CHARACTERS, those
+TREE itself takes there left out. FOLD and NAMED as TREE-RESTS has them."
+  (let ((cuts '()))
+    (loop for (letters . chars) in (if last *joined-starts* *joined-ends*)
+          do (dolist (rest (tree-rests tree letters last fold named))
+               (let ((known (assoc rest cuts :test #'equal))
+                     (chars (remove-if (lambda (char)
+                                         (member rest (tree-rests tree (string char) last fold named) :test #'equal))
+                                       chars)))
+                 (cond (known (setf (cdr known) (union (cdr known) chars)))
+                       (chars (push (cons rest chars) cuts))))))
+    cuts))
+
+(defun never-empty-tree (tree named &aux (parts 0))
+  "TREE, a parse tree, matching what it does, in the same order, but never the
+empty text; NIL when it matches nothing else, when that cannot be told, as where
+it has a back-reference, or when more than sixteen parts of it, those inside
+others too, may match nothing. NAMED is what NAMED-TREES gives, whose insides are
+not looked into. For a tree without lazy repeats."
+  (labels ((never-empty (node)
+             (cond ((assoc node named :test #'equal) (give-up))
+                   ((plusp (tree-least-characters node)) node)
+                   ((atom node) nil)
+                   ;; the ways grow with the square of the parts, in a row or one inside another
+                   ((> (incf parts) 16) (give-up))
+                   (t (case (first node)
+                        (:sequence
+                         ;; one of the parts takes something, those before it what they may: a way for each part
+                         (either (loop for (part . later) on (rest node)
+                                       for some = (never-empty part)
+                                       when some collect `(:sequence ,@before ,some ,@later)
+                                         collect part into before)))
+                        (:alternation
+                         ;; no way is tried after one that may match nothing, unless that asks for something there
+                         (either (loop for (way . later) on (rest node)
+                                       for some = (never-empty way)
+                                       when some collect some
+                                         until (cond ((plusp (tree-least-characters way)) nil)
+                                                     ((and later (asks-p way)) (give-up))
+                                                     (t t)))))
+                        ((:group :register :standalone)
+                         (let ((some (never-empty (car (last node)))))
+                           (and some (append (butlast node) (list some)))))
+                        (:greedy-repetition
+                         (destructuring-bind (how least most body) node
+                           (let ((some (and (not (eql most 0)) (never-empty body))))
+                             (cond ((null some) nil)
+                                   ((eq some body) (list how 1 most body))
+                                   ;; the first of two may match nothing where only that holds
+                                   ((and (> least 1) (asks-p body)) (give-up))
+                                   ((eql most 1) some)
+                                   ;; not SOME from one time on: a scanner has that twice, and all inside it
+                                   (t `(:sequence ,some (,how ,(max 0 (1- least)) ,(and most (1- most)) ,body)))))))
+                        ((:positive-lookahead :negative-lookahead :positive-lookbehind :negative-lookbehind :flags)
+                         nil)
+                        (t (give-up))))))
+           (asks-p (node)
+             ;; true when NODE looks at what is around it: an anchor, a look ahead or behind
+             (cond ((or (regex-leaf-p node) (stringp node) (eq node :void)) nil)
+                   ((atom node) t)
+                   (t (case (first node)
+                        ((:sequence :alternation) (some #'asks-p (rest node)))
+                        ((:group :register :standalone :greedy-repetition) (asks-p (car (last node))))
+                        (t t)))))
+           (either (trees) (if (rest trees) (cons :alternation trees) (first trees)))
+           (give-up () (return-from never-empty-tree nil)))
+    (if (tree-has tree :back-reference) (give-up) (never-empty tree))))
+
+(defun trees-with-cut-ones (tree fold named wide)
+  "Parse trees of all that looks like a match of TREE, a parse tree, to be tried in
+order: what WIDE, a function that makes of a tree what looks like it, gives, and
+the matches that begin or end inside a character standing for two letters or
+more, as if on the ligature of two f and i before it, which take that character
+whole. Where a match may stop before such a character or go on into it, as that of
+kiwis? before ß, it goes on. FOLD and NAMED as TREE-RESTS has them."
+  (labels ((ways (tree starts)
+             ;; TREE made wider, and cut at its start, as STARTS has it, or at its end; the latter begin as the
+             ;; whole does, and stand beside it for EITHER-TREE
+             (let* ((ends (joined-cuts tree t fold named)) (whole (funcall wide tree))
+                    ;; one that takes nothing would leave the cut ones untried; a lazy repeat asks for that first
+                    (some (if (tree-has tree :non-greedy-repetition) tree (never-empty-tree tree named)))
+                    (chars (reduce #'union (append starts ends) :key #'rest :initial-value '()))
+                    (cut (append (loop for (rest . chars) in starts
+                                       append (loop for more in (ways rest '())
+                                                    collect (sequence-tree (cons :char-class chars) more)))
+                                 (loop for (rest . chars) in ends
+                                       collect (sequence-tree (funcall wide rest) (invisibles-tree nil)
+                                                              (cons :char-class chars))))))
+               (if (or (null chars) (tree-fixed-length tree))
+                   (cons whole cut)
+                   `((:sequence (:standalone ,(if (or (null some) (eq some tree)) whole (funcall wide some)))
+                                (:negative-lookahead ,(sequence-tree (invisibles-tree nil) (cons :char-class chars))))
+                     ,@cut ,whole))))
            (within ()
              ;; between the first and the last letter of one of three or more
              (loop for (char . plain) in *joined-letters*
@@ -502,10 +624,7 @@ the rest of TREE what looks like it; FOLD and NAMED as TREE-RESTS has them."
                                                 thereis (some #'empty-inside-p
                                                               (tree-rests tree (subseq plain from to) nil fold named))))
                      collect char)))
-    (append (loop for (rest . chars) in (cuts tree nil)
-                  append (loop for more in (cons (funcall wide rest) (ending rest))
-                               collect (sequence-tree (cons :char-class chars) more)))
-            (ending tree)
+    (append (ways tree (joined-cuts tree nil fold named))
             (let ((chars (within))) (and chars (list (cons :char-class chars)))))))
 
 (defun set-tree (leaf fold said digits run)
@@ -575,14 +694,14 @@ that of the whole, with how it is written."
                             collect (cons (engine-tree (format nil form pattern))
                                           (subseq regex i after)))))))
 
-(defun literal-tree (string fold first said)
+(defun literal-tree (string fold first said room-p)
   "The parse tree of STRING, text that stands for itself in a pattern, made to
-match what looks like it (LETTERS-TREE): its invisible characters left out, one
-that stands for two letters written as those."
+match what looks like it (LETTERS-TREE, which takes the rest): its invisible
+characters left out, one that stands for two letters written as those."
   (let ((plain (with-output-to-string (out)
                  (loop for char across (remove-if #'invisible-char-p string)
                        do (write-string (or (cdr (assoc char *joined-letters*)) (string char)) out)))))
-    (if (string= plain "") :void (letters-tree (letters-of plain) fold first said))))
+    (if (string= plain "") :void (letters-tree (letters-of plain) fold first said room-p))))
 
 (defun joined-rows (char fold)
   "The characters that stand for CHAR two times or more, as ß for ss; with FOLD in
@@ -602,12 +721,13 @@ either case."
 invisible character itself, as .* does."
   (and (consp node) (member (first node) '(:greedy-repetition :non-greedy-repetition))
        (null (third node)) (regex-leaf-p (fourth node)) (not (unseen-leaf-p (fourth node)))
-       (eq :all (leaf-invisibles (fourth node)))))
+       (nth-value 1 (leaf-invisibles (fourth node)))))
 
 (defun wide-leaf (leaf first fold said digits newlines run)
   "The parse tree of LEAF, a dot, a set or a class, taking one character that is
 seen: one LEAF takes or one that looks like it, the invisible ones before it and
-the marks after; and as a second value whether LEAF takes invisible characters.
+the marks after; and as a second value the ranges of the invisible characters LEAF
+takes.
 FIRST as INVISIBLES-TREE has it, NEWLINES as LEAF-WITHOUT, the rest as SET-TREE."
   (multiple-value-bind (set written)
       (if (or (eq leaf :everything)
@@ -631,6 +751,13 @@ FIRST as INVISIBLES-TREE has it, NEWLINES as LEAF-WITHOUT, the rest as SET-TREE.
   "The most dots and other sets of a pattern, each taken once, that also take a
 row of invisible characters and nothing more: each doubles the ways to try.")
 
+(defparameter *look-alike-ways-most* 2000
+  "The most letters written for a pattern where a few in a row can be written in
+several ways, as one character may stand for two of them: a long row of s, each
+two of which may be ß, would take memory without end. Past it each letter is
+looked for by itself. They may weigh two thirds of what a pattern may
+\(CHECK-PATTERN-WEIGHT), so that there is room for the rest.")
+
 (defun joined-strings (trees)
   "TREES, the parse trees of a sequence, with letters side by side as one string."
   (let ((out '()))
@@ -638,6 +765,107 @@ row of invisible characters and nothing more: each doubles the ways to try.")
       (if (and (typep tree '(or character string)) (typep (first out) '(or character string)))
           (setf (first out) (concatenate 'string (string (first out)) (string tree)))
           (push tree out)))))
+
+(defun before-no-mark (tree)
+  "TREE, a parse tree, matching only where no combining mark comes next."
+  (if (eq tree :void)
+      tree
+      `(:sequence ,tree (:negative-lookahead (:char-class ,@(range-items (mark-ranges)))))))
+
+(define-record (passed-row (:copier nil) (:predicate nil))
+  "The last row of characters that draw nothing and of marks which \\b was asked
+within, for the next place of the row not to go through all of it again."
+  (text nil :documentation "The text scanned, a window of a rope.")
+  (from 0 :type fixnum :documentation "The octet of the rope where that window begins.")
+  (to 0 :type fixnum :documentation "The octet of the rope where that window ends.")
+  (start 0 :type fixnum :documentation "Where in the text the row begins.")
+  (end 0 :type fixnum :documentation "Where in the text the row ends.")
+  (edge nil :documentation "True when a word begins or ends at the row."))
+
+(defvar *passed-row* nil
+  "The PASSED-ROW of the scan under way (SCAN-LOOK-ALIKES), or NIL where none is
+kept.")
+
+(defun next-seen-char (position after)
+  "The character a reader sees next to POSITION of the text scanned: the last
+before it, or with AFTER the first from it on, past those that draw nothing and
+the marks on a letter; NIL when there is none. The second value is where in the
+text the row passed ends. Where the text scanned is a window of a rope
+\(*WINDOW-ROPE*), the rope is read on past either end. For a filter of
+cl-ppcre's. Complexity: O(characters passed)."
+  (declare (type fixnum position))
+  (flet ((seen-p (char) (not (or (invisible-char-p char) (mark-char-p char)))))
+    (let ((text (scan-text)) (end (scan-end)))
+      (destructuring-bind (&optional rope (context 0) octet (bound 0)) *window-rope*
+        (declare (ignore octet) (type fixnum end context bound))
+        (if after
+            (loop for i of-type fixnum from position below end
+                  when (seen-p (char text i)) do (return (values (char text i) i))
+                  finally (return
+                            (values (loop with at of-type fixnum = (or *window-cut* bound)
+                                          while (and rope (< at bound))
+                                          do (let ((char (tuatara.text:rope-char-at rope at)))
+                                               (when (seen-p char) (return char))
+                                               (setf at (tuatara.text:rope-next-boundary rope at))))
+                                    end)))
+            (loop for i of-type fixnum from position above 0
+                  when (seen-p (char text (1- i))) do (return (values (char text (1- i)) i))
+                  finally (return
+                            (values (loop with at of-type fixnum = context
+                                          while (and rope (plusp at))
+                                          do (setf at (tuatara.text:rope-char-start rope (1- at)))
+                                             (let ((char (tuatara.text:rope-char-at rope at)))
+                                               (when (seen-p char) (return char))))
+                                    0))))))))
+
+(defun seen-edge-p (position)
+  "True when a word begins or ends at POSITION of the text scanned, as a reader
+sees it: between what is seen on either side (NEXT-SEEN-CHAR). Complexity: O(1)
+for each place of a row of what is not seen but the first (*PASSED-ROW*)."
+  (declare (type fixnum position))
+  (let ((row *passed-row*) (text (scan-text)) (from (or (second *window-rope*) 0)) (to (or (third *window-rope*) 0)))
+    (declare (type fixnum from to))
+    (if (and row (eq text (passed-row-text row)) (= from (passed-row-from row)) (= to (passed-row-to row))
+             (<= (passed-row-start row) position (passed-row-end row)))
+        (passed-row-edge row)
+        (flet ((word-p (char) (and char (tuatara.text:name-char-p char) t)))
+          (multiple-value-bind (before start) (next-seen-char position nil)
+            (multiple-value-bind (after end) (next-seen-char position t)
+              (let ((edge (not (eq (word-p before) (word-p after)))))
+                (when (and row (< start end))
+                  (setf (passed-row-text row) text (passed-row-from row) from (passed-row-to row) to
+                        (passed-row-start row) start (passed-row-end row) end (passed-row-edge row) edge))
+                edge)))))))
+
+(defun seen-boundary-filter (position)
+  "A cl-ppcre filter standing for \\b in what looks like a pattern: POSITION where a
+word begins or ends as a reader sees the text (SEEN-EDGE-P), else NIL."
+  (and (seen-edge-p position) position))
+
+(defun seen-no-boundary-filter (position)
+  "A cl-ppcre filter standing for \\B in what looks like a pattern: POSITION where
+SEEN-BOUNDARY-FILTER gives NIL, else NIL."
+  (and (not (seen-edge-p position)) position))
+
+(defun edge-tree (node first)
+  "What the end of a text or a line, \\b and \\B are in a pattern for what looks like
+it, NODE being such a part, or NIL for any other. FIRST as INVISIBLES-TREE has
+it."
+  (case node
+    ((:end-anchor :modeless-end-anchor :modeless-end-anchor-no-newline)
+     (sequence-tree (invisibles-tree first) node))
+    (:word-boundary `(:filter ,#'seen-boundary-filter 0))
+    (:non-word-boundary `(:filter ,#'seen-no-boundary-filter 0))))
+
+(defun lookahead-tree (looked-at fold named wide)
+  "A lookahead on what looks like LOOKED-AT, a parse tree, which may end inside a
+character for two letters. WIDE makes of a tree what looks like it; FOLD and
+NAMED as TREE-RESTS has them."
+  (list :positive-lookahead
+        (either-tree (cons (funcall wide looked-at)
+                           (loop for (rest . chars) in (joined-cuts looked-at t fold named)
+                                 collect (sequence-tree (funcall wide rest) (invisibles-tree nil)
+                                                        (cons :char-class chars)))))))
 
 (defun look-alike-tree (tree fold said digits named)
   "TREE, a cl-ppcre parse tree, made to match also what looks like the text it
@@ -647,33 +875,30 @@ the pattern may be missing from the text. A part that takes any invisible
 character, as the dot does, takes one character that is seen, with the invisible
 ones before it and the marks after, so that k.wi and .{4} count what is seen;
 repeated without end it takes all of them as before. No text is taken in two ways
-by a part that is repeated. FOLD when the pattern ignores case. SAID is called
-with words for each thing taken as it is written; DIGITS as SET-TREE has it.
-NAMED is what NAMED-TREES gives of the pattern. SAID is called with a character
-too: one for two letters that is not looked for in every place. Refused when it
-is too large (CHECK-PATTERN-WEIGHT)."
-  (let ((newlines (tree-has tree :single-line-mode-p)) (alone 0) (weight 0))
-    (labels ((weighed (tree)
-               ;; what is made so far is weighed, so that one far too large is refused before it is all made
-               (setf weight (nth-value 1 (check-pattern-weight tree weight)))
-               tree)
-             (letters (string first) (weighed (literal-tree string fold first said)))
+by a part that is repeated. \\b and \\B hold between what is seen. FOLD when the
+pattern ignores case. SAID is called with words for each thing taken as it is
+written, and with each character for two letters not looked for in every place;
+DIGITS as SET-TREE has it. NAMED is what NAMED-TREES gives of the pattern.
+Refused as soon as it is too large (WEIGHER)."
+  (let ((newlines (tree-has tree :single-line-mode-p)) (alone 0) (weighed (weigher))
+        ;; true when a row of invisible characters may stand for one, and a letter without the marks on it
+        (parts t) (room *look-alike-ways-most*))
+    (labels ((whole (tree) (funcall weighed (if parts tree (before-no-mark tree))))
+             (letters (string first)
+               (whole (literal-tree string fold first said (lambda (size) (>= (decf room size) 0)))))
              (as-written (node words) (funcall said words) node)
-             (last-walked (node first counted)
-               (append (butlast node) (list (walk (car (last node)) first counted))))
+             (last-walked (node first counted) (append (butlast node) (list (walk (car (last node)) first counted))))
              (leaf (node first counted run)
                (multiple-value-bind (tree unseen) (wide-leaf node first fold said digits newlines run)
-                 (weighed tree)
-                 (if (and unseen (not counted) (<= (incf alone) *look-alike-alone-most*))
-                     ;; the row of them by itself, as the pattern takes one
-                     `(:alternation ,tree
-                                    (:standalone
-                                     (:greedy-repetition 1 nil (:char-class ,@(range-items *invisible-ranges*)))))
+                 (setf tree (whole tree))
+                 (if (and unseen parts (not counted) (<= (incf alone) *look-alike-alone-most*))
+                     ;; a row of those it takes by itself, as the pattern takes one
+                     (list :alternation tree (unseen-row-tree unseen))
                      tree)))
              (repeated (node first)
                (destructuring-bind (how least most body) node
                  (cond ((endless-tree-p node)
-                        (if (<= least 1)
+                        (if (or (zerop least) (and parts (= least 1)))
                             node
                             `(:sequence (:greedy-repetition ,least ,least ,(leaf body first t nil))
                                         (,how 0 nil ,body))))
@@ -691,8 +916,7 @@ is too large (CHECK-PATTERN-WEIGHT)."
                      ((unseen-leaf-p node) :void)
                      ((characterp node) (letters (string node) first))
                      ((stringp node) (letters node first))
-                     ((member node '(:end-anchor :modeless-end-anchor :modeless-end-anchor-no-newline))
-                      (sequence-tree (invisibles-tree first) node))
+                     ((edge-tree node first))
                      ((regex-leaf-p node) (leaf node first counted nil))
                      ((atom node) node)
                      (t (case (first node)
@@ -704,7 +928,9 @@ is too large (CHECK-PATTERN-WEIGHT)."
                                                 ((plusp (tree-least-characters child)) (setf first nil))))))
                           (:alternation
                            (cons :alternation (mapcar (lambda (child) (walk child first counted)) (rest node))))
-                          ((:group :register :standalone :positive-lookahead) (last-walked node first counted))
+                          ((:group :register :standalone) (last-walked node first counted))
+                          (:positive-lookahead (lookahead-tree (second node) fold named
+                                                                (lambda (tree) (walk tree first counted))))
                           (:named-register
                            (if (uiop:string-prefix-p *filter-mark* (second node))
                                (as-written node "a named pattern")
@@ -715,7 +941,12 @@ is too large (CHECK-PATTERN-WEIGHT)."
                            (as-written node "a lookbehind or a negative lookahead"))
                           (:branch-register (as-written node "a condition"))
                           (t node))))))
-      (walk tree t nil))))
+      (let ((wide (walk tree t nil)))
+        (cond ((tree-has tree :non-greedy-repetition)
+               ;; a lazy repeat would stop at those and not go on to what is seen: without them first
+               (setf parts nil room *look-alike-ways-most*)
+               (list :alternation (walk tree t nil) wide))
+              (t wide))))))
 
 (defun past-ascii-tree-p (tree)
   "True when every match of TREE, a cl-ppcre parse tree, holds a character past
@@ -748,7 +979,9 @@ ASCII."
                     (scanner strict tree fold as-written across past-ascii
                      &aux (skips-ascii (and (or past-ascii (ascii-tree-p tree))
                                             (if (regex-within-line-p scanner) :lines t)))
-                          (alone (and skips-ascii (or past-ascii (not (tree-has tree :positive-lookahead)))))))
+                          (alone (and skips-ascii
+                                      (or past-ascii (not (tree-has tree :positive-lookahead :word-boundary
+                                                                    :non-word-boundary)))))))
                 (:copier nil))
   "A pattern made to find what looks like what it matches (COMPILE-LOOK-ALIKES)."
   (scanner nil :type function :read-only t :documentation "The scanner of the wider pattern.")
@@ -760,7 +993,8 @@ in a match that holds no digit.")
   (as-written '() :type list :read-only t
               :documentation "Words for each part whose look-alikes are not looked for.")
   (across '() :type list :read-only t
-          :documentation "The characters for two letters that two parts may make, not looked for there.")
+          :documentation "The characters for two letters that two parts, or a long row of letters, may make, not
+looked for there.")
   (past-ascii nil :read-only t
               :documentation "True when every match of the wider pattern holds a character past ASCII.")
   (skips-ascii nil :read-only t
@@ -769,40 +1003,54 @@ the pattern does not make itself; :LINES when that is on its own line.")
   (alone nil :read-only t
          :documentation "True when a match all of ASCII is one the pattern makes itself."))
 
-(defun compile-look-alikes (regex fold)
+(defparameter *look-alike-pattern-most* 4000
+  "The most characters of a pattern whose look-alikes are looked for: one with
+groups in groups takes some stack for each, and where the stack runs out as
+memory is asked for, the program ends.")
+
+(defun compile-look-alikes (regex fold &optional (length (length regex)))
   "A LOOK-ALIKE-PATTERN for REGEX, a regular expression as COMPILE-REGEX reads
 one, FOLD saying whether it ignores case: everything REGEX matches in text that
 is seen, and what differs from that in odd spaces, invisible characters, how
 letters with marks are written, letters written as one, and letters drawn alike.
-Signals what COMPILE-REGEX does for one that cannot be used."
-  (let ((before nil) (after nil) (words '()) (across '()) (digits nil))
-    (with-pattern-syntax
-      (let ((named (named-trees regex)))
-        (flet ((compiled (letters-for-digits)
-                 (compile-engine-pattern
-                  (engine-pattern regex) fold t
-                  (lambda (tree)
-                    (let ((fold (or fold (tree-has tree :flags :case-insensitive-p))) (others 0))
-                      (flet ((said (said)
-                               (if (characterp said) (pushnew said across) (pushnew said words :test #'string=))))
-                        (mapc #'said (joined-across tree fold named))
-                        (flet ((wide (tree)
-                                 ;; a short text may be cut in a great many ways: a quarter of each counts,
-                                 ;; as most are alike and only one of those is kept
-                                 (multiple-value-bind (wide weight)
-                                     (check-pattern-weight
-                                      (look-alike-tree tree fold #'said (lambda () (setf digits t) letters-for-digits)
-                                                       named)
-                                      others)
-                                   (incf others (floor (- weight others) 4))
-                                   wide)))
-                          (setf before tree
-                                after (let ((cut (trees-cut-inside tree fold named #'wide)))
-                                        (either-tree (cons (wide tree) cut)))))))))))
-          (let* ((strict (compiled nil)) (scanner (if digits (compiled t) strict)))
-            (make-look-alike-pattern scanner (and digits strict) before
-                                     (and (or fold (tree-has before :flags :case-insensitive-p)) t)
-                                     (nreverse words) across (past-ascii-tree-p after))))))))
+Signals what COMPILE-REGEX does for one that cannot be used, and the same for
+one longer than *LOOK-ALIKE-PATTERN-MOST*, or that is too large with all that
+looks like it (CHECK-PATTERN-WEIGHT), as repeats in each other soon are.
+LENGTH is how many characters were typed, where REGEX is literal text with its
+special characters escaped. Part of work that is stopped, it is left at once."
+  (when (> length *look-alike-pattern-most*)
+    (refuse-pattern "too long to look for what looks like it"))
+  (tuatara.runtime:stoppable
+   (handler-case
+       (let ((before nil) (after nil) (words '()) (across '()) (digits nil))
+         (with-pattern-syntax
+           (let ((named (named-trees regex)))
+             (flet ((compiled (letters-for-digits)
+                      (compile-engine-pattern
+                       (engine-pattern regex) fold t
+                       (lambda (tree)
+                         (let ((fold (or fold (tree-has tree :flags :case-insensitive-p))) (others 0))
+                           (flet ((said (said)
+                                    (if (characterp said) (pushnew said across) (pushnew said words :test #'string=))))
+                             (mapc #'said (joined-across tree fold named))
+                             (flet ((wide (tree)
+                                      (tuatara.runtime:job-check-stop)
+                                      ;; a match may be cut in a great many ways: a quarter of each counts,
+                                      ;; as most are alike and only one of those is kept
+                                      (multiple-value-bind (wide weight)
+                                          (check-pattern-weight
+                                           (look-alike-tree tree fold #'said
+                                                            (lambda () (setf digits t) letters-for-digits) named)
+                                           others)
+                                        (incf others (floor (- weight others) 4))
+                                        wide)))
+                               (setf before tree
+                                     after (either-tree (trees-with-cut-ones tree fold named #'wide))))))))))
+               (let* ((strict (compiled nil)) (scanner (if digits (compiled t) strict)))
+                 (make-look-alike-pattern scanner (and digits strict) before
+                                          (and (or fold (tree-has before :flags :case-insensitive-p)) t)
+                                          (nreverse words) across (past-ascii-tree-p after)))))))
+     (storage-condition () (refuse-pattern "too long to look for what looks like it")))))
 
 (defparameter *ascii-octets* (loop for octet below 128 collect octet)
   "The octets of the characters of ASCII.")
@@ -817,35 +1065,44 @@ Signals what COMPILE-REGEX does for one that cannot be used."
   "True when ROPE holds nothing but ASCII from START below END."
   (>= (tuatara.text:rope-skip-octets rope start *ascii-octets* :bound end) end))
 
-(defun hidden-between-p (rope start end)
-  "True when ROPE holds nothing from START below END but what a reader does not
-see or takes for a space: a match that begins at END is where one from START
-seems to begin."
-  (and (<= (- end start) 65536)
-       (every (lambda (char) (or (invisible-char-p char) (find char *look-alike-spaces*)))
-              (tuatara.text:rope-string rope :start start :end end))))
+(defun hidden-end (rope start end &key (spaces t) marks)
+  "Where what a reader does not see, from START on in ROPE, ends, at END at the
+latest: characters that draw nothing, with SPACES odd spaces too, with MARKS the
+marks drawn on the letter before. Complexity: O(characters passed * log n)."
+  (declare (type fixnum start end))
+  (loop with at of-type fixnum = start
+        while (and (< at end)
+                   (let ((char (tuatara.text:rope-char-at rope at)))
+                     (or (invisible-char-p char) (and spaces (find char *look-alike-spaces*))
+                         (and marks (mark-char-p char)))))
+        do (setf at (tuatara.text:rope-next-boundary rope at))
+        finally (return (min at end))))
 
-(defun next-past-ascii (rope from to lines)
+(defun next-past-ascii (rope from to bound lines)
   "Where the next character past ASCII stands in ROPE from FROM on that a match
-beginning before TO may hold: before TO, or no further past it than a match is
-looked for; with LINES, for matches within a line, none past the line TO is on.
-NIL when there is none."
+beginning before TO and ending by BOUND may hold: before TO, or no further past
+it than a match is looked for; with LINES, for matches within a line, none past
+the line TO is on. NIL when there is none."
   (let ((next (tuatara.text:rope-skip-octets rope from *ascii-octets* :bound to)))
     (cond ((< next to) next)
           ((and lines (tuatara.text:rope-find-line-end-backward rope :start (max from (1- to)) :end to)) nil)
-          (t (let* ((bound (min (tuatara.text:rope-octet-length rope) (+ to *regex-longest-match*)))
+          (t (let* ((bound (min bound (+ to *regex-longest-match*)))
                     (next (tuatara.text:rope-skip-octets rope to *ascii-octets* :bound bound)))
                (and (< next bound)
                     (not (and lines (tuatara.text:rope-find-line-end rope :start to :end next)))
                     next))))))
 
-(defun stretch-past-ascii (rope pos to skips block)
-  "Where to look next from POS on for a match beginning before TO that holds a
-character past ASCII, or stands before one: from where and up to where, or NIL
-when there is none. SKIPS is what LOOK-ALIKE-PATTERN-SKIPS-ASCII says; with
-:LINES the stretch is whole lines, of at least BLOCK octets from the character on."
-  (declare (type fixnum pos to block))
-  (let ((next (next-past-ascii rope pos to (eq skips :lines))) (stop to))
+(defun stretch-past-ascii (rope pos to bound skips block)
+  "Where to look next from POS on for a match beginning before TO and ending by
+BOUND that holds a character past ASCII, or stands beside one, as a word's edge
+does: from where and up to where, or NIL when there is none. SKIPS is what
+LOOK-ALIKE-PATTERN-SKIPS-ASCII says; with :LINES the stretch is whole lines, of
+at least BLOCK octets from the character on."
+  (declare (type fixnum pos to bound block))
+  (let ((next (if (and (plusp pos) (> (tuatara.text:rope-octet rope (1- pos)) 127))
+                  pos
+                  (next-past-ascii rope pos to bound (eq skips :lines))))
+        (stop to))
     (when next
       ;; from as far before it as a match may reach that is looked for, or from its line's start
       (setf pos (max pos (tuatara.text:rope-char-start rope (max 0 (- next *regex-longest-match*)))))
@@ -894,24 +1151,70 @@ the text is not searched again for each place."
     (lambda (start end)
       (declare (type fixnum start end))
       (loop while (and ahead (< (the fixnum (car (first ahead))) start))
-            do (when (> (the fixnum (cdr (pop ahead))) start)
-                 ;; from inside a match: another may begin there
-                 (setf ahead '() known start)))
+            do (if (> (the fixnum (cdr (first ahead))) start)
+                   ;; from inside a match: another may begin there
+                   (setf known start ahead '())
+                   (pop ahead)))
       (loop until (or ahead (>= known end))
             do (let ((begin (max start known)))
-                 ;; a search may be left on the way: what is known changes only after it
-                 (let ((below (max end (min limit (+ begin *regex-longest-match*)))))
-                   (setf ahead (funcall search begin below) known below))
-                 (when (>= (length ahead) *matches-at-once*)
-                   (setf known (cdr (first (last ahead)))))))
+                 ;; this may be left at any point: what is known changes last, after what is ahead
+                 (let* ((below (max end (min limit (+ begin *regex-longest-match*))))
+                        (found (funcall search begin below)))
+                   (declare (type list found))
+                   (setf ahead found
+                         known (if (>= (length found) *matches-at-once*) (cdr (first (last found))) below)))))
       (if (and ahead (< (the fixnum (car (first ahead))) end))
           (values (car (first ahead)) (cdr (first ahead)))
           nil))))
 
-(defun scan-look-alikes (function rope pattern exact from to halt block seconds)
+(defun match-holding (rope exact start end)
+  "Where a match of the pattern as written ends that holds all a reader sees of
+ROPE from START below END, or NIL when none does; and then as a second value
+true when one begins there. EXACT is a NEXT-MATCH-FINDER. Such a match may begin
+after what is hidden at START (HIDDEN-END), and one of nothing but that, as a
+dot makes of an invisible character, is passed over; it may lack at END what is
+hidden and the marks of the last letter."
+  (declare (type function exact) (type fixnum start end))
+  (let ((seen nil) (from start) (part nil)
+        ;; what is hidden after a match, from ASKED to HIDDEN: the matches that end within it do not ask again
+        (asked -1) (hidden -1))
+    (declare (type fixnum from asked hidden) (type (or null fixnum) seen))
+    (loop
+      (multiple-value-bind (a b) (funcall exact from end)
+        (declare (type (or null fixnum) a b))
+        (unless a (return (values nil part)))
+        (setf part t)
+        ;; most begin at START and hold it all: nothing more is read then
+        (when (and (> a start) (> a (the fixnum (or seen (setf seen (hidden-end rope start end))))))
+          (return (values nil part)))
+        (when (>= b end) (return b))
+        (unless (<= asked b hidden)
+          (setf hidden (hidden-end rope b end :marks t)
+                asked b))
+        (when (= hidden end) (return b))
+        (setf from (if (<= b (the fixnum (or seen (setf seen (hidden-end rope start end)))))
+                       b
+                       (tuatara.text:rope-next-boundary rope a)))
+        (when (> from (the fixnum seen)) (return (values nil part)))))))
+
+(defun strict-match-finder (rope pattern to bound)
+  "A NEXT-MATCH-FINDER below TO of ROPE for what PATTERN, a LOOK-ALIKE-PATTERN,
+matches where no letter counts for a digit, text seen up to BOUND; NIL when
+PATTERN takes none for one."
+  (let ((strict (look-alike-pattern-strict pattern)))
+    (when strict
+      (next-match-finder (matches-collector
+                          (lambda (take start end)
+                            (declare (type function take))
+                            (map-regex-matches (lambda (s e m g) (declare (ignore m g)) (funcall take s e))
+                                               rope strict start end :bound bound :texts nil)))
+                         to))))
+
+(defun scan-look-alikes (function rope pattern exact from to bound halt block seconds)
   "Call FUNCTION with (START END HOW) for each place of ROPE from FROM on that
-begins before TO, where PATTERN, a LOOK-ALIKE-PATTERN, matches and EXACT finds
-nothing that begins there: in order, as one scan from FROM finds them. HOW is
+begins before TO and ends by BOUND, past which no text is seen, where PATTERN, a
+LOOK-ALIKE-PATTERN, matches and no one match EXACT finds holds all of it that a
+reader sees (MATCH-HOLDING): in order, as one scan from FROM finds them. HOW is
 :PART when EXACT finds a match that begins inside, and :UNSURE for a place left
 out; :CUT is a stretch given up, as a try of a pattern took longer than SECONDS
 there. EXACT gives the matches of the pattern as written that begin from a START
@@ -921,21 +1224,14 @@ passed over, at least BLOCK octets are searched at once from one that is not. A
 letter drawn like a digit counts for one of a set only where the place holds a
 digit too, so that the words of a Russian text are no numbers; the others are
 the places left out."
-  (declare (type fixnum from to block))
+  (declare (type fixnum from to bound block))
   (let ((scanner (look-alike-pattern-scanner pattern)) (skips (look-alike-pattern-skips-ascii pattern))
         (alone (look-alike-pattern-alone pattern)) (pos from) (reach from) (again nil)
+        (*passed-row* (make-passed-row))
         ;; once a try took too long: how much to scan at a time, and to give up where one takes too long again
         (step nil) (given-up +search-chunk+)
         (exact (next-match-finder exact to))
-        (strict (let ((strict (look-alike-pattern-strict pattern)))
-                  (and strict
-                       (next-match-finder
-                        (matches-collector
-                         (lambda (take start end)
-                           (declare (type function take))
-                           (map-regex-matches (lambda (s e m g) (declare (ignore m g)) (funcall take s e))
-                                              rope strict start end :texts nil)))
-                        to)))))
+        (strict (strict-match-finder rope pattern to bound)))
     (declare (type fixnum pos reach))
     (labels ((look (start end matched groups)
                (declare (ignore matched groups) (type fixnum start end))
@@ -949,20 +1245,25 @@ the places left out."
                        (unless (and (eql s start) (eql e end)) (funcall function start end :unsure))))))
              (judge (start end moved)
                (declare (type fixnum start end))
-               (multiple-value-bind (a b) (if (and alone (ascii-between-p rope start end))
-                                              (values start end)
-                                              (funcall exact start end))
-                 (cond ((and a (or (= a start) (hidden-between-p rope start a)))
-                        ;; found by the pattern itself: what looks like it goes on from where that match ends
-                        (setf pos b reach (max reach b))
-                        (setf again (or moved (/= b end))))
-                       (t (funcall function start end (and a :part))
+               (multiple-value-bind (found part) (if (or (and alone (ascii-between-p rope start end))
+                                                         ;; nothing seen, as a mark that a dot takes by itself
+                                                         (= end (the fixnum (hidden-end rope start end :spaces nil
+                                                                                                       :marks t))))
+                                                     end
+                                                     ;; thousands of matches may begin in one place: they are timed
+                                                     (tuatara.runtime:stoppable (match-holding rope exact start end)))
+                 (declare (type (or null fixnum) found))
+                 (cond (found
+                        ;; found whole by the pattern itself: what looks like it goes on from where that match ends
+                        (setf pos found reach (max reach found))
+                        (setf again (or moved (/= found end))))
+                       (t (funcall function start end (and part :part))
                           (setf pos end reach (max reach end))
                           (setf again moved)))))
              (scanned-p (stop)
                ;; true when the text below STOP was scanned, and no try took too long
                (values (tuatara.runtime:stoppable-work ((list nil) :slow seconds)
-                         (map-regex-matches #'look rope scanner pos stop :texts nil :halt halt)
+                         (map-regex-matches #'look rope scanner pos stop :bound bound :texts nil :halt halt)
                          t)))
              (give-up (stop)
                ;; a try took too long before STOP: less at a time next, down to a line, which is passed over
@@ -977,7 +1278,7 @@ the places left out."
             do (let ((stop to))
                  (declare (type fixnum stop))
                  (when skips
-                   (multiple-value-bind (from below) (stretch-past-ascii rope pos to skips block)
+                   (multiple-value-bind (from below) (stretch-past-ascii rope pos to bound skips block)
                      (unless from (return))
                      (setf pos from stop below)))
                  (when (and step (< (+ pos step) stop))
@@ -1006,17 +1307,18 @@ looked for, before the line it is stuck on is passed over.")
 
 (defun look-alike-places (rope pattern exact &key (start 0) (end (tuatara.text:rope-octet-length rope)) (most 2000)
                                                (threads 1) (stop (constantly nil)))
-  "The places of ROPE that begin from START below END where PATTERN, a
-LOOK-ALIKE-PATTERN, matches and the pattern as written does not, EXACT telling
-\(SCAN-LOOK-ALIKES), as a list of (START END PART) in order, the first MOST of
-them, PART true for one the pattern as written finds a part of. The values after
-it say how many there are in all; how many were left out as nothing but letters
-drawn like digits; how many characters the text has that stand for two letters
-PATTERN does not look for in every place; and where stretches were given up, as
-a try took longer than *LOOK-ALIKE-SECONDS*, their starts in order.
-Looked for in pieces of *PARALLEL-PIECE* octets on THREADS threads, the same as
-in one scan; as many pieces at a time as keep the places held few. NIL and
-:STOPPED once STOP answers true."
+  "The places of ROPE from START to END, the text past END not seen, where
+PATTERN, a LOOK-ALIKE-PATTERN, matches and no one match of the pattern as
+written holds all of it, EXACT telling (SCAN-LOOK-ALIKES), as a list of (START
+END PART) in order, the first MOST of them, PART true for one the pattern as
+written finds a part of. The values after it say how many there are in all; how
+many were left out as nothing but letters drawn like digits; how many characters
+the text has that stand for two letters PATTERN does not look for in every
+place; and where stretches were given up, as a try took longer than
+*LOOK-ALIKE-SECONDS*, their starts in order. Looked for in pieces of
+*PARALLEL-PIECE* octets on THREADS threads, the same as in one scan; as many
+pieces at a time as keep the places held few. NIL and :STOPPED once STOP answers
+true."
   (declare (type fixnum start end))
   (let ((places '()) (total 0) (unsure 0) (joined 0) (cuts '()) (reach -1) (from start)
         (block *look-alike-block*) (seconds *look-alike-seconds*) (across (look-alike-pattern-across pattern)))
@@ -1028,7 +1330,11 @@ in one scan; as many pieces at a time as keep the places held few. NIL and
                    end
                    (let ((line (tuatara.text:rope-find-line-end-backward
                                 rope :start (max from (- near block)) :end near)))
-                     (if line (1+ line) (max (1+ from) (tuatara.text:rope-char-start rope near)))))))
+                     (if line
+                         (1+ line)
+                         ;; a character at least, as nothing is given up of less
+                         (max (tuatara.text:rope-next-boundary rope from)
+                              (tuatara.text:rope-char-start rope near)))))))
            (scan (from to halt)
              (let ((found '()) (count 0) (unsure 0) (cut '()))
                (declare (type fixnum count unsure))
@@ -1036,7 +1342,7 @@ in one scan; as many pieces at a time as keep the places held few. NIL and
                                                 (cond ((eq how :unsure) (incf unsure))
                                                       ((eq how :cut) (push s cut))
                                                       ((<= (incf count) most) (push (list s e how) found))))
-                                              rope pattern exact from to halt block seconds)))
+                                              rope pattern exact from to end halt block seconds)))
                  (list (nreverse found) count unsure (nreverse cut) reach)))))
       (loop while (< from end)
             do (let ((ends (list from)))

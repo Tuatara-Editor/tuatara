@@ -238,14 +238,39 @@ echo row of FRONTEND's last frame shows its start, as far as the frame is wide."
          (search row message)
          t)))
 
+(defun search-work-ended (reader)
+  "Wait until the work in the background that READER, a function of the search
+open, gives has ended, when there is any, for at most 20 seconds."
+  (loop with deadline = (tuatara.runtime:deadline-in 20)
+        for state = tuatara.defaults::*search*
+        until (or (null state)
+                  (let ((work (funcall reader state)))
+                    (or (null work) (tuatara.runtime:background-work-value work)))
+                  (<= (tuatara.runtime:seconds-left deadline) 0))
+        do (sleep 0.02)))
+
+(defun background-search-ended ()
+  "Wait until the search in the background, when one goes on, has ended
+\(SEARCH-WORK-ENDED)."
+  (search-work-ended #'tuatara.defaults::search-state-background))
+
+(defun search-went-on-p ()
+  "True when the search open went on in the background, once that has ended, for
+a session to take it in: \\`RET' ends such a search only then."
+  (background-search-ended)
+  (let ((work (and tuatara.defaults::*search*
+                   (tuatara.defaults::search-state-background tuatara.defaults::*search*))))
+    (and work (tuatara.runtime:background-work-value work) t)))
+
 (defun run-keys (keys &key (text "") (width 40) (height 8) file cell-pixels (keep-history t))
   "Run an editor session on a scratch buffer holding TEXT (or FILE) with KEYS
 typed (a string, or a list of strings and :WAIT, QUEUE-TEST-KEYS); return the
 frontend and the editor. CELL-PIXELS, a cell's width and height in pixels as
 a list, has the frontend show pictures. KEEP-HISTORY false has the frontend
-keep only the last frame painted (MAKE-FAKE-FRONTEND)."
+keep only the last frame painted (MAKE-FAKE-FRONTEND). A search the last key
+left going on in the background is waited for (SEARCH-WENT-ON-P)."
   (let ((f (tuatara.frontend.fake:make-fake-frontend :width width :height height :cell-pixels cell-pixels
-                                                     :keep-history keep-history)))
+                                                     :keep-history keep-history :at-end #'search-went-on-p)))
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (unless file (tuatara.buffer:make-buffer "*scratch*" :text text))
@@ -258,6 +283,11 @@ keep only the last frame painted (MAKE-FAKE-FRONTEND)."
                                                   :setup #'tuatara.defaults:install-defaults
                                                   :buffer (tuatara.buffer:find-buffer "*scratch*")))))
       (values f editor))))
+
+(defun details-text (details)
+  "The text a question's DETAILS are shown as (DETAILS-PIECES); empty for NIL."
+  (format nil "~{~a~}" (mapcar (lambda (piece) (if (consp piece) (car piece) piece))
+                               (tuatara.command:details-pieces details))))
 
 (defvar *question-details* '()
   "What was shown below the questions WITH-QUESTIONS answered, the first first.")
@@ -274,7 +304,8 @@ questions asked, the first first; what would be shown below them is kept in
                              (declare (ignore f))
                              (setf ,prompts (append ,prompts (list prompt)))
                              (when (getf how :details)
-                               (setf *question-details* (append *question-details* (list (getf how :details)))))
+                               (setf *question-details*
+                                     (append *question-details* (list (details-text (getf how :details))))))
                              ,answer)))
      (unwind-protect (progn ,@body)
        (dolist (asking '(tuatara.command:yes-or-no-p* tuatara.command:y-or-n-p*))
@@ -364,7 +395,8 @@ its place, given the question's arguments after the host."))
 method's lambda list), with the function the test gave for it, else as the
 defaults do."
   (let ((call (loop with keys = nil
-                    for parameter in parameters
+                    for given in parameters
+                    for parameter = (if (consp given) (first given) given) ; one with a standard value
                     do (when (member parameter '(&optional &key)) (setf keys (eq parameter '&key)))
                     unless (member parameter lambda-list-keywords)
                       append (if keys (list (intern (symbol-name parameter) :keyword) parameter) (list parameter)))))
@@ -372,7 +404,7 @@ defaults do."
        (let ((answer (getf (answering-host-answers host) ',question)))
          (if answer (funcall answer ,@call) (call-next-method))))))
 
-(define-test-answer tuatara.runtime:host-wake)
+(define-test-answer tuatara.runtime:host-wake &optional (buffers t) ranges)
 (define-test-answer tuatara.runtime:host-say-problem text)
 (define-test-answer tuatara.runtime:host-secret-buffer-p buffer)
 (define-test-answer tuatara.io:host-writing-refusal path &key dirfd fd follow wait)
@@ -385,6 +417,7 @@ defaults do."
 (define-test-answer tuatara.syntax:host-say-helper-ended helper)
 (define-test-answer tuatara.syntax:host-must-not-wait-p)
 (define-test-answer tuatara.syntax:host-buffer-shown-p buffer)
+(define-test-answer tuatara.syntax:host-shown-ranges buffer)
 (define-test-answer tuatara.syntax:host-say-syntax-fault syntax)
 (define-test-answer tuatara.syntax:host-say-syntax-slow syntax)
 
@@ -841,6 +874,132 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
   (let ((tuatara.command:*editor* nil))
     (is eq :asked (tuatara.command:call-with-question-details "Details" (lambda () :asked)))))
 
+(define-test (command a-detail-cannot-make-a-line)
+  ;; a name from a file or a key, whatever stands in it, is one line of a question's details: with a line end, a
+  ;; character that starts another line or turns the text round in it, as a line, in a piece or beside a key; and one
+  ;; that reads as an answer does not stand as the answers do
+  (let* ((breaks (list #\Newline #\Return #\Page (code-char 11) (code-char #x85) (code-char #x2028)
+                       (code-char #x2029) (code-char #x202E)))
+         (lines (loop for break in breaks
+                      for name = (format nil "Kea~cy  safe key" break)
+                      append (list name (cons name :warning) (list "key " (cons name :warning) name))))
+         (text (details-text (append lines (list (list :answer "y" (format nil "deletes a~%b") "for good")
+                                                 '(:answer "C-g" "stays")))))
+         (shown (uiop:split-string text :separator '(#\Newline))))
+    (is = (+ (length lines) 4) (length shown) "~s" shown)
+    (dolist (break (rest breaks)) (false (find break text) "~s" break))
+    (true (every (lambda (line) (uiop:string-prefix-p "  " line)) (subseq shown 0 (length lines))) "~s" shown)
+    (is equal '("" "y    deletes a^Jb" "     for good" "C-g  stays") (nthcdr (length lines) shown))
+    ;; the keys of the answers in their face, and nothing of a name
+    (is equal '("y" "C-g") (loop for piece in (tuatara.command:details-pieces
+                                               '("y  safe key" (:answer "y" "deletes") (:answer "C-g" "stays")))
+                                 when (consp piece) collect (car piece)))
+    ;; no answers told: as given
+    (is string= (format nil "one~%~%two") (details-text '("one" "" "two")))
+    ;; words of the caller's own, a string, keep their lines, and in a list with others each is one
+    (is string= (format nil "one~%two") (details-text (format nil "one~%two")))
+    (is equal '("one" "two" "three") (tuatara.command:details-lines (format nil "one~%two") nil '("three")))))
+
+(defun question-showing-p (question width height &rest words)
+  "True when a frame WIDTH by HEIGHT shows every one of WORDS at once, read
+without blanks as one may go on in the next row, while QUESTION, a function
+that asks one, waits for its answer; it is then given up."
+  (some (lambda (screen)
+          (let ((shown (remove #\Space (apply #'concatenate 'string (coerce screen 'list)))))
+            (every (lambda (word) (search (remove #\Space word) shown)) words)))
+        (tuatara.frontend.fake:fake-history
+         (run-keys (list (lambda () (handler-case (funcall question) (tuatara.runtime:quit () nil))) "C-g")
+                   :width width :height height))))
+
+(define-test (command long-names-give-way-to-the-answers)
+  ;; in a small frame a name of many characters, or many of them, is cut: what the answers do stays in view
+  (let* ((name (concatenate 'string "kea" (make-string 1500 :initial-element #\k) "tail"))
+         (answers '((:answer "y" "saves them") (:answer "n" "loses the changes: no copy keeps them")
+                    (:answer "C-g" "stays"))))
+    (loop for (width height) in '((60 14) (40 12) (40 20) (100 40))
+          do (flet ((shown-p (prompt details &rest words)
+                      (apply #'question-showing-p (lambda () (tuatara.command:y-or-n-p* prompt :details details))
+                             width height "(y or n)" words)))
+               (true (shown-p "Save 1 file?" (list* name "beside it" answers) "y    saves" "n    loses" "C-g  stays")
+                     "~dx~d, a long name" width height)
+               (true (shown-p "Save them?" (append (loop repeat 40 collect name) answers)
+                              "y    saves" "n    loses" "C-g  stays")
+                     "~dx~d, many" width height)
+               (true (shown-p (format nil "Save ~a?" name) answers "Save kea" "tail?" "y    saves" "C-g  stays")
+                     "~dx~d, a long name in the question itself" width height)))
+    (true (question-showing-p (lambda ()
+                                (tuatara.command:y-or-n-p* "Save them?" :details (append (loop repeat 40 collect name)
+                                                                                         answers)))
+                              60 20 "keak" "more" "C-g  stays"))
+    ;; where there is room for it the name has some: its start and its end
+    (true (question-showing-p (lambda () (tuatara.command:y-or-n-p* "Save 1 file?" :details (cons name answers)))
+                              40 20 "keak" "tail" "C-g  stays"))
+    ;; the lines themselves: the answers as they are, the others cut, and those left out counted
+    (is equal '((("kk…kkkk")) ("a warning" . :warning) (:answer "y" "deletes" (("gone"))) "and 1 more")
+        (tuatara.command:details-shortened '("kkkkkkkkkkkk" ("a warning" . :warning) (:answer "y" "deletes" "gone") "c")
+                                           7 1))
+    ;; the question: its longest word is cut, or where there is none that long the whole
+    (is equal '("Delete keak…kkkktail for good?" "one two th…six seven eight nine?" "Go on?")
+        (mapcar (lambda (prompt columns) (tuatara.command::name-cut prompt columns))
+                '("Delete keakkkkkkkkkkkkkkkkktail for good?" "one two three four five six seven eight nine?" "Go on?")
+                '(30 32 32)))
+    (is equal '((:answer "y" "deletes"))
+        (tuatara.command:details-shortened '("kk" (:answer "y" "deletes")) 7 nil))))
+
+(define-test (command long-names-give-way-when-killing-and-deleting)
+  ;; the questions of the buffer list and of rimu: the keys that answer are in view, and the name's start and end
+  (let* ((name (concatenate 'string "kea" (make-string 700 :initial-element #\k) "tail"))
+         (file (concatenate 'string "kea" (make-string 240 :initial-element #\k) "tail")))
+    (loop for (width height) in '((60 14) (40 12) (30 8))
+          do (with-test-buffer (one name :text "changed")
+               (with-test-buffer (two (concatenate 'string name "2") :text "changed")
+                 (true (question-showing-p (lambda () (tuatara.defaults::kill-listed-buffers (list one)))
+                                           width height "Kill the buffer" "keak" "tail" "then RET)")
+                       "~dx~d, killing one" width height)
+                 (true (question-showing-p (lambda () (tuatara.defaults::kill-listed-buffers (list one two)))
+                                           width height "Kill the 2 buffers" "then RET)")
+                       "~dx~d, killing two" width height)))
+             (true (question-showing-p
+                    (lambda ()
+                      (tuatara.defaults::ask-list-question (tuatara.command:yes-or-no-p*)
+                        (tuatara.defaults::rimu-question "Really delete" (list (concatenate 'string "/tmp/" file))
+                                                         :here "/tmp/"
+                                                         :details tuatara.defaults::+cannot-be-put-back+)))
+                    width height "Really delete" "tail" "then RET)" "It cannot be put back.")
+                   "~dx~d, deleting" width height))))
+
+(define-test (command files-to-delete-told-apart-in-a-small-frame)
+  ;; a name is whole wherever the question has room for it, and that a file cannot be put back is always in view, in a
+  ;; frame too low for a window beside the question, and beside many files
+  (flet ((asked-p (names width height &rest words)
+           (apply #'question-showing-p
+                  (lambda ()
+                    (tuatara.defaults::ask-list-question (tuatara.command:yes-or-no-p*)
+                      (tuatara.defaults::rimu-question
+                       "Really delete" (mapcar (lambda (name) (concatenate 'string "/tmp/" name)) names)
+                       :here "/tmp/"
+                       :details (append (loop for i below (1- (length names)) collect (format nil "line ~d" i))
+                                        tuatara.defaults::+cannot-be-put-back+))))
+                  width height "It cannot be put back." "then RET)" words)))
+    (dolist (name '("quarterly-report-2026-final-version.org" "quarterly-letter-2026-final-version.org"))
+      (loop for (width height) in '((80 6) (80 7) (80 8) (80 9) (80 10) (80 24) (40 8) (40 12) (30 8))
+            do (true (asked-p (list name) width height (format nil "Really delete ~a?" name))
+                     "~dx~d, ~a" width height name)))
+    ;; a long one keeps its start and its end
+    (true (asked-p (list (format nil "kea~a-tail.org" (make-string 230 :initial-element #\k))) 30 7
+                   "Really delete" "keak" "tail.org?"))
+    ;; details given by a function too
+    (loop for height in '(7 8 12)
+          do (true (question-showing-p (lambda ()
+                                         (tuatara.command:yes-or-no-p*
+                                          "Go on?" :details (let ((lines '("a line" ("It is lost." . :warning))))
+                                                              (lambda (typed) (declare (ignore typed)) lines))))
+                                       40 height "It is lost." "Go on?" "then RET)")
+                   "given by a function, ~d rows" height))
+    (loop for height from 6 to 12
+          do (true (asked-p (loop for i below 9 collect (format nil "f~d" i)) 80 height "Really delete 9 files?")
+                   "nine files, ~d rows" height))))
+
 ;;; Keys in a question's details, and details that change as the answer is typed
 
 (defun question-details-faces ()
@@ -857,9 +1016,10 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
                            (tuatara.command:define-key global "C-c t" 'tuatara.defaults::mark-defun))
                          (lambda ()
                            (tuatara.command:read-string
-                            "Name: " :details (list (cons (tuatara.command:substitute-command-keys "\\[mark-defun]")
-                                                          :help-key-binding)
-                                                    " marks")))
+                            "Name: " :details (list (list (cons (tuatara.command:substitute-command-keys
+                                                                 "\\[mark-defun]")
+                                                                :help-key-binding)
+                                                          " marks"))))
                          (lambda () (setf seen (question-details-faces)))
                          "RET")
                    :width 80 :height 20)
@@ -1208,6 +1368,14 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
               :text "abc")
     (is = before after)))
 
+(define-test (command idle-from-the-start)
+  ;; nothing typed yet: the time you were idle counts from the start, and a time kept from an earlier run is no
+  ;; time to come
+  (flet ((units (seconds) (* seconds internal-time-units-per-second)))
+    (is = 12 (tuatara.command:seconds-idle :now (units 12) :last 0))
+    (is = 5 (tuatara.command:seconds-idle :now (units 12) :last (units 7)))
+    (is = 0 (tuatara.command:seconds-idle :now (units 1) :last (units 90)))))
+
 (define-test (command typing-in-a-question-is-input)
   ;; keys read by a question, and those read while the editor works, are something you did, as those of the
   ;; command loop are; keys played from a recording are not read again
@@ -1458,15 +1626,18 @@ TEXTS with the mode line's sign of work, P, lit in :mode-line-sign."
             (sb-thread:make-thread
              (lambda ()
                (tuatara.command:log-message "kept from a thread of its own")
+               ;; what a layer below the editor asks to be kept goes the same way
+               (tuatara.runtime:host-keep-note tuatara.runtime:*host* "noted by a watcher")
                (setf handed (ignore-errors (copy-list tuatara.command::*logs-from-threads*))
                      inside (search "kept from a thread of its own"
                                     (tuatara.buffer:buffer-string (tuatara.command:messages-buffer)))))))))
       (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults)
-      (is equal '((nil . "kept from a thread of its own")) (mapcar (lambda (e) (cons (car e) (cddr e))) handed))
+      (is equal '("kept from a thread of its own" "noted by a watcher") (sort (mapcar #'cddr handed) #'string<))
+      (is equal '(nil nil) (mapcar #'car handed))
       (false inside)
       (false (tuatara.frontend.fake:fake-frame-showing f "kept from a thread of its own"))
-      (true (search "kept from a thread of its own"
-                    (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*")))))))
+      (dolist (text '("kept from a thread of its own" "noted by a watcher"))
+        (true (search text (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*"))))))))
 
 (define-test (command failing-highlight-left-out)
   ;; a way of marking text that fails is left out, said once; the screen is still drawn
@@ -2778,8 +2949,21 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
     (true (search "Error in jobs-tick: Out of order" (said)) "~a" (said))))
 
 (define-test (command core-commands-named-or-refused)
-  ;; the minibuffer's and menus' commands are named as strings; a name that is no command is an error, not NIL
+  ;; the minibuffer's and menus' commands are told by how their names begin; a beginning no command has is an
+  ;; error, not NIL
   (is equal '(tuatara.command::minibuffer-finish) (tuatara.defaults::core-commands "MINIBUFFER-FINISH"))
+  (dolist (named '(tuatara.command::minibuffer-next-candidate tuatara.command::minibuffer-previous-candidate
+                   tuatara.command::minibuffer-complete tuatara.command::minibuffer-submit-input
+                   tuatara.command::minibuffer-cancel tuatara.command::minibuffer-backward-delete-char
+                   tuatara.command::minibuffer-backward-char tuatara.command::minibuffer-forward-char
+                   tuatara.command::minibuffer-beginning tuatara.command::minibuffer-end
+                   tuatara.command::minibuffer-kill-line tuatara.command::minibuffer-clear
+                   tuatara.command::minibuffer-backward-kill-word))
+    (true (member named (tuatara.defaults::core-commands "MINIBUFFER-")) "~a" named))
+  (dolist (named '(tuatara.command::menu-toggle-switch tuatara.command::menu-set-option
+                   tuatara.command::menu-entry-left-out tuatara.command::menu-entry-refused
+                   tuatara.command::menu-describe))
+    (true (member named (tuatara.defaults::core-commands "MENU-")) "~a" named))
   (fail (tuatara.defaults::core-commands "MINIBUFFER-NO-SUCH-COMMAND")))
 
 (define-test (command input-methods-on-off-and-described)
@@ -2805,3 +2989,34 @@ TUATARA: what a job of its own would take from a buffer before it starts.")
       (session (format nil "~a ~a RET" (command-keys "describe-input-method") (typed-keys "swedish-postfix")))
       (let ((help (tuatara.buffer:find-buffer "*Help*")))
         (true (and help (search "Input method: swedish-postfix" (tuatara.buffer:buffer-string help))))))))
+
+(define-test (command quit-said-with-a-secret-not-kept)
+  ;; what a command given up with a secret at hand says of why is shown, and never kept in *Messages*, whoever says it
+  ;; again on the way
+  (with-editor-session (tuatara.command:*editor* "a")
+    (let ((said (messages-mark)))
+      (flet ((guarded (secret words)
+               (tuatara.command::call-with-guard
+                (lambda ()
+                  (handler-case (let ((tuatara.runtime:*secret-at-hand* secret))
+                                  (tuatara.command::keyboard-quit-signal words))
+                    (tuatara.runtime:quit (quit)
+                      (tuatara.runtime:quit-saying quit (format nil "~a, not saved" (tuatara.runtime:quit-words quit))))))
+                'a-test nil)
+               (tuatara.command:editor-message tuatara.command:*editor*)))
+        (is string= "kea hidden, not saved" (guarded t "kea hidden"))
+        (false (search "kea hidden" (messages-since said)))
+        ;; a save says it again too
+        (sb-int:encapsulate 'tuatara.defaults::ask-and-save-buffer 'test-given-up
+                            (lambda (function &rest arguments)
+                              (declare (ignore function arguments))
+                              (let ((tuatara.runtime:*secret-at-hand* t))
+                                (tuatara.command::keyboard-quit-signal "kea hidden as saved"))))
+        (unwind-protect
+             (true (handler-case (tuatara.defaults::save-buffer-with-care (tuatara.command:current-buffer))
+                     (tuatara.runtime:quit (quit)
+                       (is string= "kea hidden as saved" (tuatara.runtime:quit-words quit))
+                       (tuatara.runtime:quit-secret-p quit))))
+          (sb-int:unencapsulate 'tuatara.defaults::ask-and-save-buffer 'test-given-up))
+        (is string= "kea plain, not saved" (guarded nil "kea plain"))
+        (true (search "kea plain, not saved" (messages-since said)))))))

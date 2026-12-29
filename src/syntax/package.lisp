@@ -13,8 +13,9 @@
 background, colouring and moving by syntax.")
   (:export #:url-scanner #:search-forward #:search-backward #:case-fold-p #:*serial-window* #:*parallel-piece*
            #:by-pattern-p #:named-pattern-p #:own-named-pattern-p #:forget-own-named-pattern
-           #:compile-regex #:compile-pattern #:compile-pattern-or-why #:file-pattern-test
-           #:*regex-thorough* #:*scan-cut-short* #:*looks-bounded* #:*look-at-once* #:*long-look-hook*
+           #:compile-regex #:compile-pattern #:compile-pattern-or-why #:engine-tree #:every-start-scanner
+           #:file-pattern-test #:*regex-thorough* #:*scan-cut-short* #:*looks-bounded* #:*look-at-once*
+           #:*long-look-hook*
            #:regex-search-forward #:regex-search-backward #:match-chain-start #:regex-resync-start
            #:regex-search-all #:regex-within-line-p #:regex-line-alone-p #:regex-looks-far-p
            #:regex-thorough-p #:regex-reach #:fold-class
@@ -28,14 +29,14 @@ background, colouring and moving by syntax.")
            #:look-alike-pattern-as-written
            ;; tree-sitter: grammars, parsing, queries
            #:find-grammar #:grammar-pending-p #:grammar #:grammar-p #:grammar-name #:grammar-symbols
-           #:syntax-helper-program
+           #:grammar-answered-p #:syntax-helper-program
            #:*helper* #:*parsing-buffer* #:text-key #:forget-text-faults #:with-own-helper #:buffer-helper
            #:buffer-helper-soon #:kept-helper #:forget-buffer-helper #:helper-memory #:*syntax-helper-memory*
            #:*syntax-helper-wait* #:host-trusted-text-p #:host-say-helper-ended #:host-say-helper-refused
-           #:host-buffer-shown-p #:host-must-not-wait-p #:helper-parsing #:helper-kind #:helper #:helper-p
-           #:helper-alive #:helper-shared-p #:helper-ended #:stop-helpers #:tree #:tree-p #:parser #:parser-p
-           #:*grammar-directories* #:grammar-directories #:user-grammar-directory #:user-grammar-store
-           #:store-refused-why #:user-grammar-file #:user-grammar-p #:grammar-name-p
+           #:host-buffer-shown-p #:host-shown-ranges #:host-must-not-wait-p #:helper-parsing #:helper-kind
+           #:helper #:helper-p #:helper-alive #:helper-shared-p #:helper-ended #:stop-helpers #:tree #:tree-p
+           #:parser #:parser-p #:*grammar-directories* #:grammar-directories #:user-grammar-directory
+           #:user-grammar-store #:store-refused-why #:user-grammar-file #:user-grammar-p #:grammar-name-p
            #:host-user-grammar-allowed-p
            #:make-parser #:delete-parser #:parse-rope #:free-tree #:edit-tree
            #:compile-query #:query #:query-p #:query-grammar #:query-captures #:query-properties

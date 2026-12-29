@@ -13,6 +13,59 @@
        (unwind-protect (progn (setf tuatara-user:*evidence-directories* ,value) ,@body)
          (setf tuatara-user:*evidence-directories* ,old)))))
 
+(define-test (evidence-directories nothing-made-or-touched-there-by-rimu)
+  (with-operations-tree (dir)
+    (let ((time (tuatara.io:stamp-mtime (tuatara.io:path-stamp (namestring (here dir "sub/c.txt"))))))
+      (with-evidence-directories ((list (namestring (here dir "sub/"))))
+        (dolist (keys (list "a x RET" "a c . t x t RET"
+                            (format nil "+ C-a C-k ~a C-j" (rimu-typed (namestring (here dir "sub/x"))))))
+          (true (tuatara.frontend.fake:fake-frame-showing (ops-session (here dir "sub/") keys :width 300)
+                                                          "evidence directory")
+                keys))
+        ;; refused whole before it begins: what is elsewhere is left alone too
+        (flet ((at (name) (concatenate 'string (tuatara.io:native dir) name)))
+          (loop for (verb . names) in '((:touch "a.txt" "sub/c.txt") (:new-file "new" "sub/new")
+                                        (:new-directory "new" "sub/new") (:trash "a.txt" "sub/c.txt")
+                                        (:delete "a.txt" "sub/c.txt"))
+                for pairs = (mapcar (lambda (name) (list (at name))) names)
+                for operation = (tuatara.defaults::make-rimu-operation verb pairs nil nil nil)
+                for before = (tuatara.io:path-stamp (at "a.txt"))
+                do (sleep 0.02)
+                   (tuatara.defaults::rimu-operate operation pairs)
+                   (true (tuatara.defaults::rimu-operation-refused operation) "~(~a~)" verb)
+                   (is = 0 (tuatara.defaults::rimu-operation-done operation))
+                   (true (tuatara.io:same-state-p before (tuatara.io:path-stamp (at "a.txt"))) "~(~a~)" verb)
+                   (false (tuatara.io:path-stamp (at "new") :failure nil)))))
+      (false (tuatara.io:path-stamp (namestring (here dir "sub/x")) :failure nil))
+      (is eql time (tuatara.io:stamp-mtime (tuatara.io:path-stamp (namestring (here dir "sub/c.txt"))))))))
+
+(define-test (evidence-directories touching-and-making-there-refused-as-every-command-is)
+  ;; the command itself ends in the refusal, its words said once and as they are, though a job looked; a file
+  ;; with another name in evidence, told only by the write, too
+  (with-operations-tree (dir)
+    (sb-posix:link (tuatara.io:native (here dir "sub/c.txt")) (tuatara.io:native (here dir "twin.txt")))
+    (with-evidence-directories ((list (namestring (here dir "sub/"))))
+      (loop for (list keys) in (list '("sub/" "a x RET") '("sub/" "a c . t x t RET") '("" "a t w i n . t x t RET")
+                                     (list "sub/" (format nil "+ C-a C-k ~a C-j"
+                                                          (rimu-typed (namestring (here dir "sub/x"))))))
+            do (let ((signalled '()) (logged '()))
+                 (sb-int:encapsulate 'tuatara.defaults::rimu-touch-or-make 'noted
+                                     (lambda (function &rest arguments)
+                                       (handler-bind ((error (lambda (condition) (push condition signalled))))
+                                         (apply function arguments))))
+                 (sb-int:encapsulate 'tuatara.command::log-message 'noted
+                                     (lambda (function text &rest arguments)
+                                       (push text logged)
+                                       (apply function text arguments)))
+                 (unwind-protect (ops-session (here dir list) keys :width 300)
+                   (sb-int:unencapsulate 'tuatara.command::log-message 'noted)
+                   (sb-int:unencapsulate 'tuatara.defaults::rimu-touch-or-make 'noted))
+                 (is = 1 (length signalled) "~a" keys)
+                 (true (typep (first signalled) 'tuatara.io:writing-refused) "~a" keys)
+                 (is equal (list (princ-to-string (first signalled)))
+                     (remove-if-not (lambda (text) (search "evidence" text)) logged)
+                     "~a" keys))))))
+
 (define-test (evidence-directories visit-that-fails-leaves-no-buffer)
   ;; a file there opened as usual is read-only from the first, and when its visit fails no buffer of it is left
   (with-test-directory (dir)
@@ -565,7 +618,23 @@ marks (EVIDENCE-ENTRIES), sorted."
       (is eq nil (kind '("/ssh:kiwi:/srv/other/" "/srv/seized/")))
       (is eq :unread (kind '("seized/")))
       (is eq :marked (kind '((:name "seized"))))
-      (is eq nil (kind '((:name "seized" :within "/srv/")))))))
+      (is eq nil (kind '((:name "seized" :within "/srv/"))))
+      ;; the root there, with ** after it too: every name there, one from the home directory and the root itself
+      (dolist (root '("/ssh:kiwi:/" "/ssh:kiwi:/**"))
+        (dolist (name (list "/ssh:kiwi:/srv/seized/a.txt" "/ssh:kiwi:/a" "/ssh:kiwi:/" "/ssh:kiwi:notes/a" "/ssh:kiwi:"))
+          (setf file name)
+          (is eq :marked (kind (list root)) "~a by ~a" name root))
+        (dolist (name '("/ssh:kaka:/srv/a" "/srv/a"))
+          (setf file name)
+          (is eq nil (kind (list root)) "~a by ~a" name root)))
+      ;; any one directory in the root is not the root itself
+      (loop for (name . kind) in '(("/ssh:kiwi:/srv/a" . :marked) ("/ssh:kiwi:/srv" . :marked) ("/ssh:kiwi:/")
+                                   ("/ssh:kiwi:notes/a"))
+            do (setf file name)
+               (is eq kind (kind '("/ssh:kiwi:/*/")) "~a" name))
+      ;; a machine named without the colon after it
+      (setf file "/srv/a")
+      (is eq :unread (kind '("/ssh:kiwi"))))))
 
 (define-test (evidence-directories held-until-the-entry-is-mended)
   ;; while an entry cannot be read a file opens safely, the mode line saying why, and one open already turns

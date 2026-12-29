@@ -75,14 +75,66 @@ libraries (ffi.lisp), one after another."
   (is eq :light (tuatara.frontend.gtk::colour-scheme-style 1))
   (is eq :dark (tuatara.frontend.gtk::colour-scheme-style 2))
   (is eq :light (tuatara.frontend.gtk::colour-scheme-style 3))
-  (false (tuatara.frontend.gtk::colour-scheme-style 0))
-  ;; GTK tells the desktop's style from 4.20, and self-check says whether this one does
-  (false (tuatara.frontend.gtk::gtk-follows-colour-scheme-p 4 14))
-  (true (tuatara.frontend.gtk::gtk-follows-colour-scheme-p 4 20))
-  (true (tuatara.frontend.gtk::gtk-follows-colour-scheme-p 5 0))
-  (true (search "(GTK 4.20), 24-bit colour, light or dark as the desktop is"
-                (tuatara.frontend.gtk::display-words 4 20)))
-  (true (search "not known" (tuatara.frontend.gtk::display-words 4 14))))
+  (false (tuatara.frontend.gtk::colour-scheme-style 0)))
+
+(define-test (gtk desktop-style-from-gtk-or-the-desktop)
+  ;; every answer of GTK (no setting before 4.20, 0 cannot tell, 1 to 3) with every value of the desktop's own
+  (flet ((style (scheme value) (values (tuatara.frontend.gtk::style-and-words scheme value 4 24))))
+    (dolist (value '(nil "default" "prefer-dark" "prefer-light"))
+      (is eq :light (style 1 value))
+      (is eq :dark (style 2 value))
+      (is eq :light (style 3 value)))
+    (dolist (scheme '(nil 0))
+      (false (style scheme nil))
+      (false (style scheme "default"))
+      (is eq :dark (style scheme "prefer-dark"))
+      (is eq :light (style scheme "prefer-light")))))
+
+(define-test (gtk desktop-style-said)
+  ;; what self-check says: the style and where it was read, or that it is not known and why
+  (flet ((words (scheme value &optional (minor 24))
+           (nth-value 1 (tuatara.frontend.gtk::style-and-words scheme value 4 minor))))
+    (is equal "the desktop is dark, as GTK tells it" (words 2 "prefer-light"))
+    (is equal (format nil "the desktop is light, as its settings have it (color-scheme of ~
+org.gnome.desktop.interface); GTK cannot tell: the desktop portal (xdg-desktop-portal) does not answer")
+        (words 0 "prefer-light"))
+    (true (search "GTK cannot tell: GTK 4.14 is older than 4.20" (words nil "prefer-dark" 14)))
+    (is equal (format nil "the desktop's light or dark style is not known: GTK cannot tell (the desktop portal ~
+(xdg-desktop-portal) does not answer), and color-scheme of the desktop's settings gives no preference")
+        (words 0 "default"))
+    (true (search "the desktop's settings have no color-scheme" (words 0 nil)))))
+
+(define-test (gtk desktop-style-without-the-setting)
+  ;; a schema or a key this system does not have gives no settings, and the program goes on (GLib ends it on a
+  ;; key it does not know)
+  (tuatara.frontend.gtk::load-gtk-libraries)
+  (false (tuatara.gtk:g-settings-of "org.example.tuatara.none" "color-scheme"))
+  (false (tuatara.gtk:g-settings-of "org.gnome.desktop.interface" "tuatara-no-such-key"))
+  (let ((f (make-instance 'tuatara.frontend.gtk::gtk-frontend)))
+    (false (tuatara.frontend.gtk::watch-setting f "tuatara-no-such-key" (tuatara.runtime:null-pointer)))
+    (false (tuatara.frontend.gtk::gtk-signals f))))
+
+(define-test (gtk desktop-style-followed)
+  ;; GTK with no portal to tell it: the window follows the desktop's color-scheme as it changes, and GTK's own
+  ;; answer goes first once it has one
+  (if (null (tuatara.io:find-program "gtk4-broadwayd"))
+      (skip "gtk4-broadwayd is not installed here" (true nil))
+      (with-test-directory (dir :in-cache t)
+        (let* ((file (put-file (merge-pathnames "a.txt" dir) (format nil "alpha~%")))
+               (seen (run-on-broadway dir "desktop-style.lisp" (namestring file) :out)))
+          (true seen "the window wrote nothing")
+          (false (getf seen :error) "~a" (getf seen :error))
+          (true (getf seen :window))
+          (if (getf seen :desktop-has-it)
+              (progn
+                (is equal '(:light "TUATARA.DEFAULTS::AO-LIGHT") (getf seen :light))
+                (is equal '(:dark "TUATARA.DEFAULTS::AO-DARK") (getf seen :dark))
+                (is equal '(:light "TUATARA.DEFAULTS::AO-LIGHT") (getf seen :light-again))
+                ;; "default" says nothing: the theme stays
+                (is equal '(nil "TUATARA.DEFAULTS::AO-LIGHT") (getf seen :no-preference))
+                (is equal '(:dark "TUATARA.DEFAULTS::AO-DARK") (getf seen :gtk-answers))
+                (is equal '(:dark "TUATARA.DEFAULTS::AO-DARK") (getf seen :gtk-goes-first)))
+              (skip "the desktop's settings have no color-scheme here" (true nil)))))))
 
 (define-test (gtk events-between-threads)
   (let ((queue (tuatara.frontend:make-event-queue)))
@@ -392,8 +444,9 @@ Adwaita Mono 11 on ao-dark."
       (let ((width (+ 12 (* 30 (tuatara.frontend.gtk::cell-width f))))
             (height (+ 8 (* 12 (tuatara.frontend.gtk::cell-height f)))))
         (painted-pixels f (frame 0) width height)
-        (is equalp (with-painting-window (g) (painted-pixels g (frame 5) width height))
-            (painted-pixels f (frame 5) width height))))))
+        ;; painted on the rows kept first: a window made before would have them painted afresh
+        (let ((kept (painted-pixels f (frame 5) width height)))
+          (is equalp (with-painting-window (g) (painted-pixels g (frame 5) width height)) kept))))))
 
 ;; Org's indented view sets a headline's lines two columns further in when it is demoted, as M-l does
 (define-test (gtk rows-set-further-in-painted-whole)
@@ -1451,13 +1504,16 @@ have the window grow by less than a cell after."
                                                                          (tuatara.display:face-attribute face :font)))))
                                           spans))
                     (coerce (tuatara.frontend.fake:fake-spans f) 'list))))
-      ;; RET on a variant shows the window in it; w copies its line
+      ;; RET on a variant shows the window in it; C-c w copies its line, w alone moving by words
       (let ((f (session "M-x f o n t - l i s t RET j j j RET")))
         (is string= "Adwaita Mono Bold 11" (tuatara.frontend.fake:fake-font f)))
-      (multiple-value-bind (f editor) (session "M-x f o n t - l i s t RET j j j j j j w")
+      (multiple-value-bind (f editor) (session "M-x f o n t - l i s t RET j j j j j j C-c w")
         (declare (ignore f))
         (is string= "(setf *gui-font* \"Cascadia Code NF Light 11\")"
             (first (tuatara.command:editor-kill-ring editor))))
+      (multiple-value-bind (f editor) (session "M-x f o n t - l i s t RET j j j j j j w")
+        (declare (ignore f))
+        (is equal '() (tuatara.command:editor-kill-ring editor)))
       ;; the modal keys: V copies a whole line, v and g h / g l a part, m i " the font's name
       (multiple-value-bind (f editor) (session "M-x f o n t - l i s t RET j j j V y")
         (declare (ignore f))
@@ -1645,6 +1701,24 @@ have the window grow by less than a cell after."
       (tuatara.io:delete-tree (uiop:native-namestring one))
       (tuatara.io:delete-tree (uiop:native-namestring two)))))
 
+(define-test (gtk measuring-only-when-asked)
+  ;; a variable left over in the environment measures nothing and writes nothing: the directory has to hold the
+  ;; file the window that asks puts there, and no figures yet
+  (with-test-directory (dir)
+    (let ((tuatara-user:*gui-font* "Set 9"))
+      (with-environment-variable ("TUATARA_MEASURE_FONT" "Asked 12")
+        (with-environment-variable ("TUATARA_MEASURE_DRAWING" "/nonexistent/tuatara-drawing")
+          (false (tuatara.frontend.gtk::begin-measuring-copy)))
+        (with-environment-variable ("TUATARA_MEASURE_DRAWING" (uiop:native-namestring dir))
+          (false (tuatara.frontend.gtk::begin-measuring-copy))
+          (is equal "Set 9" tuatara-user:*gui-font*)
+          (tuatara.frontend.gtk::drawing-sample dir)
+          (is equal (tuatara.io:path-join (uiop:native-namestring dir) "figures")
+              (tuatara.frontend.gtk::begin-measuring-copy))
+          (is equal "Asked 12" tuatara-user:*gui-font*)
+          (with-open-file (o (merge-pathnames "figures" dir) :direction :output))
+          (false (tuatara.frontend.gtk::begin-measuring-copy)))))))
+
 (define-test (gtk renderer-setting-leaves-the-environment-alone)
   ;; run from the sources, which cannot start again, a renderer set in the init file
   ;; changes nothing of the environment GTK's thread reads meanwhile
@@ -1822,15 +1896,6 @@ have the window grow by less than a cell after."
                                             (floor (* alpha (aref pixels (+ (* 4 p) from))) 255)))
                                     1)))))
           (tuatara.frontend.gtk::cairo-surface-destroy surface))))))
-
-(define-test (gtk title-writes-octets-not-utf-8)
-  ;; a name that is not UTF-8 is titled as the mode line writes it, each octet \xNN
-  (is string= "bad\\xFF\\xFEname.txt - Tuatara"
-      (tuatara.frontend.gtk::shown-title (format nil
-                                                 "bad~c~cname.txt - Tuatara"
-                                                 (code-char #xDCFF)
-                                                 (code-char #xDCFE))))
-  (is string= "plain - Tuatara" (tuatara.frontend.gtk::shown-title "plain - Tuatara")))
 
 (define-test (gtk command-keys-before-the-input-method)
   ;; keys held with Control or Meta go to the editor before the input method, so that

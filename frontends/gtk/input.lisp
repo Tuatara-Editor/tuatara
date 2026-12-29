@@ -214,19 +214,22 @@ between windows side by side, the text beam elsewhere."
                                   (gtk-event-controller-get-current-event-state gesture)
                                   column row))))))
 
-(define-callback on-middle-pressed :void ((gesture :pointer) (presses :int) (x :double) (y :double) (data :pointer))
-  (declare (ignore presses))
+(defun push-mouse-key (data gesture base x y)
+  "Give the editor the mouse key BASE, with the modifiers held as GESTURE had
+it, at the point X, Y of the window DATA stands for; nothing once the window is
+gone."
   (let ((f (data-window data)))
     (when f
       (multiple-value-bind (column row) (cell-at f x y)
-        (push-key f (modifier-key :mouse-2 (gtk-event-controller-get-current-event-state gesture) column row))))))
+        (push-key f (modifier-key base (gtk-event-controller-get-current-event-state gesture) column row))))))
+
+(define-callback on-middle-pressed :void ((gesture :pointer) (presses :int) (x :double) (y :double) (data :pointer))
+  (declare (ignore presses))
+  (push-mouse-key data gesture :mouse-2 x y))
 
 (define-callback on-released :void ((gesture :pointer) (presses :int) (x :double) (y :double) (data :pointer))
   (declare (ignore presses))
-  (let ((f (data-window data)))
-    (when f
-      (multiple-value-bind (column row) (cell-at f x y)
-        (push-key f (modifier-key :up-mouse-1 (gtk-event-controller-get-current-event-state gesture) column row))))))
+  (push-mouse-key data gesture :up-mouse-1 x y))
 
 (defun drag-past-text-p (f row)
   "True when a drag at ROW is above F's window or on its last two rows, the

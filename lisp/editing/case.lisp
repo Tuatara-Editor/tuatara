@@ -44,10 +44,10 @@ octets."
 (defun word-case (how)
   "Change the case of the count's words after point and move over them; with
 a negative count, of the words before point, point staying."
-  (let* ((b (current-buffer)) (n (prefix)) (p (point)))
+  (let* ((b (current-buffer)) (n (prefix)) (p (point)) (to (word-mover b p n)))
     (if (minusp n)
-        (change-case b (words-backward b p (- n)) p how)
-        (goto (change-case b p (words-forward b p n) how)))))
+        (change-case b to p how)
+        (goto (change-case b p to how)))))
 
 (defun case-report (how)
   "A job's REPORT for changing the case of a region to HOW's."

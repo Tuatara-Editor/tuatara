@@ -174,6 +174,10 @@ time.sleep(0.5)\")
   (declare (ignore inputs))
   (dotimes (i 100)
     (with-open-file (out (format nil \"~a~d.txt\" directory i) :direction :output) (write-line \"x\" out)))
+  (let ((deep (format nil \"~azz/deep/\" directory)))
+    (ensure-directories-exist deep)
+    (dolist (place (list directory deep))
+      (sb-posix:symlink \"/etc/passwd\" (format nil \"~azzlink\" place))))
   \"written\")
 "
   "The package whose functions the tests of SANDBOX-CALL run shut in.")
@@ -417,14 +421,46 @@ package repository's tests load theirs."
              (true (search "changed" failure) "~a" failure))))))))
 
 (define-test (sandbox-call output-looked-through-within-limits)
-  ;; more entries written than may be looked through: said, and nothing it gave is taken
+  ;; more entries written than it may: said, and nothing it gave is taken; the links in it are gone all the same,
+  ;; those past the limit too
   (with-sandbox-call-package (dir)
     (let ((output (namestring (ensure-directories-exist (merge-pathnames "out/" dir))))
           (tuatara.packages::*sandbox-call-most-entries* 50))
       (multiple-value-bind (result failure outcome) (tuatara:sandbox-call (sbxcall "many-files") '() output)
         (false result)
         (is eq :too-much outcome "~a" failure)
-        (true (search "more than 50" failure) "~a" failure)))))
+        (true (search "more than 50" failure) "~a" failure))
+      (true (probe-file (concatenate 'string output "zz/deep/")))
+      (dolist (link '("zzlink" "zz/deep/zzlink"))
+        (false (tuatara.io:path-kind (concatenate 'string output link) :follow nil) "~a" link)))))
+
+(define-test (sandbox-call links-gone-behind-locked-directories)
+  ;; a directory left with permissions that keep its owner from listing or going through it hides no link in it, and
+  ;; none in those after it
+  (dolist (mode '(#o000 #o111 #o222 #o444 #o600))
+    (with-test-directory (dir)
+      (let ((root (tuatara.io:native dir)))
+        (flet ((at (name) (concatenate 'string root name)))
+          (dolist (name '("a" "m" "z"))
+            (ensure-directories-exist (at (format nil "~a/sub/" name)))
+            (sb-posix:symlink "/etc/passwd" (at (format nil "~a/link" name)))
+            (sb-posix:symlink "/etc/passwd" (at (format nil "~a/sub/link" name))))
+          (sb-posix:chmod (at "m/sub") mode)
+          (sb-posix:chmod (at "m") mode)
+          (is equal '(6 t) (multiple-value-list (tuatara.io:remove-special-entries root)) "~o" mode)
+          (dolist (name '("a" "m" "z"))
+            (is equal '("sub") (directory-names (at (format nil "~a/" name))) "~a, ~o" name mode)
+            (is equal '() (directory-names (at (format nil "~a/sub/" name))) "~a, ~o" name mode)))))))
+
+(define-test (sandbox-call progress-told-now-and-then)
+  ;; lines saying how far it has got, coming as fast as they can be written, are passed on twenty times a second
+  ;; at most, the first at once
+  (let* ((told '())
+         (line (tuatara.text:string-octets (format nil "progress 1~%")))
+         (heard (tuatara.packages::sandbox-call-listener (lambda (value) (push value told))))
+         (start (get-internal-real-time)))
+    (loop repeat 2000 do (funcall heard line (length line)))
+    (true (<= 1 (length told) (+ 2 (ceiling (* 20 (tuatara.runtime:seconds-since start))))) "~d" (length told))))
 
 (define-test (sandbox-call picture-drawn-inside)
   ;; a function run shut in has a picture turned into pixels, by a program started in its own shut-in place;

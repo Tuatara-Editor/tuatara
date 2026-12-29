@@ -861,8 +861,11 @@ the desktop is light (*FOLLOW-DESKTOP-STYLE*). Set it in the init file.
 (define-setting tuatara-user:*follow-desktop-style* t
   "Whether the window's theme follows the desktop's light or dark style, which
 it stops doing once a theme is chosen: (load-theme 'name) in the init file,
-or \\[load-theme] or toggle-light-dark-theme. A terminal says nothing of the
-desktop's style, so there the theme stays as it is.
+or \\[load-theme] or toggle-light-dark-theme. The window learns the style
+from GTK (4.20 or later, with the desktop portal), or else from the desktop's
+setting color-scheme of org.gnome.desktop.interface. A terminal says nothing
+of the desktop's style, so there the theme stays as it is. \\[self-check]
+says which of these holds.
 - t: *DARK-THEME* while the desktop is dark, *LIGHT-THEME* while it is
   light, switching when the desktop does.
 - nil: the theme does not follow the desktop."
@@ -884,6 +887,19 @@ frontend knows it, is not the one followed last; not while
       (when (and style (not (eq style *style-followed*)))
         (setf *style-followed* style)
         (tuatara.display:apply-theme (if (eq style :dark) tuatara-user:*dark-theme* tuatara-user:*light-theme*))))))
+
+(defun style-self-check-words (frontend)
+  "What \\[self-check] says of the desktop's light or dark style: how FRONTEND
+knows it, or why it does not, and whether the theme follows it; NIL when
+FRONTEND says nothing of it."
+  (multiple-value-bind (style words) (tuatara.frontend:frontend-desktop-style frontend)
+    (when words
+      (format nil "~a; ~a" words
+              (cond ((not tuatara-user:*follow-desktop-style*)
+                     "the theme does not follow it, as *follow-desktop-style* is nil")
+                    (*theme-chosen* "the theme does not follow it: a theme was chosen and is kept")
+                    (style "the theme follows it")
+                    (t (substitute-command-keys "the theme stays as it is: \\[load-theme] chooses one")))))))
 
 (defun desktop-style-tick (editor)
   "Between commands: follow the desktop's style when it has switched."

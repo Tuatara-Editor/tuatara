@@ -83,11 +83,16 @@ AUTO-SAVE-SESSION waits on began (*SESSION-MESSAGES-START*); after the
 session, since its last step but one began."
   (search text (messages-since-step)))
 
+(defun declare-test-package (name where)
+  "Name the package NAME from WHERE, its newest commit, as an init file's load-package does; true."
+  (tuatara.packages::declare-package name :source where :version "latest")
+  t)
+
 (defun packages-settled-p ()
   "True when no package is being fetched, checked or loaded, nor waits to be
 decided on."
   (and (null tuatara.packages::*packages-in-hand*)
-       (notany #'tuatara.packages::package-fetch-p tuatara.runtime:*jobs*)))
+       (notany #'tuatara.packages::package-job-p tuatara.runtime:*jobs*)))
 
 (defun kept-versions (where)
   "The commits of pkgv from WHERE kept on disk."
@@ -292,7 +297,7 @@ decided on."
                     (list (list :until (lambda () (trust-version dir "three" :signer bob) t))
                           (list :until (lambda () (tuatara.packages::update-packages (list "pkgv")) t))
                           (list :until (lambda () (echo-says "is refused"))))
-                    :width 400)))
+                    :width 700)))
             (true (tuatara.frontend.fake:fake-frame-showing f "the versions taken before were signed by"))
             (true (tuatara.frontend.fake:fake-frame-showing f "The version loaded now is kept"))
             (true (tuatara.frontend.fake:fake-frame-showing f "package-trust-again")))
@@ -526,7 +531,7 @@ the tests' own keyring lacks: the directory and the key's fingerprint."
                           (list :until (lambda () (tuatara.packages::update-packages (list "pkgv")) t))
                           (list :until (lambda () (echo-says "no older version is looked for"))))
                     :width 300)))
-            (true (tuatara.frontend.fake:fake-frame-showing f "not signed as the versions taken before were")))
+            (true (tuatara.frontend.fake:fake-frame-showing f "the versions taken before were signed by")))
           (is equal two (second (tuatara.packages::package-state "pkgv" where "latest")))))))
   ;; history rewritten under the version taken: an older version is never taken in its place
   (with-trust-repository (dir where)
@@ -573,9 +578,7 @@ the tests' own keyring lacks: the directory and the key's fingerprint."
                  ;; the key imported: its version is taken, and its whole fingerprint remembered
                  (let ((*trust-gnupg-home* home))
                    (trust-version dir "two" :gpg print))
-                 (uiop:run-program (format nil "gpg --homedir ~a --export ~a | gpg --batch --import" home print)
-                                   :ignore-error-status t
-                                                                                                                :error-output nil)
+                 (give-key home print)
                  (auto-save-session
                   (list (list :until (lambda () (tuatara.packages::update-packages (list "pkgv")) t))
                         (list :until (lambda () (trust-version-loaded)))))
@@ -785,8 +788,7 @@ the tests' own keyring lacks: the directory and the key's fingerprint."
                             (list :until (lambda () (echo-says "is refused")))))
                      (is equal (format nil "key:~a" subkey)
                          (second (tuatara.defaults::state-list-find tuatara.packages::*package-trust* where)))
-                     (uiop:run-program (format nil "gpg --homedir ~a --export ~a | gpg --batch --import" home primary)
-                                       :ignore-error-status t :error-output nil)
+                     (give-key home primary)
                      (let ((*trust-gnupg-home* home))
                        (trust-version dir "two" :gpg primary))
                      (auto-save-session
@@ -1097,3 +1099,1125 @@ the tests' own keyring lacks: the directory and the key's fingerprint."
         (true (search (format nil "taken before were signed by the key ~a" old) said) "~a" said))
       (let ((said (words '(:fully . "Kea"))))
         (true (search (format nil "taken before were signed by Kea (key ~a)" old) said) "~a" said)))))
+
+;;; The key that signs the Tuatara-Editor packages
+
+(define-test (package-trust carried-key-is-the-published-one)
+  ;; the key built in is the one its fingerprint names, public, alone and not run out
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-gpg-home (home)
+        (is equal nil (tuatara.packages::carried-key-refusal)))))
+
+(define-test (package-trust tuatara-editor-source-matched-strictly)
+  (dolist (where '("https://github.com/Tuatara-Editor/tuatara-themes"
+                   "https://github.com/Tuatara-Editor/tuatara-themes.git"
+                   "https://github.com/Tuatara-Editor/x/"))
+    (true (tuatara.packages::tuatara-editor-source-p where) "~a" where))
+  (dolist (where (list "https://github.com/Tuatara-Editor-x/tuatara-themes" "https://github.com/xTuatara-Editor/themes"
+                       "https://github.com.example.org/Tuatara-Editor/themes"
+                       "https://example.org/github.com/Tuatara-Editor/x"
+                       "https://github.com@example.org/Tuatara-Editor/x"
+                       "https://example.org/?https://github.com/Tuatara-Editor/x"
+                       "https://github.com:444/Tuatara-Editor/x" "https://githubxcom/Tuatara-Editor/x"
+                       "http://github.com/Tuatara-Editor/x" "git://github.com/Tuatara-Editor/x"
+                       "https://github.com/Tuatara-Editor/../evil/x" "https://github.com/Tuatara-Editor/.."
+                       "https://github.com/Tuatara-Editor/x/../../evil/y" "https://github.com/Tuatara-Editor/"
+                       "https://github.com/Tuatara-Editor/%2e%2e" "https://github.com/Tuatara-Editor/x?y"
+                       "/Tuatara-Editor/x"
+                       (format nil "https://github.com/Tuatara-Editor/x~%")
+                       (format nil "~%https://github.com/Tuatara-Editor/x")
+                       (format nil "https://github.com/Tuatara-Editor/~a" (code-char #x445))))
+    (false (tuatara.packages::tuatara-editor-source-p where) "~s" where)))
+
+(define-test (package-trust missing-key-says-what-to-do)
+  (let ((ours "https://github.com/Tuatara-Editor/tuatara-themes") (theirs "https://example.org/tally.git")
+        (key "9938B239826B86238AF8FCD8174D492DDF3F6B9D") (other (make-string 40 :initial-element #\B)))
+    (flet ((steps (where print) (tuatara.packages::missing-key-steps where print))
+           (line-p (line text)
+             (find line (uiop:split-string text :separator '(#\Newline))
+                   :key (lambda (l) (string-left-trim " " l)) :test #'string=))
+           (remembered (where print)
+             (third (multiple-value-list (tuatara.packages::package-trust-verdict
+                                          where (list :status :unchecked :key-id print))))))
+      (let ((text (steps ours key)))
+        (true (line-p "curl -fsS https://github.com/YardQuit.gpg -o ~/yardquit.asc" text) "~a" text)
+        (true (line-p "gpg --show-keys ~/yardquit.asc" text))
+        (true (line-p key text))
+        (true (search "M-x gpg-keys-import" text))
+        (true (search "M-x package-update" text)))
+      (dolist (where (list theirs "https://github.com/Tuatara-Editor-x/tuatara-themes"
+                           "https://github.com.example.org/Tuatara-Editor/themes"))
+        (let ((text (steps where key)))
+          (true (search "comes from the package's author" text) "~a" text)
+          (false (search "YardQuit" text))
+          (true (line-p key text))
+          (true (line-p "gpg --show-keys --with-subkey-fingerprint ~/author.asc" text))
+          (true (search "M-x gpg-keys-import" text))))
+      ;; another key on the packages' own source is not to be imported, and their own is remembered in its place
+      (let ((text (steps ours other)))
+        (true (search "do not import it" text) "~a" text)
+        (true (line-p key text))
+        (false (search "gpg-keys-import" text)))
+      (is equal (format nil "key:~a" key) (second (remembered ours other)))
+      (is equal (format nil "key:~a" key) (second (remembered ours key)))
+      (is equal (format nil "key:~a" other) (second (remembered theirs other)))
+      ;; one your keyring has, but expired: where the newest is
+      (flet ((expired (print)
+               (tuatara.packages::signer-words (list :status :expired :expired :key :fingerprint print))))
+        (true (search "https://github.com/YardQuit.gpg" (expired key)))
+        (false (search "https://github.com/YardQuit.gpg" (expired other)))
+        (true (search "gpg-keys-import" (expired other))))
+      ;; offered only for that source and that key
+      (true (tuatara.packages::key-import-helps-p ours key))
+      (false (tuatara.packages::key-import-helps-p ours other))
+      (false (tuatara.packages::key-import-helps-p theirs key)))))
+
+(define-test (package-trust remembered-signer-decides)
+  ;; every signature against everything that may be remembered: taken, asked about or refused, and which key is
+  ;; said to be missing, none when importing it would not help
+  (let* ((ours "https://github.com/Tuatara-Editor/verdicts") (theirs "https://example.org/verdicts.git")
+         (key tuatara.packages::*tuatara-editor-key-fingerprint*) (other (make-string 40 :initial-element #\B))
+         (signatures (list (list :status :good :fingerprint key) (list :status :good :fingerprint other)
+                           (list :status :none) (list :status :unchecked :key-id key)
+                           (list :status :unchecked :key-id other))))
+    (dolist (where (list ours theirs))
+      (loop for (remembered kinds missing)
+              in `((nil (:ask :ask :ask :refuse :refuse) (,key ,other))
+                   ("unsigned" (:take :take :take :refuse :refuse) (,key ,other))
+                   (,key (:take :refuse :refuse :refuse :refuse) (,key nil))
+                   (,other (:refuse :take :refuse :refuse :refuse) (nil ,other))
+                   (,(format nil "key:~a" key) (:take :refuse :refuse :refuse :refuse)
+                    ;; on the packages' own source that another key signed is told as such
+                    (,key ,(and (string= where ours) other)))
+                   (,(format nil "key:~a" other) (:refuse :take :refuse :refuse :refuse) (nil ,other)))
+            do (tuatara.defaults::state-list-drop tuatara.packages::*package-trust* (list where))
+               (when remembered
+                 (tuatara.defaults::state-list-put tuatara.packages::*package-trust*
+                                                   (list (list where remembered nil nil))))
+               (unwind-protect
+                    (let ((verdicts (loop for signature in signatures
+                                          collect (multiple-value-list
+                                                   (tuatara.packages::package-trust-verdict where signature)))))
+                      (is equal kinds (mapcar #'first verdicts) "~a ~a" where remembered)
+                      (is equal (list* nil nil nil missing) (mapcar #'fourth verdicts) "~a ~a" where remembered))
+                 (tuatara.defaults::state-list-drop tuatara.packages::*package-trust* (list where)))))
+    ;; an unknown key first and an unsigned version then: refused, not asked about
+    (dolist (where (list ours theirs))
+      (dolist (first-key (list key other))
+        (unwind-protect
+             (progn
+               (tuatara.defaults::state-list-put
+                tuatara.packages::*package-trust*
+                (list (third (multiple-value-list (tuatara.packages::package-trust-verdict
+                                                   where (list :status :unchecked :key-id first-key))))))
+               (is eq :refuse (tuatara.packages::package-trust-verdict where (list :status :none))))
+          (tuatara.defaults::state-list-drop tuatara.packages::*package-trust* (list where)))))
+    ;; the signers named come before what is remembered
+    (flet ((verdict (named signature)
+             (let ((tuatara.packages::*package-signers* (list (list ours named))))
+               (multiple-value-list (tuatara.packages::package-trust-verdict ours signature)))))
+      (is equal (list :refuse key) (let ((said (verdict key (fourth signatures)))) (list (first said) (fourth said))))
+      (let ((said (verdict other (fourth signatures))))
+        (is equal '(:refuse nil nil) (list (first said) (third said) (fourth said)))
+        (true (search "by none of the signers its :signers name" (second said)) "~a" said)))))
+
+(defun gpg-text (home &rest arguments)
+  "What gpg prints, run with ARGUMENTS on the GnuPG directory HOME, no passphrase asked."
+  (uiop:run-program (list* "gpg" "--homedir" home "--batch" "--yes" "--pinentry-mode" "loopback"
+                           "--passphrase" "" arguments)
+                    :output :string :error-output nil :ignore-error-status t))
+
+(defun gpg-held-p (fingerprint)
+  "True when the keyring in force holds the key FINGERPRINT."
+  (search fingerprint (uiop:run-program (list "gpg" "--homedir" (sb-posix:getenv "GNUPGHOME") "--batch" "--with-colons"
+                                              "--list-keys")
+                                        :output :string :ignore-error-status t)))
+
+(defmacro with-carried-key ((dir print home) &body body)
+  "Run BODY with an empty keyring in force and Tuatara carrying a made-up key,
+PRINT its fingerprint and HOME the GnuPG directory in DIR it signs from."
+  (alexandria:with-gensyms (mine)
+    `(with-gpg-home (,mine)
+       (multiple-value-bind (,home ,print) (other-gnupg-key ,dir)
+         (let ((fingerprint tuatara.packages::*tuatara-editor-key-fingerprint*)
+               (key tuatara.packages::*tuatara-editor-key*))
+           ;; set, not bound: threads of the background read them
+           (unwind-protect
+                (progn (setf tuatara.packages::*tuatara-editor-key-fingerprint* ,print
+                             tuatara.packages::*tuatara-editor-key* (gpg-text ,home "--armor" "--export" ,print))
+                       ,@body)
+             (setf tuatara.packages::*tuatara-editor-key-fingerprint* fingerprint
+                   tuatara.packages::*tuatara-editor-key* key)
+             (stop-gnupg ,home)))))))
+
+(define-test (package-trust carried-key-imported-alone)
+  ;; whatever the file carried holds, only the one key goes in: another, one more, a secret one, a revoked or
+  ;; expired one leaves the keyring as it was
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-test-directory (dir)
+        (with-carried-key (dir print home)
+          (let ((good tuatara.packages::*tuatara-editor-key*))
+            (flet ((refused (text words)
+                     (setf tuatara.packages::*tuatara-editor-key* text)
+                     (let ((said (handler-case (progn (tuatara.packages::import-carried-key (list nil))
+                                                      "taken")
+                                   (error (e) (princ-to-string e)))))
+                       (true (search words said) "~a: ~a" words said))
+                     (false (gpg-held-p "pub:") "~a" words)))
+              (gpg-text home "--quick-gen-key" "Moa <moa@example.org>" "ed25519" "sign" "never")
+              (refused (gpg-text home "--armor" "--export") "alone")
+              (refused (gpg-text home "--armor" "--export" "moa@example.org") "alone")
+              (refused (gpg-text home "--armor" "--export-secret-keys" print) "alone")
+              (refused "no key at all" "")
+              (refused "" "")
+              (gpg-text home "--quick-set-expire" print "seconds=1")
+              (sleep 2.1)
+              (refused (gpg-text home "--armor" "--export" print) "expired on")
+              (gpg-text home "--quick-set-expire" print "never")
+              (let ((revocation (merge-pathnames (format nil "openpgp-revocs.d/~a.rev" print) home))
+                    (ready (namestring (merge-pathnames "ready.rev" dir))))
+                (alexandria:write-string-into-file
+                 (cl-ppcre:regex-replace "(?m)^:-----BEGIN" (uiop:read-file-string revocation) "-----BEGIN") ready)
+                (gpg-text home "--import" ready)
+                (refused (gpg-text home "--armor" "--export" print) "revoked"))
+              (setf tuatara.packages::*tuatara-editor-key* good)
+              (tuatara.packages::import-carried-key (list nil))
+              (true (gpg-held-p print))
+              ;; once more changes nothing
+              (tuatara.packages::import-carried-key (list nil))
+              (true (gpg-held-p print))))))))
+
+(define-test (package-trust keyring-not-written-said)
+  ;; a keyring that cannot be written: said, not taken for done
+  (if (or (null (tuatara.defaults::gpg-path)) (zerop (sb-posix:geteuid)))
+      (skip "gpg is not installed here, or this is root, whom no mode stops" (true nil))
+      (with-test-directory (dir)
+        (with-carried-key (dir print home)
+          (let ((mine (sb-posix:getenv "GNUPGHOME")))
+            (gpg-held-p "pub:")
+            (sb-posix:chmod mine #o500)
+            (unwind-protect (true (search "did not take the key"
+                                          (handler-case (progn (tuatara.packages::import-carried-key (list nil))
+                                                               "taken")
+                                            (error (e) (princ-to-string e)))))
+              (sb-posix:chmod mine #o700))
+            (false (gpg-held-p print)))))))
+
+(defun import-question-shown ()
+  "True while the question whether to import the key of the Tuatara-Editor packages waits for its key."
+  (and tuatara.command::*key-question*
+       (search "Import the key that signs" (or (tuatara.command:editor-message tuatara.command:*editor*) ""))))
+
+(defmacro with-tuatara-editor-repository ((dir names where) &body body)
+  "Run BODY with git taking the address of each of NAMES, repositories of
+github.com/Tuatara-Editor, for the test repository DIR; WHERE a function giving a
+name's address."
+  (alexandria:with-gensyms (own real)
+    `(with-trust-repository (,dir ,real)
+       (flet ((,where (name) (format nil "https://github.com/Tuatara-Editor/~a" name)))
+         (let ((,own (namestring (merge-pathnames "editor.gitconfig" ,dir))))
+           (alexandria:write-string-into-file
+            (format nil "[include]~%  path = ~a~%[url \"~a\"]~%~{  insteadOf = ~a~%~}"
+                    (sb-posix:getenv "GIT_CONFIG_GLOBAL") ,real (mapcar #',where ,names))
+            ,own)
+           (with-environment-variable ("GIT_CONFIG_GLOBAL" ,own)
+             (unwind-protect (progn ,@body)
+               (dolist (name ,names)
+                 (tuatara.defaults::state-list-drop tuatara.packages::*package-trust* (list (,where name)))
+                 (tuatara.packages::delete-package-directories-later
+                  (remove-if-not #'probe-file
+                                 (list (tuatara.packages::package-source-directory (,where name)))))
+                 (tuatara.defaults::state-list-drop
+                  tuatara.packages::*fetched-packages*
+                  (remove-if-not (lambda (key) (search (,where name) key))
+                                 (mapcar #'first (tuatara.defaults::state-list-entries
+                                                  tuatara.packages::*fetched-packages*))))))))))))
+
+(defun lacking-key-p (&rest names)
+  "True when each of NAMES was refused for want of a key, and nothing is under way."
+  (and (packages-settled-p)
+       (every (lambda (name) (assoc name tuatara.packages::*packages-lacking-key* :test #'string=)) names)))
+
+(define-test (package-trust carried-key-offered-once-and-imported)
+  ;; two packages refused at one start for want of the key: one question; n changes nothing and says how; from
+  ;; package-trust-again, which fetches nothing, y imports it and both are fetched again and load
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-tuatara-editor-repository (dir '("pkgv" "pkgw") address)
+        (with-carried-key (dir print home)
+          (let ((tuatara-user:*package-ask-before-loading* nil) (questions 0) (details nil) (state nil) (trust nil))
+            (let ((*trust-gnupg-home* home))
+              (alexandria:write-string-into-file (format nil "(defparameter *package-trust-other* t)~%")
+                                                 (ensure-directories-exist (merge-pathnames "pkgw/pkgw.lisp" dir)))
+              (trust-version dir "one" :gpg print))
+            (sb-int:encapsulate 'tuatara.packages::carried-key-question-details 'counted
+                                (lambda (function)
+                                  (incf questions)
+                                  (let ((made (funcall function)))
+                                    (setf details (details-text made))
+                                    made)))
+            (unwind-protect
+                 (progn
+                   (auto-save-session
+                    (list (list :until (lambda ()
+                                         (dolist (name '("pkgv" "pkgw") t)
+                                           (declare-test-package name (address name)))))
+                          (list :until #'import-question-shown)
+                          "n"
+                          (list :until (lambda () (and (lacking-key-p "pkgv" "pkgw")
+                                                       (said-in-session "3. Import it: M-x gpg-keys-import"))))
+                          (list :until (lambda ()
+                                         (setf state (tuatara.packages::declared-package-condition "pkgv")
+                                               trust (tuatara.defaults::state-list-find
+                                                      tuatara.packages::*package-trust* (address "pkgv")))
+                                         t)))
+                    :width 240)
+                   (is = 1 questions)
+                   (true (search print details))
+                   (true (search "https://github.com/YardQuit.gpg" details))
+                   (true (search "adds the key to your own GnuPG keyring" details))
+                   (is equal "no key" state)
+                   (is equal (format nil "key:~a" print) (second trust))
+                   (false (gpg-held-p print))
+                   (false (trust-version-loaded))
+                   (auto-save-session
+                    (list "M-x p a c k a g e - t r u s t - a g a i n RET" "p k g v RET"
+                          (list :until #'import-question-shown)
+                          (list :until (lambda () (setf state (said-in-session "Fetching the package")) t))
+                          "y"
+                          (list :until (lambda ()
+                                         (and (trust-version-loaded) (boundp 'tuatara-user::*package-trust-other*)
+                                              (packages-settled-p)))))
+                    :width 240)
+                   (false state)
+                   (true (gpg-held-p print))
+                   (is = 2 questions)
+                   (is equal print (second (tuatara.defaults::state-list-find tuatara.packages::*package-trust*
+                                                                              (address "pkgv")))))
+              (sb-int:unencapsulate 'tuatara.packages::carried-key-question-details 'counted)
+              (makunbound 'tuatara-user::*package-trust-other*)))))))
+
+(define-test (package-trust carried-key-only-told-in-a-safe-visit)
+  ;; with a file opened safely before you nothing is asked, only told
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-tuatara-editor-repository (dir '("pkgv") address)
+        (with-carried-key (dir print home)
+          (let ((asked nil))
+            (let ((*trust-gnupg-home* home)) (trust-version dir "one" :gpg print))
+            (auto-save-session
+             (list (list :until (lambda ()
+                                  (setf (tuatara.io:safe-visit-p (tuatara.command:current-buffer)) t)
+                                  (declare-test-package "pkgv" (address "pkgv"))))
+                   (list :until (lambda ()
+                                  (when (import-question-shown) (setf asked t))
+                                  (or asked (said-in-session "3. Import it: M-x gpg-keys-import")))))
+             :width 240)
+            (false asked)
+            (false (gpg-held-p print)))))))
+
+(define-test (package-trust trust-again-says-the-key-is-missing)
+  ;; another source's key: trusting anew says that it does not help, and fetches nothing
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-trust-repository (dir where)
+        (multiple-value-bind (home print) (other-gnupg-key dir)
+          (unwind-protect
+               (let ((preview nil) (fetched nil))
+                 (let ((*trust-gnupg-home* home)) (trust-version dir "one" :gpg print))
+                 (auto-save-session
+                  (list (list :until (lambda () (declare-test-package "pkgv" where)))
+                        (list :until (lambda () (and (lacking-key-p "pkgv") (echo-says "says what to do"))))
+                        (list :until (lambda ()
+                                       (setf preview (tuatara.buffer:buffer-string
+                                                      (tuatara.packages::package-preview-buffer
+                                                       (tuatara.packages::declared-package "pkgv"))))
+                                       t))))
+                 (true (search "comes from the package's author" preview) "~a" preview)
+                 (true (search print preview))
+                 (auto-save-session
+                  (list "M-x p a c k a g e - t r u s t - a g a i n RET" "p k g v RET"
+                        (list :until (lambda () (echo-says "anew does not help")))
+                        (list :until (lambda () (setf fetched (said-in-session "Fetching the package")) t)))
+                  :width 240)
+                 (false fetched)
+                 (is equal (format nil "key:~a" print)
+                     (second (tuatara.defaults::state-list-find tuatara.packages::*package-trust* where))))
+            (stop-gnupg home))))))
+
+(defmacro with-refused-package ((dir where print home) &body body)
+  "Run BODY with a package pkgv at WHERE, an address of github.com/Tuatara-Editor
+\(WITH-TUATARA-EDITOR-REPOSITORY, DIR its repository), its one version signed by the
+key PRINT, made in HOME, which Tuatara carries and the keyring in force lacks. A
+version is loaded unasked, and versions signed later are signed from HOME."
+  `(if (null (tuatara.defaults::gpg-path))
+       (skip "gpg is not installed here" (true nil))
+       (with-tuatara-editor-repository (,dir '("pkgv") address)
+         (with-carried-key (,dir ,print ,home)
+           (let ((,where (address "pkgv")) (*trust-gnupg-home* ,home) (tuatara-user:*package-ask-before-loading* nil))
+             (trust-version ,dir "one" :gpg ,print)
+             ,@body)))))
+
+(defun gpg-settled-p ()
+  "True when no package is under way and gpg does nothing in the background."
+  (and (packages-settled-p)
+       (notany (lambda (job) (typep job 'tuatara.defaults::gpg-job)) tuatara.runtime:*jobs*)))
+
+(defun give-key (home print)
+  "Import the public key PRINT of the GnuPG directory HOME into the keyring in force, as in a terminal."
+  (with-input-from-string (key (gpg-text home "--armor" "--export" print))
+    (uiop:run-program (list "gpg" "--homedir" (sb-posix:getenv "GNUPGHOME") "--batch" "--import")
+                      :input key :error-output nil))
+  (gpg-held-p print))
+
+(defun gpg-script (dir &rest lines)
+  "A program in DIR for gpg's, a shell script of LINES; its file."
+  (let ((file (namestring (merge-pathnames "gpg-script" dir))))
+    (alexandria:write-string-into-file (format nil "#!/bin/sh~%~{~a~%~}" lines) file :if-exists :supersede)
+    (sb-posix:chmod file #o755)
+    file))
+
+(defun messages-of (function)
+  "What *Messages* got while FUNCTION, of no arguments, ran."
+  (let* ((tuatara.command:*messages-kept* most-positive-fixnum)
+         (start (tuatara.buffer:buffer-size (tuatara.command::messages-buffer))))
+    (funcall function)
+    (tuatara.buffer:buffer-string (tuatara.command::messages-buffer) :start start)))
+
+(define-test (package-trust new-signer-not-led-to-an-import)
+  ;; versions taken were signed by one key and the next by another, unknown: that the signer changed is said, the
+  ;; version loaded kept, and no step leads to importing the new key
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-trust-repository (dir where)
+        (with-gpg-home (mine)
+          (multiple-value-bind (home print) (other-gnupg-key dir)
+            (unwind-protect
+                 (let ((*trust-gnupg-home* home) (tuatara-user:*package-ask-before-loading* nil))
+                   (trust-version dir "one" :gpg print)
+                   (give-key home print)
+                   (auto-save-session (list (list :until (lambda () (declare-test-package "pkgv" where)))
+                                            (list :until #'trust-version-loaded)
+                                            (list :until #'packages-settled-p)))
+                   (gpg-text home "--quick-gen-key" "Moa <moa@example.org>" "ed25519" "sign" "never")
+                   (trust-version dir "two" :gpg "moa@example.org")
+                   (let ((said (messages-of
+                                (lambda ()
+                                  (auto-save-session
+                                   (list (list :until (lambda () (tuatara.packages::update-packages '("pkgv")) t))
+                                         (list :until (lambda ()
+                                                        (and (gpg-settled-p) (said-in-session "is refused"))))))))))
+                     (true (search (format nil "the versions taken before were signed by the key ~a" print) said)
+                           "~a" said)
+                     (true (search "The version loaded now is kept" said) "~a" said)
+                     (false (search "3. Import it" said) "~a" said))
+                   (is equal "one" (trust-version-loaded)))
+              (stop-gnupg home)))))))
+
+(define-test (package-trust signers-named-others-no-import-offered)
+  ;; the init file names another signer: that is said, and no import offered, which would not help
+  (with-refused-package (dir where print home)
+    (let* ((asked nil)
+           (said (unwind-protect
+                      (messages-of
+                       (lambda ()
+                         (auto-save-session
+                          (list (list :until (lambda ()
+                                               (tuatara.packages::declare-package
+                                                "pkgv" :source where :version "latest"
+                                                       :signers (list (make-string 40 :initial-element #\C)))
+                                               t))
+                                (list :until (lambda ()
+                                               (when (import-question-shown) (setf asked t))
+                                               (or asked (and (gpg-settled-p) (said-in-session "is refused")))))))))
+                   (setf tuatara.packages::*package-signers* '()))))
+      (false asked)
+      (true (search "its :signers in the init file say whose versions are taken" said) "~a" said)
+      (false (search "3. Import it" said) "~a" said)
+      (false (gpg-held-p print)))))
+
+(define-test (package-trust key-offered-when-the-newest-needs-a-newer-tuatara)
+  ;; the newest version needs a newer Tuatara and the key is missing: the import is offered all the same, and after y
+  ;; the older version that fits is taken, and which Tuatara the newest needs is said
+  (with-refused-package (dir where print home)
+    (trust-version dir "two" :gpg print :needs "99.5")
+    (let ((said (messages-of
+                 (lambda ()
+                   (auto-save-session (list (list :until (lambda () (declare-test-package "pkgv" where)))
+                                            (list :until #'import-question-shown)
+                                            "y"
+                                            (list :until #'trust-version-loaded)
+                                            (list :until #'gpg-settled-p)))))))
+      (is equal "one" (trust-version-loaded))
+      (true (cl-ppcre:scan "(?s)Keys imported.*needs Tuatara 99.5 or later" said) "~a" said))))
+
+(define-test (package-trust older-version-taken-is-checked)
+  ;; the older version taken for a newest that needs a newer Tuatara is checked by its own signature: one by another
+  ;; key, held in the keyring, and an unsigned one are refused after the import, as the newest was the packages' own
+  (dolist (signer '("moa@example.org" nil))
+    (with-refused-package (dir where print home)
+      (gpg-text home "--quick-gen-key" "Moa <moa@example.org>" "ed25519" "sign" "never")
+      (give-key home "moa@example.org")
+      (trust-version dir "older" :gpg signer)
+      (trust-version dir "newest" :gpg print :needs "99.5")
+      (auto-save-session
+       (list (list :until (lambda () (declare-test-package "pkgv" where)))
+             (list :until #'import-question-shown)
+             "y"
+             (list :until (lambda ()
+                            (or (trust-version-loaded)
+                                (said-in-session "and the Tuatara-Editor packages are signed by"))))
+             (list :until #'gpg-settled-p)))
+      (true (gpg-held-p print))
+      (false (trust-version-loaded) "~a" signer)
+      (is equal (format nil "key:~a" print)
+          (second (tuatara.defaults::state-list-find tuatara.packages::*package-trust* where))))))
+
+(define-test (package-trust trust-dropped-as-a-refused-fetch-ends)
+  ;; package-trust-again is answered between the fetch that refused the newest version and the telling of it: the
+  ;; signer refused is not remembered, and the older version's signer is still the one taken
+  (with-trust-repository (dir where)
+    (let ((tuatara-user:*package-ask-before-loading* nil))
+      (multiple-value-bind (alice alice-print) (trust-ssh-key dir "alice")
+        (trust-version dir "one" :signer alice)
+        (auto-save-session
+         (list (list :until (lambda () (declare-test-package "pkgv" where)))
+               (list :until (lambda () (and (trust-version-loaded) (packages-settled-p))))
+               (list :until (lambda ()
+                              (trust-version dir "two" :signer (trust-ssh-key dir "bob") :needs "99.5")
+                              (tuatara.packages::update-packages '("pkgv"))
+                              t))
+               "M-x p a c k a g e - t r u s t - a g a i n RET"
+               "p k g v"
+               ;; the fetch has looked at who signed the version; what it found is told once the prompt is answered
+               (list :until (lambda ()
+                              (let ((job (cdr (assoc "pkgv" tuatara.packages::*packages-in-hand* :test #'string=))))
+                                (and job (not (tuatara.runtime:job-running-p job))))))
+               "RET"
+               (list :until (lambda () (and (said-in-session "is trusted anew") (packages-settled-p)))))
+         :width 300)
+        (is equal "one" (trust-version-loaded))
+        (is equal alice-print (second (tuatara.defaults::state-list-find tuatara.packages::*package-trust* where)))))))
+
+(defmacro with-compiling-held ((release) &body body)
+  "Run BODY with each package let load waiting, in the background, before it is
+compiled, until RELEASE, a function, is called with its name, or with none for all
+of them: true, as a step wants it."
+  (alexandria:with-gensyms (gate)
+    `(let ((,gate (list '())))
+       (sb-int:encapsulate 'tuatara.packages::compile-package-apart 'held
+                           (lambda (function &rest arguments)
+                             (loop repeat 6000 until (or (member t (car ,gate))
+                                                             (member (third arguments) (car ,gate) :test #'equal))
+                                   do (sleep 0.01))
+                             (apply function arguments)))
+       (unwind-protect (flet ((,release (&optional (name t)) (push name (car ,gate)) t)) ,@body)
+         (push t (car ,gate))
+         (sb-int:unencapsulate 'tuatara.packages::compile-package-apart 'held)))))
+
+(defun package-loading-p (name)
+  "True when the package NAME was let load and is not loaded yet."
+  (tuatara.packages::package-load-p (cdr (assoc name tuatara.packages::*packages-in-hand* :test #'string=))))
+
+(defun second-trust-package (dir &optional (body (format nil "(defparameter *package-trust-other* t)~%")))
+  "Write the package pkgw, holding BODY, into the repository DIR, for the next commit
+there (TRUST-VERSION)."
+  (alexandria:write-string-into-file body
+                                     (ensure-directories-exist (merge-pathnames "pkgw/pkgw.lisp" dir))
+                                     :if-exists :supersede))
+
+(defun trusted-signer (where)
+  "Who is remembered as the signer of the source WHERE, or NIL."
+  (second (tuatara.defaults::state-list-find tuatara.packages::*package-trust* where)))
+
+(define-test (package-trust packages-of-one-source-loaded-together)
+  ;; two packages of a source not known before, the second's version by another signer and its fetch ending while the
+  ;; first still loads: the second is judged by the first's signer, asked or not
+  (dolist (asks '(nil t))
+    (with-trust-repository (dir where)
+      (let ((tuatara-user:*package-ask-before-loading* asks) (questions 0))
+        (multiple-value-bind (alice alice-print) (trust-ssh-key dir "alice")
+          (second-trust-package dir)
+          (trust-version dir "one" :signer alice)
+          (unwind-protect
+               (with-compiling-held (release)
+                 (auto-save-session
+                  (append
+                   (list (list :until (lambda () (declare-test-package "pkgv" where))))
+                   (when asks (list (list :until #'package-question-shown) "y"))
+                   (list (list :until (lambda () (package-loading-p "pkgv")))
+                         (list :until (lambda ()
+                                        (trust-version dir "two" :signer (trust-ssh-key dir "bob"))
+                                        (declare-test-package "pkgw" where)))
+                         (list :until (lambda ()
+                                        (when (package-question-shown) (incf questions))
+                                        (or (plusp questions) (package-loading-p "pkgw")
+                                            (said-in-session "pkgw from"))))
+                         (list :until (lambda () (or (plusp questions) (said-in-session "is refused")
+                                                     (package-loading-p "pkgw")))))
+                   (when asks (list "y"))
+                   (list (list :until #'release)
+                         (list :until (lambda () (and (trust-version-loaded) (packages-settled-p))))))
+                  :width 300)
+                 (is = 0 questions)
+                 (is equal "one" (trust-version-loaded))
+                 (false (boundp 'tuatara-user::*package-trust-other*))
+                 (is equal alice-print (trusted-signer where)))
+            (makunbound 'tuatara-user::*package-trust-other*)))))))
+
+(define-test (package-trust source-held-to-the-signer-being-loaded)
+  ;; a signer being loaded counts until one is remembered, before unsigned versions and a key not held yet
+  (let* ((where "https://example.org/held.git") (alice (list where "SHA256:alice" nil nil))
+         (unsigned (list where "unsigned" nil nil)) (bob (list where "SHA256:bob" nil nil))
+         (pinned (list where (format nil "key:~a" (make-string 40 :initial-element #\A)) nil nil)))
+    (flet ((held-to (remembered &rest loading)
+             (let ((tuatara.packages::*signers-loading* (loop for entry in loading for n from 1
+                                                              collect (cons (princ-to-string n) entry))))
+               (unwind-protect
+                    (progn
+                      (when remembered
+                        (tuatara.defaults::state-list-put tuatara.packages::*package-trust* (list remembered)))
+                      (tuatara.packages::trusted-of-source where))
+                 (tuatara.defaults::state-list-drop tuatara.packages::*package-trust* (list where))))))
+      (is equal nil (held-to nil))
+      (is equal nil (held-to nil (list "https://example.org/other.git" "SHA256:alice" nil nil)))
+      (is equal unsigned (held-to nil unsigned))
+      (is equal alice (held-to nil unsigned alice))
+      (is equal alice (held-to unsigned alice))
+      (is equal alice (held-to pinned alice))
+      (is equal pinned (held-to pinned))
+      (is equal bob (held-to bob alice)))))
+
+(define-test (package-trust trust-changed-while-the-question-stands)
+  ;; the trust in the source changed, as by another session, while a new version is asked about: dropped, the y, which
+  ;; saw the signer, has it remembered; another signer there by then, the version is refused, the one before still taken
+  (dolist (change '(:dropped :another))
+    (with-trust-repository (dir where)
+      (multiple-value-bind (alice alice-print) (trust-ssh-key dir "alice")
+        (let ((tuatara-user:*package-ask-before-loading* t)
+              (one (trust-version dir "one" :signer alice)) (questions 0) (other "SHA256:another"))
+          (auto-save-session
+           (list (list :until (lambda () (declare-test-package "pkgv" where)))
+                 (list :until #'package-question-shown)
+                 "y"
+                 (list :until (lambda () (and (trust-version-loaded) (packages-settled-p))))
+                 (list :until (lambda ()
+                                (trust-version dir "two" :signer alice)
+                                (tuatara.packages::update-packages '("pkgv"))
+                                t))
+                 (list :until #'package-question-shown)
+                 (list :until (lambda ()
+                                (tuatara.defaults::state-list-drop tuatara.packages::*package-trust* (list where))
+                                (when (eq change :another)
+                                  (tuatara.defaults::state-list-put tuatara.packages::*package-trust*
+                                                                    (list (list where other nil nil))))
+                                t))
+                 "y"
+                 (list :until (lambda ()
+                                (when (package-question-shown) (incf questions))
+                                (packages-settled-p))))
+           :width 300)
+          (is = 0 questions)
+          (is equal (if (eq change :dropped) "two" "one") (trust-version-loaded))
+          (is equal (if (eq change :dropped) alice-print other) (trusted-signer where))
+          (when (eq change :another)
+            (let ((entry (tuatara.packages::package-state "pkgv" where "latest")))
+              (is equal one (second entry))
+              (true (fourth entry))))))))
+  ;; the first version refused so: nothing remembered of the package
+  (with-trust-repository (dir where)
+    (let ((tuatara-user:*package-ask-before-loading* t))
+      (trust-version dir "one" :signer (trust-ssh-key dir "alice"))
+      (auto-save-session
+       (list (list :until (lambda () (declare-test-package "pkgv" where)))
+             (list :until #'package-question-shown)
+             (list :until (lambda ()
+                            (tuatara.defaults::state-list-put tuatara.packages::*package-trust*
+                                                              (list (list where "SHA256:another" nil nil)))
+                            t))
+             "y"
+             (list :until (lambda () (and (said-in-session "is refused") (packages-settled-p)))))
+       :width 300)
+      (false (trust-version-loaded))
+      (is equal nil (tuatara.packages::package-state "pkgv" where "latest")))))
+
+(define-test (package-trust trust-dropped-while-a-package-loads)
+  ;; nothing is remembered on disk while the first version is compiled, so that a start after an end there asks again;
+  ;; package-trust-again meanwhile: what was dropped is not written as it has loaded, nor by the fetch that follows,
+  ;; and the next start asks
+  (with-trust-repository (dir where)
+    (let ((alice (trust-ssh-key dir "alice")) (tuatara-user:*package-ask-before-loading* t) (during :unseen)
+          (checked nil))
+      (trust-version dir "one" :signer alice)
+      (with-compiling-held (release)
+        (auto-save-session
+         (list (list :until (lambda () (declare-test-package "pkgv" where)))
+               (list :until #'package-question-shown)
+               "y"
+               (list :until (lambda () (package-loading-p "pkgv")))
+               (list :until (lambda () 
+                                (setf during (trusted-signer where)
+                                      checked (let ((tuatara.packages::*signers-loading* '())) ; as a new start has it
+                                                (tuatara.packages::kept-version-check-needed-p
+                                                 where (tuatara.packages::package-state "pkgv" where "latest"))))
+                                t))
+               "M-x p a c k a g e - t r u s t - a g a i n RET" "p k g v RET"
+               (list :until (lambda () (said-in-session "is trusted anew")))
+               (list :until #'release)
+               (list :until (lambda () (and (trust-version-loaded) (said-in-session "is up to date")
+                                            (packages-settled-p)))))
+         :width 300))
+      (is equal nil during)
+      (true checked)
+      (is equal nil (trusted-signer where))
+      ;; the next start
+      (makunbound 'tuatara-user::*package-trust-version*)
+      (setf tuatara.packages::*loaded-packages* (remove "pkgv" tuatara.packages::*loaded-packages* :test #'equal))
+      (let ((asked nil))
+        (auto-save-session
+         (list (list :until (lambda () (declare-test-package "pkgv" where)))
+               (list :until (lambda ()
+                              (setf asked (package-question-shown))
+                              (or asked (and (trust-version-loaded) (packages-settled-p)))))
+               "n"))
+        (true asked)))))
+
+(define-test (package-trust signer-not-remembered-of-a-version-that-fails)
+  ;; a version that does not load leaves the source trusted as before it: not at all, or for its unsigned versions,
+  ;; the one before then loaded; but not when another package of the source was let load by that signer
+  (let ((tuatara-user:*package-ask-before-loading* nil) (broken (format nil "(error \"broken\")~%")))
+    (with-trust-repository (dir where)
+      (trust-version dir "one" :signer (trust-ssh-key dir "alice") :body broken)
+      (auto-save-session (list (list :until (lambda () (declare-test-package "pkgv" where)))
+                               (list :until (lambda ()
+                                              (and (assoc "pkgv" tuatara.packages::*package-failures* :test #'string=)
+                                                   (packages-settled-p))))))
+      (is equal nil (trusted-signer where)))
+    ;; dropped while it loads, the trust before it does not come back
+    (dolist (dropped '(nil t))
+      (with-trust-repository (dir where)
+        (let ((one (trust-version dir "one")))
+          (auto-save-session (list (list :until (lambda () (declare-test-package "pkgv" where)))
+                                   (list :until (lambda () (and (trust-version-loaded) (packages-settled-p))))))
+          (with-compiling-held (release)
+            (auto-save-session
+             (list (list :until (lambda ()
+                                  (trust-version dir "two" :signer (trust-ssh-key dir "alice") :body broken)
+                                  (tuatara.packages::update-packages '("pkgv"))
+                                  t))
+                   (list :until (lambda () (package-loading-p "pkgv")))
+                   (list :until (lambda ()
+                                  (when dropped
+                                    (tuatara.defaults::state-list-drop tuatara.packages::*package-trust*
+                                                                       (list where)))
+                                  (release)))
+                   (list :until (lambda () (and (said-in-session "failed part of the way") (packages-settled-p)))))
+             :width 300))
+          (setf tuatara.packages::*packages-mixed* '())
+          (is equal (if dropped nil "unsigned") (trusted-signer where))
+          (is equal one (second (tuatara.packages::package-state "pkgv" where "latest"))))))
+    (with-trust-repository (dir where)
+      (multiple-value-bind (alice alice-print) (trust-ssh-key dir "alice")
+        (second-trust-package dir)
+        (trust-version dir "one" :signer alice :body broken)
+        (unwind-protect
+             (with-compiling-held (release)
+               (auto-save-session
+                (list (list :until (lambda () (declare-test-package "pkgv" where)))
+                      (list :until (lambda () (package-loading-p "pkgv")))
+                      (list :until (lambda () (declare-test-package "pkgw" where)))
+                      (list :until (lambda () (package-loading-p "pkgw")))
+                      (list :until #'release)
+                      (list :until (lambda ()
+                                     (and (assoc "pkgv" tuatara.packages::*package-failures* :test #'string=)
+                                          (boundp 'tuatara-user::*package-trust-other*)
+                                          (packages-settled-p))))))
+               (is equal alice-print (trusted-signer where)))
+          (makunbound 'tuatara-user::*package-trust-other*))))))
+
+(defun package-failed-p (name)
+  "True when the package NAME failed to load, as the package manager has it."
+  (and (assoc name tuatara.packages::*package-failures* :test #'string=) t))
+
+(define-test (package-trust signer-of-a-running-package-stays)
+  ;; pkgv still loads, pkgw by the same signer is loaded and its own update left unanswered; pkgv failing then takes
+  ;; nothing away: a version of pkgw by another signer is refused
+  (with-trust-repository (dir where)
+    (multiple-value-bind (alice alice-print) (trust-ssh-key dir "alice")
+      (let ((tuatara-user:*package-ask-before-loading* t))
+        (second-trust-package dir)
+        (trust-version dir "one" :signer alice :body (format nil "(error \"broken\")~%"))
+        (unwind-protect
+             (with-compiling-held (release)
+               (auto-save-session
+                (list (list :until (lambda () (declare-test-package "pkgv" where)))
+                      (list :until #'package-question-shown)
+                      "y"
+                      (list :until (lambda () (package-loading-p "pkgv")))
+                      (list :until (lambda () (declare-test-package "pkgw" where)))
+                      (list :until #'package-question-shown)
+                      "y"
+                      (list :until (lambda () (package-loading-p "pkgw")))
+                      (list :until (lambda () (release "pkgw")))
+                      (list :until (lambda () (and (boundp 'tuatara-user::*package-trust-other*)
+                                                   (not (package-loading-p "pkgw")))))
+                      (list :until (lambda ()
+                                     (trust-version dir "two" :signer alice)
+                                     (tuatara.packages::update-packages '("pkgw"))
+                                     t))
+                      (list :until #'package-question-shown)
+                      "C-g"
+                      (list :until (lambda () (release "pkgv")))
+                      (list :until (lambda () (and (package-failed-p "pkgv") (packages-settled-p))))
+                      (list :until (lambda ()
+                                     (trust-version dir "three" :signer (trust-ssh-key dir "bob"))
+                                     (tuatara.packages::update-packages '("pkgw"))
+                                     t))
+                      (list :until (lambda () (or (package-question-shown) (said-in-session "is refused")))))
+                :width 300)
+               (true (said-in-session "is refused"))
+               (is equal alice-print (trusted-signer where)))
+          (makunbound 'tuatara-user::*package-trust-other*))))))
+
+(define-test (package-trust kept-version-starting-while-another-loads)
+  ;; pkgv was let load, its signer not remembered, as when Tuatara ended meanwhile; it starts while pkgw by the same
+  ;; signer loads, unasked, and pkgw fails: the signer of pkgv, which runs, is remembered all the same
+  (with-trust-repository (dir where)
+    (multiple-value-bind (alice alice-print) (trust-ssh-key dir "alice")
+      (second-trust-package dir (format nil "(error \"broken\")~%"))
+      (trust-version dir "one" :signer alice)
+      (let ((tuatara-user:*package-ask-before-loading* nil))
+        (auto-save-session (list (list :until (lambda () (declare-test-package "pkgv" where)))
+                                 (list :until (lambda () (and (trust-version-loaded) (packages-settled-p)))))))
+      (tuatara.defaults::state-list-drop tuatara.packages::*package-trust* (list where))
+      (setf tuatara.packages::*loaded-packages* (remove "pkgv" tuatara.packages::*loaded-packages* :test #'equal))
+      (makunbound 'tuatara-user::*package-trust-version*)
+      (let ((tuatara-user:*package-ask-before-loading* t) (asked nil))
+        (with-compiling-held (release)
+          (auto-save-session
+           (list (list :until (lambda () (declare-test-package "pkgw" where)))
+                 (list :until #'package-question-shown)
+                 "y"
+                 (list :until (lambda () (package-loading-p "pkgw")))
+                 (list :until (lambda () (release "pkgv")))
+                 (list :until (lambda () (tuatara-user:load-package "pkgv" :source where :version "latest") t))
+                 (list :until (lambda ()
+                                (when (package-question-shown) (setf asked t))
+                                (or asked (and (trust-version-loaded) (not (package-loading-p "pkgv"))))))
+                 (list :until (lambda () (release "pkgw")))
+                 (list :until (lambda () (and (package-failed-p "pkgw") (packages-settled-p)))))
+           :width 300))
+        (false asked)
+        (is equal "one" (trust-version-loaded))
+        (is equal alice-print (trusted-signer where))))))
+
+(define-test (package-trust nothing-remembered-of-packages-that-fail)
+  (let ((tuatara-user:*package-ask-before-loading* nil) (broken (format nil "(error \"broken\")~%")))
+    ;; two of a source fail one after the other: a version mended by another signer is a first one still
+    (with-trust-repository (dir where)
+      (second-trust-package dir broken)
+      (trust-version dir "one" :signer (trust-ssh-key dir "alice") :body broken)
+      (auto-save-session
+       (loop for name in '("pkgv" "pkgw")
+             collect (let ((name name)) (list :until (lambda () (declare-test-package name where))))
+             collect (let ((name name))
+                       (list :until (lambda () (and (package-failed-p name) (packages-settled-p)))))))
+      (is equal nil (trusted-signer where))
+      (multiple-value-bind (bob bob-print) (trust-ssh-key dir "bob")
+        (trust-version dir "two" :signer bob)
+        (auto-save-session
+         (list (list :until (lambda () (tuatara.packages::update-packages '("pkgv")) t))
+               (list :until (lambda () (and (or (trust-version-loaded) (package-failed-p "pkgv"))
+                                            (packages-settled-p))))))
+        (is equal "two" (trust-version-loaded))
+        (is equal bob-print (trusted-signer where))))
+    ;; unsigned versions, then pkgw signed; package-trust-again while it loads, pkgv signed too, and both fail: the
+    ;; trust in unsigned versions, dropped, does not come back
+    (with-trust-repository (dir where)
+      (trust-version dir "one")
+      (auto-save-session (list (list :until (lambda () (declare-test-package "pkgv" where)))
+                               (list :until (lambda () (and (trust-version-loaded) (packages-settled-p))))))
+      (is equal "unsigned" (trusted-signer where))
+      (second-trust-package dir broken)
+      (trust-version dir "two" :signer (trust-ssh-key dir "alice") :body broken)
+      (with-compiling-held (release)
+        (auto-save-session
+         (list (list :until (lambda () (declare-test-package "pkgw" where)))
+               (list :until (lambda () (package-loading-p "pkgw")))
+               "M-x p a c k a g e - t r u s t - a g a i n RET" "p k g v RET"
+               (list :until (lambda () (package-loading-p "pkgv")))
+               (list :until (lambda () (release "pkgv")))
+               (list :until (lambda () (and (package-failed-p "pkgv") (not (package-loading-p "pkgv")))))
+               (list :until (lambda () (release "pkgw")))
+               (list :until (lambda () (and (package-failed-p "pkgw") (packages-settled-p)))))
+         :width 300))
+      (setf tuatara.packages::*packages-mixed* '())
+      (is equal nil (trusted-signer where)))))
+
+(defun questions-asked (start answers version)
+  "Call START in a session, answer y to ANSWERS questions about packages and keys, and
+wait until VERSION of pkgv and any of pkgw are loaded: how many were asked, those
+about the import of a key and those about loading a package."
+  (let ((imports 0) (loads 0))
+    (sb-int:encapsulate 'tuatara.packages::carried-key-question-details 'counted
+                        (lambda (function) (incf imports) (funcall function)))
+    (sb-int:encapsulate 'tuatara.packages::read-key-choice 'counted
+                        (lambda (function prompt &rest more)
+                          (when (search "Compile and load" prompt) (incf loads))
+                          (apply function prompt more)))
+    (unwind-protect
+         (auto-save-session
+          (append (list (list :until (lambda () (funcall start) t)))
+                  (loop repeat answers
+                        collect (list :until (lambda () (or (import-question-shown) (package-question-shown))))
+                        collect "y")
+                  (list (list :until (lambda ()
+                                       (and (equal version (trust-version-loaded))
+                                            (boundp 'tuatara-user::*package-trust-other*)
+                                            (packages-settled-p))))))
+          :width 240)
+      (sb-int:unencapsulate 'tuatara.packages::carried-key-question-details 'counted)
+      (sb-int:unencapsulate 'tuatara.packages::read-key-choice 'counted))
+    (list imports loads)))
+
+(define-test (package-trust questions-of-an-ordinary-install)
+  ;; two packages of Tuatara's own: one question for the key when it is missing and one for each package, one for each
+  ;; at an update, and none at the next start
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (dolist (held '(nil t))
+        (with-tuatara-editor-repository (dir '("pkgv" "pkgw") address)
+          (with-carried-key (dir print home)
+            (let ((*trust-gnupg-home* home) (tuatara-user:*package-ask-before-loading* t))
+              (flet ((declared ()
+                       (dolist (name '("pkgv" "pkgw")) (declare-test-package name (address name)))))
+                (when held (give-key home print))
+                (second-trust-package dir)
+                (trust-version dir "one" :gpg print)
+                (unwind-protect
+                     (progn
+                       (is equal (if held '(0 2) '(1 2)) (questions-asked #'declared (if held 2 3) "one"))
+                       (trust-version dir "two" :gpg print)
+                       (is equal '(0 2)
+                           (questions-asked (lambda () (tuatara.packages::update-packages '("pkgv" "pkgw"))) 2 "two"))
+                       (makunbound 'tuatara-user::*package-trust-version*)
+                       (makunbound 'tuatara-user::*package-trust-other*)
+                       (setf tuatara.packages::*loaded-packages*
+                             (set-difference tuatara.packages::*loaded-packages* '("pkgv" "pkgw") :test #'equal))
+                       (is equal '(0 0) (questions-asked #'declared 0 "two")))
+                  (makunbound 'tuatara-user::*package-trust-other*)))))))))
+
+(define-test (package-trust import-names-the-machine-for-a-far-client)
+  ;; the keyring written is the one of the machine the editor runs on: a client on another is told which that is
+  (let ((machine (format nil " on ~a, and fetches" (machine-instance))))
+    (false (search machine (details-text (tuatara.packages::carried-key-question-details))))
+    (sb-int:encapsulate 'tuatara.command:current-client 'far (constantly t))
+    (sb-int:encapsulate 'tuatara.command:client-far-p 'far (constantly t))
+    (unwind-protect (true (search machine (details-text (tuatara.packages::carried-key-question-details))))
+      (sb-int:unencapsulate 'tuatara.command:client-far-p 'far)
+      (sb-int:unencapsulate 'tuatara.command:current-client 'far))))
+
+(define-test (package-trust trust-again-looks-in-the-keyring-anew)
+  ;; the key imported some other way since: trusting anew fetches the package, and its source is remembered still
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (with-trust-repository (dir where)
+        (with-gpg-home (mine)
+          (multiple-value-bind (home print) (other-gnupg-key dir)
+            (unwind-protect
+                 (let ((*trust-gnupg-home* home) (tuatara-user:*package-ask-before-loading* nil))
+                   (trust-version dir "one" :gpg print)
+                   (auto-save-session (list (list :until (lambda () (declare-test-package "pkgv" where)))
+                                            (list :until (lambda () (lacking-key-p "pkgv")))))
+                   (true (give-key home print))
+                   (let ((said (messages-of
+                                (lambda ()
+                                  (auto-save-session
+                                   (list "M-x p a c k a g e - t r u s t - a g a i n RET" "p k g v RET"
+                                         (list :until (lambda ()
+                                                        (or (trust-version-loaded)
+                                                            (said-in-session "anew does not help")))))
+                                   :width 240)))))
+                     (false (search "is trusted anew" said))
+                     (true (search "who signs its source is remembered as before" said) "~a" said)
+                     (is equal "one" (trust-version-loaded))))
+              (stop-gnupg home)))))))
+
+(define-test (package-trust import-not-answered-by-keys-typed-ahead)
+  ;; y typed before the question is seen does not answer it, and C-g is a no
+  (with-refused-package (dir where print home)
+    (let ((frontend nil) (waits nil) (imported nil))
+      (sb-int:encapsulate 'tuatara.packages::carried-key-question-details 'typed
+                          (lambda (function)
+                            (queue-test-keys frontend (list "y"))
+                            ;; a key queued is typed ahead, a step of the session is not
+                            (setf (tuatara.frontend.fake:fake-pending frontend)
+                                  (lambda (f) (find-if-not #'functionp (tuatara.frontend.fake::fake-events f))))
+                            (funcall function)))
+      (sb-int:encapsulate 'tuatara.command:discard-typed-ahead 'done
+                          (lambda (function editor)
+                            (funcall function editor)
+                            (when (import-question-shown) (setf waits t))))
+      (sb-int:encapsulate 'tuatara.packages::start-carried-key-import 'seen
+                          (lambda (function) (declare (ignore function)) (setf imported t)))
+      (unwind-protect
+           (let ((said (messages-of
+                        (lambda ()
+                          (auto-save-session
+                           (list (list :until (lambda ()
+                                                (setf frontend (tuatara.command:editor-frontend
+                                                                tuatara.command:*editor*))
+                                                (declare-test-package "pkgv" where)))
+                                 (list :until (lambda () (or waits imported)))
+                                 "C-g"
+                                 (list :until (lambda ()
+                                                (or imported (said-in-session "packages is not imported"))))))))))
+             (true waits)
+             (false imported)
+             (true (search "3. Import it" said) "~a" said))
+        (sb-int:unencapsulate 'tuatara.packages::start-carried-key-import 'seen)
+        (sb-int:unencapsulate 'tuatara.command:discard-typed-ahead 'done)
+        (sb-int:unencapsulate 'tuatara.packages::carried-key-question-details 'typed)))))
+
+(define-test (package-trust package-fetched-during-the-import-fetched-again)
+  ;; one whose fetch began before the key was there, and is not refused yet, is among those fetched again
+  (with-refused-package (dir where print home)
+    (let ((names nil))
+      (sb-int:encapsulate 'tuatara.packages::import-carried-key 'none
+                          (lambda (function cancel) (declare (ignore function cancel)) (values nil nil t nil)))
+      (sb-int:encapsulate 'tuatara.packages::update-packages 'seen
+                          (lambda (function given) (declare (ignore function)) (setf names given)))
+      (unwind-protect
+           (auto-save-session
+            (list (list :until (lambda () (declare-test-package "pkgv" where)))
+                  (list :until #'import-question-shown)
+                  (list :until (lambda ()
+                                 (dolist (package '(("pkgw" "https://github.com/Tuatara-Editor/pkgw")
+                                                    ("pkgx" "https://example.org/pkgx"))
+                                                  t)
+                                   (setf tuatara.packages::*declared-packages*
+                                         (append tuatara.packages::*declared-packages*
+                                                 (list (list* (first package) (second package) '("latest" nil)))))
+                                   (push (first package) tuatara.packages::*fetching-packages*))))
+                  "y"
+                  (list :until (lambda () names))))
+        (setf tuatara.packages::*fetching-packages* '())
+        (sb-int:unencapsulate 'tuatara.packages::update-packages 'seen)
+        (sb-int:unencapsulate 'tuatara.packages::import-carried-key 'none))
+      (is equal '("pkgv" "pkgw") names))))
+
+(define-test (package-trust refused-while-fetched-again-not-advised)
+  ;; one refused for want of the key while its next fetch waits: neither offered an import nor told what to do
+  (let ((where "https://github.com/Tuatara-Editor/pkgv") (offered nil))
+    (sb-int:encapsulate 'tuatara.packages::offer-carried-key 'seen
+                        (lambda (function) (declare (ignore function)) (setf offered t)))
+    (unwind-protect
+         (let ((said (messages-of
+                      (lambda ()
+                        (auto-save-session
+                         (list (list :until (lambda ()
+                                              (let ((tuatara.packages::*package-fetches-waiting*
+                                                      (list (cons "pkgv" (constantly nil)))))
+                                                (tuatara.packages::tell-missing-key
+                                                 "pkgv" where tuatara.packages::*tuatara-editor-key-fingerprint*
+                                                 "why in full"))
+                                              t))))))))
+           (true (search "why in full" said))
+           (false (search "The package pkgv is refused" said) "~a" said)
+           (false offered))
+      (setf tuatara.packages::*packages-lacking-key* '())
+      (sb-int:unencapsulate 'tuatara.packages::offer-carried-key 'seen))))
+
+(define-test (package-trust git-checking-with-another-gpg-said)
+  ;; git's gpg.program looks in another keyring: once the key is in yours that is said, and it is not offered again
+  (with-refused-package (dir where print home)
+    (let ((elsewhere (namestring (ensure-directories-exist (merge-pathnames "elsewhere/" dir)))) (questions 0))
+      (sb-posix:chmod elsewhere #o700)
+      (with-open-file (config (sb-posix:getenv "GIT_CONFIG_GLOBAL") :direction :output :if-exists :append)
+        (format config "~%[gpg]~%  program = ~a~%"
+                (gpg-script dir (format nil "exec gpg --homedir '~a' \"$@\"" elsewhere))))
+      (sb-int:encapsulate 'tuatara.packages::carried-key-question-details 'counted
+                          (lambda (function) (incf questions) (funcall function)))
+      (unwind-protect
+           (auto-save-session (list (list :until (lambda () (declare-test-package "pkgv" where)))
+                                    (list :until #'import-question-shown)
+                                    "y"
+                                    (list :until (lambda ()
+                                                   (or (import-question-shown)
+                                                       (said-in-session "but git does not find it"))))))
+        (sb-int:unencapsulate 'tuatara.packages::carried-key-question-details 'counted)
+        (stop-gnupg elsewhere))
+      (is = 1 questions)
+      (true (gpg-held-p print))
+      (false (trust-version-loaded)))))
+
+(define-test (package-trust import-stopped-says-what-is-known)
+  ;; stopped with gpg at work: that the keyring may hold the key, never that it is not imported; stopped once gpg has
+  ;; said that the key is in: as done, the package fetched again
+  (dolist (taken '(nil t))
+    (with-refused-package (dir where print home)
+      (let ((gpg tuatara-user:*gpg-program*) (real (tuatara.defaults::gpg-path)))
+        (flet ((import-job ()
+                 (find-if (lambda (job)
+                            (and (typep job 'tuatara.defaults::gpg-job)
+                                 (search "importing" (tuatara.defaults::gpg-job-words job))))
+                          tuatara.runtime:*jobs*)))
+          (unwind-protect
+               (let ((said (messages-of
+                            (lambda ()
+                              (setf tuatara-user:*gpg-program*
+                                    (gpg-script dir "case \"$*\" in"
+                                                (format nil "*--import*) ~:[~;'~a' \"$@\";~] exec sleep 60;;"
+                                                        taken real)
+                                                (format nil "*) exec '~a' \"$@\";;" real) "esac"))
+                              (auto-save-session
+                               (list (list :until (lambda () (declare-test-package "pkgv" where)))
+                                     (list :until #'import-question-shown)
+                                     "y"
+                                     (list :until (lambda () (and (import-job) (or (not taken) (gpg-held-p print)))))
+                                     (list :until (lambda () (tuatara.runtime:job-stop (import-job)) t))
+                                     (list :until (if taken
+                                                      #'trust-version-loaded
+                                                      (lambda () (said-in-session "Stopped:"))))
+                                     (list :until #'gpg-settled-p)))))))
+                 (unless taken
+                   (true (search "your keyring may hold the key; M-x package-update" said) "~a" said))
+                 (false (search "is not imported" said) "~a" said))
+            (setf tuatara-user:*gpg-program* gpg)))))))
+
+(define-test (package-trust key-not-looked-at-says-why)
+  ;; gpg that cannot be run: the last message says why, and the steps have a way without Tuatara
+  (with-refused-package (dir where print home)
+    (with-environment-variable ("GNUPGHOME" (namestring (merge-pathnames "nowhere/" dir)))
+      (let ((said (messages-of
+                   (lambda ()
+                     (auto-save-session (list (list :until (lambda () (declare-test-package "pkgv" where)))
+                                              (list :until (lambda ()
+                                                             (said-in-session "packages is not imported")))))))))
+        (true (cl-ppcre:scan "packages is not imported: [^;]*nowhere" said) "~a" said)
+        (true (search "gpg --import ~/yardquit.asc" said))))))
+
+(define-test (package-trust package-update-asks-where-it-was-given)
+  ;; package-update given in a file opened safely may ask there; one opened safely after it was given has nothing asked
+  (with-refused-package (dir where print home)
+    (flet ((asked (&rest steps)
+             (let ((asked nil))
+               (auto-save-session
+                (append (list (list :until (lambda ()
+                                             (setf (tuatara.io:safe-visit-p (tuatara.command:current-buffer)) t))))
+                        steps
+                        (list (list :until (lambda ()
+                                             (when (import-question-shown) (setf asked t))
+                                             (or asked (said-in-session "packages is not imported"))))
+                              "n"
+                              (list :until #'gpg-settled-p)))
+                :width 200)
+               asked)))
+      (false (asked (list :until (lambda () (declare-test-package "pkgv" where)))))
+      (true (asked "M-x p a c k a g e - u p d a t e RET"))
+      (false (asked (list :until (lambda ()
+                                   (setf tuatara.packages::*carried-key-offer* "another buffer")
+                                   (tuatara.packages::update-packages '("pkgv"))
+                                   t)))))))

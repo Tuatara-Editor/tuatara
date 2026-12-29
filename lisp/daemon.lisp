@@ -44,8 +44,7 @@ reach, when none is given.")
   "True when NAME may name a daemon: letters, digits, - and _, at most 40 of
 them."
   (and (stringp name) (<= 1 (length name) 40)
-       (every (lambda (c) (or (alphanumericp c) (member c '(#\- #\_)))) name)
-       (every (lambda (c) (< (char-code c) 128)) name)))
+       (every (lambda (c) (and (< (char-code c) 128) (or (alphanumericp c) (member c '(#\- #\_))))) name)))
 
 (defvar *outside-owner* :unknown
   "What OUTSIDE-OWNER found, read once in each run of the program; :UNKNOWN
@@ -168,7 +167,8 @@ its lock file (a descriptor). LISTENER is the socket it takes connections on
 taking connections. GREETING is how many are being greeted. ARRIVED is the
 remote frontends greeted and not yet given a frame, newest first, under MUTEX;
 each is a new client's or (:WINDOW REMOTE WHAT) for a window asked of a
-client. NAMESPACE is the mount namespace it runs in. END is how far its ending
+client. STOP-ASKED is true while a stop stands whose asker was let go.
+NAMESPACE is the mount namespace it runs in. END is how far its ending
 is, and STARTED the universal time it started."
   (name nil :documentation "The name of DAEMON.")
   (lock nil :documentation "The descriptor of DAEMON's lock file, its lock held.")
@@ -179,6 +179,8 @@ is, and STARTED the universal time it started."
   (arrived '()
            :documentation "The remote frontends greeted and not yet given a frame, newest first; a window asked for as
 \(:WINDOW REMOTE WHAT).")
+  (stop-asked nil :documentation "True once a client that asked DAEMON to stop (tuatara --stop) is let go before
+its frame, :BEGUN while its editor, free again, does as it asked (STOP-FROM-CLIENT), then NIL.")
   (mutex (sb-thread:make-mutex :name "daemon") :documentation "Held while DAEMON's GREETING or ARRIVED change.")
   (namespace (tuatara.io:mount-namespace (sb-posix:getpid))
              :documentation "The mount namespace DAEMON runs in, as TUATARA.IO:MOUNT-NAMESPACE gives it.")
@@ -293,8 +295,9 @@ saying why, when its peer is another account's or in another mount namespace
 \(PEER-REFUSAL). It is refused too when that namespace cannot be read and
 OpenSSH's server did not start it (PEER-NAMESPACE), or when as many are greeted
 as may be at once (*MOST-GREETING*). Otherwise it is greeted on a thread of its
-own (GREET), and told when OpenSSH's server carries it, for only a client on
-another machine may then be taken."
+own (GREET), which then sees that it gets its frame (WATCH-ARRIVED). GREET is
+told when OpenSSH's server carries it, for only a client on another machine may
+then be taken."
   (multiple-value-bind (namespace pid by-ssh) (peer-namespace fd)
     (let* ((uid (nth-value 1 (tuatara.io:peer-credentials fd)))
            (own (daemon-namespace daemon))
@@ -311,8 +314,11 @@ another machine may then be taken."
           (let ((greeted nil))
             (sb-thread:with-mutex ((daemon-mutex daemon)) (incf (daemon-greeting daemon)))
             (unwind-protect
-                 (setf greeted (tuatara.runtime:make-guarded-thread (lambda () (greet daemon editor fd pid elsewhere))
-                                                                    :name "tuatara daemon greeting"))
+                 (setf greeted (tuatara.runtime:make-guarded-thread
+                                (lambda ()
+                                  (let ((item (greet daemon editor fd pid elsewhere)))
+                                    (when item (watch-arrived daemon item))))
+                                :name "tuatara daemon greeting"))
               ;; no thread could be made: no greeting will count itself down
               (unless greeted
                 (sb-thread:with-mutex ((daemon-mutex daemon)) (decf (daemon-greeting daemon))))))))))
@@ -326,6 +332,51 @@ Read on the thread greeting a connection; it changes nothing."
   (list :pid (sb-posix:getpid) :started (daemon-started daemon) :clients (live-client-count editor)
         :unsaved (count-if #'leaving-loses-p tuatara.buffer:*buffers*)))
 
+(defun let-client-go (remote words)
+  "End the connection of REMOTE, a remote frontend never shown a frame: its client
+is told WORDS and exits 1, and the standard input it passed is closed. Returns
+NIL."
+  (close-standard-input (tuatara.frontend:remote-request remote))
+  (setf (tuatara.frontend:remote-exit-code remote) 1
+        (tuatara.frontend:remote-exit-words remote) words)
+  (tuatara.frontend:frontend-stop remote)
+  nil)
+
+(defun asks-to-stop-p (remote)
+  "True when the client of REMOTE, a remote frontend, asked for the daemon to be
+stopped (tuatara --stop)."
+  (let ((request (tuatara.frontend:remote-request remote)))
+    (and request (tuatara.frontend:request-stop request))))
+
+(defun watch-arrived (daemon item)
+  "Wait until ITEM, just put on DAEMON-ARRIVED of DAEMON, has its frame. When its
+client goes first, or the editor is too busy to give it one within
+TUATARA.FRONTEND:*FRAME-SECONDS*, take it off again and let it go, so that its
+socket and its threads do not wait for the editor. What it asked is then not
+done, but for a stop (tuatara --stop), which stands: the editor does it once it
+is free (DAEMON-STOP-ASKED), and the client is told so. One the editor has taken
+off already is the editor's to end."
+  (let* ((remote (if (consp item) (second item) item))
+         (stop (and (not (consp item)) (asks-to-stop-p remote))))
+    (unless (tuatara.frontend:await-frame remote tuatara.frontend:*frame-seconds*)
+      (when (sb-thread:with-mutex ((daemon-mutex daemon))
+              (when (member item (daemon-arrived daemon))
+                (setf (daemon-arrived daemon) (remove item (daemon-arrived daemon)))
+                ;; before the mutex is let go: a stop asked for is always seen as waiting
+                (when stop (setf (daemon-stop-asked daemon) t))
+                t))
+        (tuatara.runtime:debug-report :daemon "a client let go before it had its frame")
+        ;; the editor may have become free just now, with nothing more to wake it
+        (when stop
+          (tuatara.frontend:queue-push (daemon-queue daemon) (tuatara.frontend:make-event :tick)))
+        (let-client-go remote
+                       (if stop
+                           (format nil "The daemon ~a (pid:~d) is busy and still runs: it stops once it is free, ~
+                                        unless changes would be lost"
+                                   (daemon-name daemon) (sb-posix:getpid))
+                           (format nil "The daemon was busy for ~d seconds and gave no window: try again"
+                                   tuatara.frontend:*frame-seconds*)))))))
+
 (defun greet (daemon editor fd pid &optional elsewhere)
   "Greet the new connection FD to DAEMON, whose editor is EDITOR, from the
 process PID (TUATARA.FRONTEND:MAKE-REMOTE-FRONTEND), and hand its frontend to
@@ -338,11 +389,12 @@ window of a client, asked for by the editor from that client's process, is
 handed on as that window (TUATARA.FRONTEND:TAKE-WINDOW-ASKED-FOR); it brings
 nothing to open, the terminal it names is kept only when it may be lent
 \(CHECKED-TERMINAL), and it is let go when no such window is waited for.
-A new client is let go when as many show the editor as may (*MOST-CLIENTS*).
+A new client is let go when as many show the editor, or wait to, as may
+\(*MOST-CLIENTS*).
 A connection asking only how the daemon stands is told (DAEMON-STATUS) and
 closed. One greeted after the daemon stopped taking connections
 \(CLOSE-DAEMON) is let go, and so is one whose greeting fails, the standard
-input it passed closed."
+input it passed closed. Returns what was put on DAEMON-ARRIVED, or NIL."
   (let ((request nil))
     (unwind-protect
          (handler-case
@@ -358,17 +410,13 @@ input it passed closed."
                                        (return-from greet))))
                     (word (tuatara.frontend:request-joins
                            (setf request (tuatara.frontend:remote-request remote)))))
-               (labels ((let-go (words)
-                          (setf (tuatara.frontend:remote-exit-code remote) 1
-                                (tuatara.frontend:remote-exit-words remote) words)
-                          (tuatara.frontend:frontend-stop remote))
-                        (hand-on (item)
-                          ;; once CLOSE-DAEMON has let its listener go, nothing takes in what arrives
-                          (if (sb-thread:with-mutex ((daemon-mutex daemon))
-                                (and (daemon-listener daemon) (push item (daemon-arrived daemon))))
-                              (tuatara.frontend:queue-push (daemon-queue daemon) (tuatara.frontend:make-event :tick))
-                              (progn (close-standard-input request)
-                                     (let-go "The daemon is stopping")))))
+               (flet ((hand-on (item)
+                        ;; once CLOSE-DAEMON has let its listener go, nothing takes in what arrives
+                        (cond ((sb-thread:with-mutex ((daemon-mutex daemon))
+                                 (and (daemon-listener daemon) (push item (daemon-arrived daemon))))
+                               (tuatara.frontend:queue-push (daemon-queue daemon) (tuatara.frontend:make-event :tick))
+                               item)
+                              (t (let-client-go remote "The daemon is stopping")))))
                  (setf (tuatara.frontend:remote-pid remote) pid)
                  (if word
                      (multiple-value-bind (asker what) (tuatara.frontend:take-window-asked-for word pid)
@@ -378,23 +426,25 @@ input it passed closed."
                        (if asker
                            (hand-on (list :window remote what))
                            (progn (tuatara.runtime:debug-report :daemon "a window no one asked for let go")
-                                  (let-go "The daemon asked for no such window"))))
-                     (if (>= (live-client-count editor) *most-clients*)
-                         (progn (close-standard-input request)
-                                (let-go (format nil "The daemon is shown by ~d clients already, the most it takes"
-                                                *most-clients*)))
+                                  (let-client-go remote "The daemon asked for no such window"))))
+                     (if (>= (+ (live-client-count editor) (length (daemon-arrived daemon))) *most-clients*)
+                         (let-client-go
+                          remote
+                          (format nil "The daemon is shown by ~d clients already, the most it takes" *most-clients*))
                          (hand-on remote)))))
            (tuatara.frontend:remote-refused (condition)
              (tuatara.runtime:debug-report :daemon
                                            "a client refused: ~a"
                                            (tuatara.frontend:remote-refused-words condition))
-             (tuatara.frontend:shut-and-close fd))
+             (tuatara.frontend:shut-and-close fd)
+             nil)
            (error (condition)
              (tuatara.runtime:debug-report :daemon
                                            "greeting a client failed: ~a"
                                            (tuatara.runtime:failure-words condition))
              (when request (close-standard-input request))
-             (tuatara.frontend:shut-and-close fd)))
+             (tuatara.frontend:shut-and-close fd)
+             nil))
       (sb-thread:with-mutex ((daemon-mutex daemon)) (decf (daemon-greeting daemon))))))
 
 (defparameter *accept-again-after* 0.2
@@ -433,7 +483,7 @@ saying why."
   "Take DAEMON's connections (TAKE-CONNECTIONS) on a thread of its own."
   (setf (daemon-thread daemon)
         (tuatara.runtime:make-guarded-thread (lambda () (take-connections daemon editor))
-                                             :name "tuatara daemon taking connections")))
+                                             :name "tuatara daemon taking connections" :kept t)))
 
 ;;; A client attached
 
@@ -534,8 +584,10 @@ asked its frame (OPEN-FRAME-ASKED-FOR), each apart. One that cannot be
 attached is let go, its standard input closed. A window asked for that has
 not come in time is no longer waited for, and that is said in a frame of the
 client that asked. What is attached is painted as soon as the editor paints,
-inside a question too. Wants a call of its own only while a window is waited
-for: what is greeted wakes the editor."
+inside a question too. A stop whose asker was let go is then done, once
+\(DAEMON-STOP-ASKED, STOP-FROM-CLIENT), a question open given up by it. Wants a
+call of its own only while a window is waited for: what is greeted wakes the
+editor."
   (let ((daemon *daemon*))
     (when (and daemon (daemon-arrived daemon))
       (incf *display-generation*)
@@ -551,6 +603,12 @@ for: what is greeted wakes the editor."
                                                    (tuatara.runtime:failure-words condition))
                      (close-standard-input (tuatara.frontend:remote-request remote))
                      (ignoring-errors-reported ("letting a client go") (tuatara.frontend:frontend-stop remote)))))))
+    ;; an ending under way goes on as it is, and this stop is done after it, when it was given up
+    (when (and daemon (eq (daemon-stop-asked daemon) t) (not (ending-p editor)))
+      ;; not begun again by a tick inside it, but waiting until it is done (DAEMON-STOP-WAITS-P)
+      (setf (daemon-stop-asked daemon) :begun)
+      (unwind-protect (stop-from-client editor nil)
+        (setf (daemon-stop-asked daemon) nil)))
     (multiple-value-bind (late next) (tuatara.frontend:windows-not-come)
       ;; said in a frame of the client that asked, when it is still there
       (dolist (what late)
@@ -621,19 +679,22 @@ those of encrypted files among them, that are CLIENT's alone
                  tuatara.buffer:*buffers*))
 
 (defun close-encrypted-with-client (client)
-  "Client end function (*CLIENT-END-FUNCTIONS*): close CLIENT's encrypted
-buffers (CLIENT-ENCRYPTED-BUFFERS), their text not kept beyond those who
-opened them, what was killed or copied to registers from them let go
-\(FORGET-PLAINTEXT-COPIES); one with changes not saved is kept, as its text
-would be lost, and that is said."
+  "Client end function (*CLIENT-END-FUNCTIONS*), and called again when work
+of a client that ended is taken in (*ENDED-CLIENT-WORK-FUNCTIONS*), as a file
+decrypted late is: close CLIENT's encrypted buffers (CLIENT-ENCRYPTED-BUFFERS),
+their text not kept beyond those who opened them, what was killed or copied to
+registers from them let go (FORGET-PLAINTEXT-COPIES); one with changes not
+saved is kept, as its text would be lost, and that is said once."
   (dolist (buffer (client-encrypted-buffers client))
     (forget-plaintext-copies buffer)
     (if (tuatara.buffer:buffer-modified-p buffer)
-        (message "~a, decrypted, has changes not saved: kept, though its client ended"
-                 (tuatara.buffer:buffer-name buffer))
+        (unless (shiftf (tuatara.buffer:buffer-local buffer 'kept-decrypted-said) t)
+          ;; its name is kept to its client; the others find it in that client's group
+          (message "A decrypted text has changes not saved: kept, though its client ended"))
         (tuatara.buffer:kill-buffer buffer))))
 
 (pushnew 'close-encrypted-with-client *client-end-functions*)
+(pushnew 'close-encrypted-with-client *ended-client-work-functions*)
 
 (defun stop-reading-for-client (client)
   "Client end function (*CLIENT-END-FUNCTIONS*): stop reading the standard
@@ -670,7 +731,7 @@ for another client to take up."
                                          '(("s" . "saves it, then closes it") ("l" . "closes it without saving"))
                                          :fold-case t
                                          :details (format nil "~a holds decrypted text. C-g keeps this client."
-                                                          (tuatara.buffer:buffer-name buffer)))
+                                                          (escape-controls (tuatara.buffer:buffer-name buffer))))
                         0)
               (#\s (push buffer saving)
                (unless (save-buffer-with-care buffer :then #'saved)
@@ -689,25 +750,26 @@ for another client to take up."
 ended (END-CLIENTS-WITHOUT-BUFFERS).")
 
 (defun client-has-work-in-p (client buffer)
-  "True when BUFFER is one of CLIENT's that keeps it running: any of its own,
-the scratch buffers it was given (CLIENT-SCRATCH) among them, typed in or
-not. A buffer a client that ended had and another took up is the other's
+  "True when BUFFER is one of CLIENT's that keeps it running: any of its own
+that was shown to it (CLIENT-SHOWN-BUFFER-P), the scratch buffers it was given
+\(CLIENT-SCRATCH) among them, typed in or not. A buffer a client that ended had and another took up is the other's
 alone (BUFFER-CLIENTS names the clients that have it); a buffer shown to
 everyone, as *Messages*, is no one's; and the buffer list holds nothing of its
 own, so that killing a client's last buffer from it ends that client as
 \\[kill-buffer] there would."
-  (and (member client (buffer-clients buffer))
+  (and (client-shown-buffer-p client buffer)
        (not (typep (buffer-major-mode buffer) 'buffers-mode))))
 
 (defun note-client-without-buffers (buffer &optional (clients (buffer-clients buffer)))
   "Kill-buffer function: note that its last buffer is closed for each client
 that has BUFFER, about to be killed, and no other buffer holding something of
-its own (CLIENT-HAS-WORK-IN-P). CLIENTS are those losing BUFFER: by default
-all that have it, or the one that leaves it (LEAVE-SHARED-BUFFER). A client's
+its own (CLIENT-HAS-WORK-IN-P). A buffer made in its work and never shown to it
+says nothing of that. CLIENTS are those losing BUFFER: by default all that
+have it, or the one that leaves it (LEAVE-SHARED-BUFFER). A client's
 scratch buffers count as its own, so it is noted only once every buffer it
 has, those included, is closed."
   (dolist (client clients)
-    (when (and (client-remote client) (not (client-ended client))
+    (when (and (client-remote client) (not (client-ended client)) (client-shown-buffer-p client buffer)
                (notany (lambda (other) (and (not (eq other buffer)) (client-has-work-in-p client other)))
                        tuatara.buffer:*buffers*))
       (pushnew client *clients-without-buffers*))))
@@ -799,27 +861,31 @@ changes not saved written as auto-saved copies first, for \\[recover-file] to
 take back. When a change no auto-saved copy would keep is there, the daemon
 is not stopped, and CLIENT is told which buffers hold such changes; the
 daemon goes on and CLIENT closes, exiting 1. Stopped, CLIENT says so as it
-ends, with the daemon's process number (pid)."
-  (setf (client-exit-words client) (format nil "The daemon ~a (pid:~d) is stopped"
-                                            (daemon-name *daemon*) (sb-posix:getpid)))
+ends, with the daemon's process number (pid). CLIENT is NIL when the one who
+asked was let go before the editor was free (WATCH-ARRIVED): why the daemon goes
+on is then said in *Messages* and the daemon's log, and it has to be asked
+again."
+  (when client
+    (setf (client-exit-words client) (format nil "The daemon ~a (pid:~d) is stopped"
+                                              (daemon-name *daemon*) (sb-posix:getpid))))
   (let ((refused (stop-with-no-one-to-ask editor "The daemon was stopped (tuatara --stop)"
                                           :keep-changes t :here client)))
-    (when refused
-      (setf (client-exit-code client) 1 (client-exit-words client) refused)
-      (end-client editor client))))
+    (cond ((null refused))
+          (client (setf (client-exit-code client) 1 (client-exit-words client) refused)
+                  (end-client editor client))
+          (t (say-ending "Asked to stop while it was busy (tuatara --stop). ~a" refused)))))
 
 (defun daemon-stop-waits-p (daemon editor)
   "True when a client of DAEMON, whose editor is EDITOR, asked it to stop
-\(tuatara --stop) and has not been answered."
-  (flet ((stop-p (remote)
-           (let ((request (tuatara.frontend:remote-request remote)))
-             (and request (tuatara.frontend:request-stop request)))))
-    (and (or (some (lambda (item) (and (not (consp item)) (stop-p item))) (daemon-arrived daemon))
-             (some (lambda (client)
-                     (and (client-remote client) (not (client-ended client)) (client-frontend client)
-                          (stop-p (client-frontend client))))
-                   (editor-clients editor)))
-         t)))
+\(tuatara --stop) and that has been neither done nor refused, the client still
+there or not."
+  (and (or (daemon-stop-asked daemon)
+           (some (lambda (item) (and (not (consp item)) (asks-to-stop-p item))) (daemon-arrived daemon))
+           (some (lambda (client)
+                   (and (client-remote client) (not (client-ended client)) (client-frontend client)
+                        (asks-to-stop-p (client-frontend client))))
+                 (editor-clients editor)))
+       t))
 
 (defun end-daemon-on-terminate (daemon)
   "Have SIGTERM end DAEMON, its editor in this process, as END-ON-SIGNALS says."

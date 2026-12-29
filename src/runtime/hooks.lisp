@@ -21,11 +21,21 @@
 
 (define-condition quit (error)
   ((words :initarg :words :initform nil :reader quit-words
-          :documentation "What to say of why, in place of Quit, or NIL."))
+          :documentation "What to say of why, in place of Quit, or NIL.")
+   (secret :initarg :secret :initform *secret-at-hand* :reader quit-secret-p
+           :documentation "True when WORDS may hold a secret: one was at hand where it was signalled."))
   (:documentation "Signalled by keyboard-quit (\\`C-g') to abandon the current command or minibuffer.")
   (:report (lambda (c s) (format s "~a" (or (quit-words c) "Quit")))))
 
-(setf (documentation 'quit-words 'function) "What a QUIT says of why it was signalled, in place of Quit, or NIL.")
+(setf (documentation 'quit-words 'function) "What a QUIT says of why it was signalled, in place of Quit, or NIL."
+      (documentation 'quit-secret-p 'function) "True when the words of a QUIT may hold a secret, as one was at hand
+\(*SECRET-AT-HAND*) where it was signalled: they are then kept nowhere, and shown to
+nobody but the one whose work it is.")
+
+(defun quit-saying (quit words)
+  "Signal QUIT again in place of the one caught, QUIT, saying WORDS, which may hold
+a secret if what it said may (QUIT-SECRET-P)."
+  (error 'quit :words words :secret (or *secret-at-hand* (quit-secret-p quit))))
 
 (defgeneric host-say-problem (host text)
   (:documentation "Say TEXT, a problem the person must see (a hook function that failed, a
@@ -34,6 +44,12 @@ without a command loop, it is in the debug log alone.")
   (:method ((host host) text)
     (declare (ignore text))
     nil))
+
+(defgeneric host-keep-note (host text)
+  (:documentation "Keep TEXT, something worth knowing that nobody must see now, where it can be
+read later (*Messages*), from any thread; without a command loop, in the debug log.")
+  (:method ((host host) text)
+    (debug-report :note "~a" text)))
 
 (defvar *hook-failures-said* t
   "True for a hook function's failure to be said where it is seen
@@ -62,7 +78,8 @@ as failing for the first time. Called before the calls under way are left."
              (format nil "~a failed and was left out: ~a" (hook-function-name function)
                      (failure-words condition :said said))))
       (setf (gethash key *hook-failures*) t)
-      (debug-report :error "~a~{~%    ~a~}" (words nil) (and first (not *secret-at-hand*) (backtrace-lines)))
+      (debug-report :error "~a~{~%    ~a~}" (safe-to-report (words nil))
+                    (and first (not *secret-at-hand*) (backtrace-lines)))
       (when (and first *hook-failures-said*)
         (host-say-problem *host* (words t))))))
 

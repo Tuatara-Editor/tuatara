@@ -112,7 +112,8 @@ call it from a job's thread."
            (handler-case (package-git (packages-directory) "ls-remote" "--tags" "--refs" "--" (getf need :releases))
              (refusal (r)
                (tuatara.runtime:job-check-stop)
-               (log-message (format nil "Whether a newer ~a is out could not be asked: ~a" (need-name need) r))
+               (log-message (format nil "Whether a newer ~a is out could not be asked: ~a" (need-name need)
+                                    (tuatara.runtime:failure-words r :said t)))
                "")))
         (when (or (null newest) (older-version-p newest version)) (setf newest version)))
       newest)))
@@ -408,7 +409,7 @@ that Tuatara, and the repository to check its signature in."
                      (tuatara.io:file-system-error (e) (unless (native-path-exists-p directory) (error e))))
                    (values directory nil directory)))))))
 
-(defun fetch-package (name where version &key file floor walk-p signature-of)
+(defun fetch-package (name where version &key file floor refusal-of signature-of)
   "Fetch the package called NAME, VERSION of the repository at WHERE: that
 commit alone, and its directory (PACKAGE-REPOSITORY-DIRECTORY) alone when it has
 one, else the whole of it; a repository that gives no file by itself after
@@ -418,11 +419,11 @@ When that version needs a newer Tuatara than this one (UNFITTING-VERSION,
 FILE its entry when given), older ones are tried, the newest first
 \(PACKAGE-OLDER-VERSIONS), and the first that fits is kept; one that does not
 fit is not. None older than FLOOR, the commit taken now, is tried, nor any
-not built on it; and none at all when WALK-P, a function of the directory the
-version is in, its commit and its tag, says no (its signer not trusted).
+not built on it; and none at all when REFUSAL-OF, a function of the directory the
+version is in, its commit and its tag, gives a signature that is not trusted.
 Returns the directory it is kept in, its commit, its tag, and, when the version
-asked for was passed over, (VERSION NEEDED UNTRUSTED): its tag or commit, the
-Tuatara it needs, and true when WALK-P said no; the directory NIL when no version
+asked for was passed over, (VERSION NEEDED REFUSED): its tag or commit, the
+Tuatara it needs, and what REFUSAL-OF gave; the directory NIL when no version
 tried fits. SIGNATURE-OF, a function of a repository holding the version
 taken, its commit and its tag (as fetched now: for a commit kept before, the
 tag is fetched apart, into a repository of its own), gives the fifth value."
@@ -442,15 +443,15 @@ tag is fetched apart, into a repository of its own), gives the fifth value."
              (multiple-value-bind (directory needed looked) (kept-package-directory fetching commit tag file)
                (cond
                  (directory (taken directory commit tag looked nil))
-                 ((and walk-p (not (funcall walk-p looked commit tag)))
-                  (values nil nil nil (list (package-version-words commit tag) needed t)))
                  (t
-                  (let ((passed (list (package-version-words commit tag) needed nil)))
-                    (dolist (older (call-within-package-size
-                                    scratch where
-                                    (lambda ()
-                                      (let ((older (package-older-versions probe where version tag name file)))
-                                        (if floor (built-on probe where floor older) older))))
+                  (let* ((refused (and refusal-of (funcall refusal-of looked commit tag)))
+                         (passed (list (package-version-words commit tag) needed refused)))
+                    (dolist (older (and (not refused)
+                                        (call-within-package-size
+                                         scratch where
+                                         (lambda ()
+                                           (let ((older (package-older-versions probe where version tag name file)))
+                                             (if floor (built-on probe where floor older) older)))))
                              (values nil nil nil passed))
                       (multiple-value-bind (directory needed looked)
                           (kept-package-directory fetching (car older) (cdr older) file)
@@ -589,40 +590,43 @@ trust in force now (START-PACKAGE-CHECK)."
     (let-package-go *package-job-deciding*))
   (start-package-check name where nil file (first before) before :quiet t))
 
-(defun refuse-package-version (name where words &optional remember)
+(defun refuse-package-version (name where words &key remember missing-key)
   "Refuse the version of the package NAME fetched from WHERE, WORDS saying
 why: said, with how to take it all the same; the version loaded now kept,
 the one refused deleted; REMEMBER, an entry of *PACKAGE-TRUST*, remembered
-when given."
+when given. MISSING-KEY is the fingerprint of the key to be had for it when your
+keyring lacks that: then what to do about it is said (TELL-MISSING-KEY)."
   (when remember
     (state-list-put *package-trust* (list remember)))
   (let* ((loaded (package-loaded-p name))
          (text (format nil "The package ~a from ~a is refused: ~a" name where words)))
     (unless loaded (note-package-failure name text))
-    (message "~a. ~:[It is not loaded~;The version loaded now is kept~]; ~a" text loaded
-             (if (package-signers-named where)
-                 "its :signers in the init file say whose versions are taken"
-                 (format nil
-                         "~a trusts its source anew, as the first time"
-                         (substitute-command-keys "\\[package-trust-again]"))))
+    (if missing-key
+        (tell-missing-key name where missing-key text)
+        (message "~a. ~:[It is not loaded~;The version loaded now is kept~]; ~a" text loaded
+                 (if (package-signers-named where)
+                     "its :signers in the init file say whose versions are taken"
+                     (format nil
+                             "~a trusts its source anew, as the first time"
+                             (substitute-command-keys "\\[package-trust-again]")))))
     (prune-package-versions name where)))
 
 ;;; Fetching in the background
 
-(define-record (package-fetch (:include tuatara.runtime:job)
+(define-record (package-job (:include tuatara.runtime:job) (:constructor nil) (:copier nil))
+  "Work on a package in the background, which holds the package in hand
+\(*PACKAGES-IN-HAND*): a PACKAGE-FETCH, a PACKAGE-SIGNER-CHECK or a
+PACKAGE-LOAD. NAME is the package's, WHERE where it comes from."
+  (name nil :documentation "The name of the package a PACKAGE-JOB works on.")
+  (where nil :documentation "Where the package of a PACKAGE-JOB comes from."))
+
+(define-record (package-fetch (:include package-job)
                               (:constructor make-package-fetch (name where version file key)) (:copier nil))
   "The package NAME being fetched from WHERE, VERSION asked for, FILE its
 entry when given, KEY what it is remembered by; once done, its DIRECTORY,
 COMMIT and TAG, PASSED the version passed over for a newer Tuatara and the
 one it needs (FETCH-PACKAGE), and SIGNATURE who signed it
-\(PACKAGE-SIGNATURE). A package compiled and loaded in the background
-\(START-PACKAGE-LOAD) has LOAD, the function loading it, and THEN, called
-with the file it was loaded by and the error that ended it once it has
-loaded; meanwhile LOADED and FAILURE keep those, and COMPILED is true once a
-file of it is compiled. CHECKING is true for a check of who signed a version
-kept (START-PACKAGE-CHECK), which fetches nothing."
-  (name nil :documentation "The name of the package PACKAGE-FETCH fetches.")
-  (where nil :documentation "Where the package of PACKAGE-FETCH is fetched from.")
+\(PACKAGE-SIGNATURE)."
   (version nil :documentation "The version of the package asked for.")
   (file nil :documentation "The entry of the package, when one was given.")
   (key nil :documentation "What the package is remembered by.")
@@ -631,51 +635,48 @@ kept (START-PACKAGE-CHECK), which fetches nothing."
   (tag nil :documentation "The tag of the package once fetched.")
   (passed nil
           :documentation "The version passed over for a newer Tuatara and the one the package needs (FETCH-PACKAGE).")
-  (signature nil :documentation "Who signed the package (PACKAGE-SIGNATURE).")
-  (load nil
-        :documentation "The function loading the package, for one compiled and loaded in the background
-\(START-PACKAGE-LOAD).")
-  (then nil
-        :documentation "The function called once the package has loaded, given the file it was loaded by and the error
-that ended it.")
+  (signature nil :documentation "Who signed the package (PACKAGE-SIGNATURE)."))
+
+(define-record (package-signer-check (:include package-fetch)
+                                     (:constructor make-package-signer-check
+                                         (name where version file key directory commit tag))
+                                     (:copier nil))
+  "Who signed a version kept being checked, nothing fetched
+\(START-PACKAGE-CHECK): a PACKAGE-FETCH whose DIRECTORY, COMMIT and TAG are known
+from the start, decided on as one fetched is.")
+
+(define-record (package-load (:include package-job) (:constructor make-package-load (name where then)) (:copier nil))
+  "The package NAME, of WHERE, being compiled and loaded in the background
+\(START-PACKAGE-LOAD). THEN is called with the file it was loaded by and the
+error that ended it once it has loaded; meanwhile LOADED and FAILURE keep
+those, and COMPILED is true once a file of it is compiled."
+  (then nil :documentation "The function called once the package has loaded (START-PACKAGE-LOAD).")
   (loaded nil :documentation "The file the package was loaded by, kept for THEN.")
   (failure nil :documentation "The error that ended the load of the package, kept for THEN.")
-  (compiled nil :documentation "True once a file of the package is compiled.")
-  (checking nil
-            :documentation "True for a check of who signed a version kept, with nothing fetched
-\(START-PACKAGE-CHECK)."))
+  (compiled nil :documentation "True once a file of the package is compiled."))
 
-(defparameter *package-fetch-words*
-  '((:load :doing "Compiling and loading a package" :verb "load the package" :description "Compiling and loading"
-     :left-words "the package not loaded")
-    (:check :doing "Checking who signed a package" :verb "check the package" :description "Checking who signed"
-     :left-words "the package not checked")
-    (:fetch :doing "Fetching a package" :verb "fetch the package" :description "Fetching"
-     :left-words "the package not fetched"))
-  "How a PACKAGE-FETCH job is told of, by its kind (PACKAGE-FETCH-KIND): what
-it is doing, the verb of a question about it, the start of its description,
-and what stopping it leaves.")
-
-(defun package-fetch-kind (job)
-  "What JOB, a PACKAGE-FETCH, does: :LOAD, :CHECK (who signed a version kept)
-or :FETCH."
-  (cond ((package-fetch-load job) :load)
-        ((package-fetch-checking job) :check)
-        (t :fetch)))
-
-(defun package-fetch-words (job key)
-  "The words KEY of *PACKAGE-FETCH-WORDS* for JOB, a PACKAGE-FETCH."
-  (getf (rest (assoc (package-fetch-kind job) *package-fetch-words*)) key))
+(tuatara.runtime:define-job-words package-job :at-exit :quiet)
 
 (tuatara.runtime:define-job-words package-fetch
-    :doing (package-fetch-words job :doing)
-    :verb (package-fetch-words job :verb)
-    :description (format nil "~a the package ~a" (package-fetch-words job :description) (package-fetch-name job))
-    :left-words (package-fetch-words job :left-words)
-    :at-exit :quiet)
+    :doing "Fetching a package"
+    :verb "fetch the package"
+    :description (format nil "Fetching the package ~a" (package-job-name job))
+    :left-words "the package not fetched")
 
-(defmethod tuatara.runtime:job-holds-queue-p ((job package-fetch))
-  "NIL: the jobs of a buffer queued behind it need not wait for a package's fetching."
+(tuatara.runtime:define-job-words package-signer-check
+    :doing "Checking who signed a package"
+    :verb "check the package"
+    :description (format nil "Checking who signed the package ~a" (package-job-name job))
+    :left-words "the package not checked")
+
+(tuatara.runtime:define-job-words package-load
+    :doing "Compiling and loading a package"
+    :verb "load the package"
+    :description (format nil "Compiling and loading the package ~a" (package-job-name job))
+    :left-words "the package not loaded")
+
+(defmethod tuatara.runtime:job-holds-queue-p ((job package-job))
+  "NIL: the jobs of a buffer queued behind it need not wait for work on a package."
   nil)
 
 (defun take-package-in-hand (job &key quiet)
@@ -684,7 +685,7 @@ Return NIL when a fetch or check of it runs already, its question waits for an
 answer or it is being loaded. That is said on the echo row unless QUIET (a
 load at the start, or by one of its commands or modes, which the version being
 decided on serves), else in *Messages* alone."
-  (let ((name (package-fetch-name job)))
+  (let ((name (package-job-name job)))
     (if (assoc name *packages-in-hand* :test #'string=)
         (let ((words (format nil "~a: a fetch or check of it is already running, or waits for an answer, ~
                                   or it is being loaded"
@@ -708,15 +709,14 @@ package is let go (LET-PACKAGE-GO), one for each package, the last asked.")
 \(*FETCHING-PACKAGES*), or compiled and loaded in the background; not when
 its question waits for an answer (PACKAGE-BUSY-P counts that too)."
   (or (and (member name *fetching-packages* :test #'string=) t)
-      (let ((job (cdr (assoc name *packages-in-hand* :test #'string=))))
-        (and job (package-fetch-load job) t))))
+      (package-load-p (cdr (assoc name *packages-in-hand* :test #'string=)))))
 
 (defun fetch-when-let-go (name start)
   "Have START, a function of none beginning a fetch of the package called
 NAME, called once NAME is let go (LET-PACKAGE-GO), in place of one asked
 before it; NAME is not in hand now. Called on the editor's thread."
   (setf *package-fetches-waiting*
-        (acons name start (remove name *package-fetches-waiting* :key #'car :test #'string=))))
+        (acons name (carrying-work start) (remove name *package-fetches-waiting* :key #'car :test #'string=))))
 
 (defun let-package-go (job)
   "Let the package JOB holds in hand go (TAKE-PACKAGE-IN-HAND), when JOB still
@@ -725,7 +725,7 @@ once nothing holds it. When that was the last of *PACKAGE-UPDATE-ROUND* in
 hand, the update is said to be done once what is doing now has said its own
 \(SAY-PACKAGE-UPDATE-DONE)."
   (setf *packages-in-hand* (remove job *packages-in-hand* :key #'cdr))
-  (let* ((name (package-fetch-name job))
+  (let* ((name (package-job-name job))
          (waiting (and (not (package-busy-p name))
                        (assoc name *package-fetches-waiting* :test #'string=))))
     (when waiting
@@ -779,7 +779,7 @@ is decided on, and counted as being fetched until the job ends. NIL, nothing
 started, when the package is in hand already (said unless QUIET:
 TAKE-PACKAGE-IN-HAND); let go again when the job cannot be started."
   (when (take-package-in-hand job :quiet quiet)
-    (let ((name (package-fetch-name job)) (started nil))
+    (let ((name (package-job-name job)) (started nil))
       (pushnew name *fetching-packages* :test #'string=)
       (unwind-protect
            (prog1 (start-held-package-job job work thread)
@@ -804,10 +804,8 @@ another fetch, check or loading holds it, nothing starts, said
 thread with the file it was loaded by, or NIL, the error that ended it, or
 NIL, true when a file of it was compiled, and true when it was stopped on
 purpose. Returns the job, or NIL."
-  (let ((job (make-package-fetch name where nil nil nil))
+  (let ((job (make-package-load name where then))
         (deciding *package-job-deciding*))
-    (setf (package-fetch-load job) load
-          (package-fetch-then job) then)
     (when (if (and deciding (eq (cdr (assoc name *packages-in-hand* :test #'string=)) deciding))
               (progn (setf (cdr (assoc name *packages-in-hand* :test #'string=)) job) t)
               (take-package-in-hand job))
@@ -830,8 +828,8 @@ purpose. Returns the job, or NIL."
                                                 :words (format nil "Loading the package ~a" name)
                                                 :stop (lambda () (setf (car stop) t))))))
                (error (e) (values nil e)))
-           (setf (package-fetch-loaded job) loaded
-                 (package-fetch-failure job) failure)))
+           (setf (package-load-loaded job) loaded
+                 (package-load-failure job) failure)))
        "tuatara package load"))))
 
 (defun package-load-taken-in (job)
@@ -840,15 +838,15 @@ package let go, and its THEN called with what it loaded, the error that
 ended it or why it stopped, whether a file of it was compiled, and whether
 it was stopped on purpose."
   (let-package-go job)
-  (let ((status (package-fetch-status job)))
-    (funcall (package-fetch-then job)
-             (and (eq status :done) (package-fetch-loaded job))
+  (let ((status (package-load-status job)))
+    (funcall (package-load-then job)
+             (and (eq status :done) (package-load-loaded job))
              (case status
-               (:done (package-fetch-failure job))
+               (:done (package-load-failure job))
                (:stopped "it was stopped")
                (t (or (tuatara.runtime:job-error job) "it ended unexpectedly")))
-             (package-fetch-compiled job)
-             (or (eq status :stopped) (typep (package-fetch-failure job) 'package-load-stopped)))))
+             (package-load-compiled job)
+             (or (eq status :stopped) (typep (package-load-failure job) 'package-load-stopped)))))
 
 (defun start-package-fetch (name where version file key &key quiet)
   "Fetch the package NAME (FETCH-PACKAGE) in the background, and see who
@@ -875,9 +873,10 @@ waits for it (WAIT-FOR-SWEEP). True when the fetch began now."
                (multiple-value-bind (directory commit tag passed signature)
                    (fetch-package name where version
                                   :file file :floor floor
-                                  :walk-p (lambda (looked commit tag)
-                                            (not (eq :refuse (package-trust-verdict
-                                                              where (package-signature looked commit tag where)))))
+                                  :refusal-of (lambda (looked commit tag)
+                                                (let ((signature (package-signature looked commit tag where)))
+                                                  (and (eq :refuse (package-trust-verdict where signature))
+                                                       signature)))
                                   :signature-of (lambda (looked commit tag) (package-signature looked commit tag
                                                                                                where)))
                  (setf (package-fetch-directory job) directory (package-fetch-commit job) commit (package-fetch-tag job)
@@ -894,19 +893,15 @@ just fetched (PACKAGE-FETCHED): asked about with who signed it, loaded, or
 refused, as the trust in force says. Nothing is fetched; nothing is done
 while the package is in hand already (START-PACKAGE-JOB, QUIET as it takes
 it)."
-  (let ((job (make-package-fetch name where version file key)))
-    (setf (package-fetch-directory job) (package-directory-for where name (second entry))
-          (package-fetch-commit job) (second entry)
-          (package-fetch-tag job) (third entry)
-          (package-fetch-checking job) t)
-    (when (start-package-job
-           job
-           (lambda (job)
-             (setf (package-fetch-signature job)
-                   (package-signature (package-fetch-directory job) (package-fetch-commit job) (package-fetch-tag job)
-                                      where)))
-           "tuatara package check" :quiet quiet)
-      (clear-package-failure name))))
+  (when (start-package-job
+         (make-package-signer-check name where version file key
+                                    (package-directory-for where name (second entry)) (second entry) (third entry))
+         (lambda (job)
+           (setf (package-fetch-signature job)
+                 (package-signature (package-fetch-directory job) (package-fetch-commit job) (package-fetch-tag job)
+                                    where)))
+         "tuatara package check" :quiet quiet)
+    (clear-package-failure name)))
 
 (defun signature-signer (signature)
   "Who SIGNATURE (PACKAGE-SIGNATURE) says signed a version, as an entry of
@@ -921,80 +916,98 @@ it could not be told."
 remembers is to be checked again before it loads at a start. That is so when who
 signed it, as git checked it when it was taken, is not known. It is also so when
 the trust in force now would not take it (PACKAGE-TRUST-VERDICT: the source
-trusted anew, its signer changed since, the init file's :signers naming others).
+trusted anew, its signer changed since, the init file's :signers naming others),
+or would take it only for another package of its source being loaded now.
 It is never so while *PACKAGE-CHECK-SIGNATURES* is NIL."
   (let ((signer (seventh entry)))
     (and *package-check-signatures*
          (or (null signer)
-             (not (eq :take (package-trust-verdict where (if (string= signer "unsigned")
-                                                             (list :status :none)
-                                                             (list :status :good :fingerprint signer)))))))))
+             (let ((signature (if (string= signer "unsigned")
+                                  (list :status :none)
+                                  (list :status :good :fingerprint signer))))
+               (notevery (lambda (trusted) (eq :take (package-trust-verdict where signature trusted)))
+                         (list (trusted-of-source where) (state-list-find *package-trust* where))))))))
+
+(defmethod tuatara.runtime:job-take-in ((job package-load))
+  "What follows the loading of a package compiled and loaded in the background
+\(PACKAGE-LOAD-TAKEN-IN)."
+  (defer-action (lambda () (package-load-taken-in job))))
 
 (defmethod tuatara.runtime:job-take-in ((job package-fetch))
-  "Ask about and load the package fetched, or say why it was not; its package
-held in hand until that is decided. For a package compiled and loaded in the
-background, what follows its loading (PACKAGE-LOAD-TAKEN-IN)."
-  (if (package-fetch-load job)
-      (defer-action (lambda () (package-load-taken-in job)))
-      (progn
-        (setf *fetching-packages* (remove (package-fetch-name job) *fetching-packages* :test #'string=))
-        (case (package-fetch-status job)
-          (:done (defer-action (lambda ()
-                                 (let ((*package-job-deciding* job))
-                                   (unwind-protect (package-fetched job)
-                                     (let-package-go job))))))
-          (:failed (let-package-go job)
-                   (let ((why (or (tuatara.runtime:job-error job) "it ended unexpectedly")))
-                     (note-package-failure (package-fetch-name job) why)
-                     (message "The package ~a was not fetched: ~a" (package-fetch-name job) why)))
-          (t (let-package-go job))))))
+  "Ask about and load the package fetched, or checked, or say why it was not;
+its package held in hand until that is decided."
+  (setf *fetching-packages* (remove (package-fetch-name job) *fetching-packages* :test #'string=))
+  (case (package-fetch-status job)
+    (:done (defer-action (lambda ()
+                           (let ((*package-job-deciding* job))
+                             (unwind-protect (package-fetched job)
+                               (let-package-go job))))))
+    (:failed (let-package-go job)
+             (let ((why (or (tuatara.runtime:job-error job) "it ended unexpectedly")))
+               (note-package-failure (package-fetch-name job) why)
+               (message "The package ~a was not fetched: ~a" (package-fetch-name job) why)))
+    (t (let-package-go job))))
 
 (defun package-passed-over (job)
   "Say that JOB, a fetch of a package, found no version that fits this Tuatara:
-the package is not loaded, or the version loaded now is kept."
-  (let* ((name (package-fetch-name job)) (passed (package-fetch-passed job))
-         (words (format nil "The package ~a ~a needs Tuatara ~a or later, and this is ~a; ~:[no older version tried ~
-                             fits~;~
-                             it is not signed as the versions taken before were, so no older version is looked for~]"
-                        name (first passed) (second passed) (tuatara:version) (third passed)))
-         (loaded (package-loaded-p name)))
-    (unless loaded (note-package-failure name words))
-    (message "~a: ~:[it is not loaded~;the version loaded now is kept~]" words loaded)))
+the package is not loaded, or the version loaded now is kept. When the version
+passed over is refused for who signed it, none older was looked for, and why is
+said, with what to do about a key your keyring lacks (TELL-MISSING-KEY); whose
+versions are taken from then on is remembered, as for any version refused."
+  (let ((name (package-fetch-name job)) (where (package-fetch-where job)))
+    (destructuring-bind (version needed refused) (package-fetch-passed job)
+      (multiple-value-bind (verdict why remember missing-key) (and refused (package-trust-verdict where refused))
+        ;; asked anew here: the trust may have been dropped since the fetch looked, and nothing is refused then
+        (when (and remember (eq verdict :refuse)) (state-list-put *package-trust* (list remember)))
+        (let ((words (format nil "The package ~a ~a needs Tuatara ~a or later, and this is ~a; ~:[no older version ~
+                                  tried fits~;no older version is looked for, as this one is refused: ~:*~a~]"
+                             name version needed (tuatara:version) why))
+              (loaded (package-loaded-p name)))
+          (unless loaded (note-package-failure name words))
+          (if missing-key
+              (tell-missing-key name where missing-key words)
+              (message "~a: ~:[it is not loaded~;the version loaded now is kept~]" words loaded)))))))
 
-(defun package-fetched-refused (job had words remember)
-  "Refuse the version JOB fetched of a package, for WORDS (REFUSE-PACKAGE-VERSION).
-HAD is what was remembered of the package before."
+(defun package-fetched-refused (job had words remember missing-key)
+  "Refuse the version JOB fetched of a package, for WORDS, REMEMBER and MISSING-KEY
+as REFUSE-PACKAGE-VERSION takes them.
+HAD is what was remembered of the package before, remembered again when a question
+about the version has put it aside."
   (let ((key (package-fetch-key job)) (commit (package-fetch-commit job)))
-    ;; a version taken before and refused now is asked about again, never loaded at a start unchecked
-    (when (and had (fourth had) (string= (second had) commit))
-      (state-list-put *fetched-packages*
-                      (list (list key commit (package-fetch-tag job) nil (fifth had) (sixth had) (seventh had)))))
-    (refuse-package-version (package-fetch-name job) (package-fetch-where job) words remember)))
+    (cond ((null had) (state-list-drop *fetched-packages* (list key)))
+          ;; a version taken before and refused now is asked about again, never loaded at a start unchecked
+          ((and (fourth had) (string= (second had) commit))
+           (state-list-put *fetched-packages*
+                           (list (list key commit (package-fetch-tag job) nil (fifth had) (sixth had) (seventh had)))))
+          (t (state-list-put *fetched-packages* (list had))))
+    (refuse-package-version (package-fetch-name job) (package-fetch-where job) words
+                            :remember remember :missing-key missing-key)))
 
-(defun load-fetched-package (job directory had accepted-other previous previous-tag signer trust)
+(defun load-fetched-package (job directory had accepted-other previous previous-tag signer)
   "Remember the version JOB fetched of a package as let load and load it from
 DIRECTORY, the version taken before it, ACCEPTED-OTHER when that was another
-commit let load, else PREVIOUS, kept to fall back on; TRUST is called once it
-is loaded, and older versions are then deleted (PRUNE-PACKAGE-VERSIONS)."
-  (let ((name (package-fetch-name job)) (where (package-fetch-where job))
-        (commit (package-fetch-commit job)) (tag (package-fetch-tag job)) (passed (package-fetch-passed job)))
-    (state-list-put *fetched-packages* (list (list (package-fetch-key job) commit tag t previous previous-tag signer)))
+commit let load, else PREVIOUS, kept to fall back on; older versions are deleted
+once it is loaded (PRUNE-PACKAGE-VERSIONS). Another package of the source is held to
+its SIGNER meanwhile (SIGNER-LOADING), who is remembered only once it has loaded."
+  (let* ((name (package-fetch-name job)) (where (package-fetch-where job)) (key (package-fetch-key job))
+         (commit (package-fetch-commit job)) (tag (package-fetch-tag job)) (passed (package-fetch-passed job))
+         (signature (package-fetch-signature job)))
+    (signer-loading key where signature)
+    (state-list-put *fetched-packages* (list (list key commit tag t previous previous-tag signer)))
     (load-version name where directory (package-fetch-file job)
                   (cond (accepted-other had)
-                        (previous (list (package-fetch-key job) previous previous-tag t)))
+                        (previous (list key previous previous-tag t)))
                   (lambda (outcome &optional loaded)
                     (declare (ignore loaded))
+                    (signer-loading-ended key where signature (member outcome '(:taken :restart)))
                     (case outcome
                       (:taken
-                       (funcall trust)
                        (when (package-loaded-p name)
                          (message "The package ~a~@[ ~a~] is loaded~@[ (~a needs Tuatara ~a or later)~]"
                                   name (and (or tag passed) (package-version-words commit tag))
                                   (first passed) (second passed))
                          (say-own-programs-behind name)))
-                      (:restart
-                       (funcall trust)
-                       (say-package-needs-restart name (package-version-words commit tag))))
+                      (:restart (say-package-needs-restart name (package-version-words commit tag))))
                     (prune-package-versions name where)))))
 
 (defun keep-version-before (job before)
@@ -1014,7 +1027,11 @@ declined is offered again by \\[package-update]."
 (defun package-fetched-accepted (job had verdict words remember)
   "Load the version JOB fetched of a package, or ask about it, as PACKAGE-FETCHED
 says. HAD is what was remembered of the package before; VERDICT, WORDS and
-REMEMBER are what PACKAGE-TRUST-VERDICT said of its signer."
+REMEMBER are what PACKAGE-TRUST-VERDICT said of its signer. It is asked again as the
+loading begins, since the trust in the source may have changed while a question
+stood: a version it refuses then is refused, and another is loaded, the question
+having shown who signed it. One loaded already whose source is not trusted (any
+more) is left running, its signer not remembered without a question."
   (let* ((name (package-fetch-name job)) (key (package-fetch-key job)) (where (package-fetch-where job))
          (commit (package-fetch-commit job)) (tag (package-fetch-tag job))
          (directory (package-directory-in (package-fetch-directory job) name))
@@ -1023,16 +1040,22 @@ REMEMBER are what PACKAGE-TRUST-VERDICT said of its signer."
          (previous (if accepted-other (second had) (fifth had)))
          (previous-tag (if accepted-other (third had) (sixth had)))
          (signer (signature-signer (package-fetch-signature job)))
-         (trust (lambda () (when remember (state-list-put *package-trust* (list remember)))))
+         (unasked (and (eq verdict :ask) *package-ask-before-loading*))
          (load (lambda ()
-                 (load-fetched-package job directory had accepted-other previous previous-tag signer trust))))
+                 (multiple-value-bind (verdict words remember missing-key)
+                     (package-trust-verdict where (package-fetch-signature job))
+                   (if (eq verdict :refuse)
+                       (package-fetched-refused job had words remember missing-key)
+                       (load-fetched-package job directory had accepted-other previous previous-tag signer))))))
     (cond ((and accepted-same (package-loaded-p name))
-           (funcall trust)
+           (when (and remember (not unasked)) (state-list-put *package-trust* (list remember)))
            (unless (equal (seventh had) signer)
              (state-list-put *fetched-packages* (list (list key commit tag t (fifth had) (sixth had) signer))))
            (if (package-awaits-restart-p name)
                (say-package-needs-restart name (package-version-words commit tag))
-               (progn (message "The package ~a is up to date~@[ (~a)~]" name tag)
+               (progn (message "The package ~a is up to date~@[ (~a)~]~:[~;; who signed it is asked about when it ~
+                                loads next~]"
+                               name tag unasked)
                       (say-own-programs-behind name))))
           ((and accepted-same (not (eq verdict :ask)))
            (funcall load))
@@ -1065,8 +1088,8 @@ before is kept to fall back on (LOAD-VERSION), older ones deleted
                    taken"
                   name (first passed) (second passed) (tuatara:version)
                   (package-version-words (package-fetch-commit job) (package-fetch-tag job))))
-       (multiple-value-bind (verdict words remember)
+       (multiple-value-bind (verdict words remember missing-key)
            (package-trust-verdict (package-fetch-where job) (package-fetch-signature job))
          (if (eq verdict :refuse)
-             (package-fetched-refused job had words remember)
+             (package-fetched-refused job had words remember missing-key)
              (package-fetched-accepted job had verdict words remember)))))))

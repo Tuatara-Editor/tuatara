@@ -160,7 +160,7 @@ is in the selected one, else in the selected one; the list's line said."
                   (setf (tuatara.display:window-point window) start))
                 (multiple-value-bind (path line) (entry-place mode entry)
                   (when (show-file-line path line :other (eq list (tuatara.display:window-buffer (current-window))))
-                    (message "~a" (tuatara.display:shorten-string (string-trim " " said) 200 :one-line t))))))))))
+                    (message "~a" (tuatara.display:shorten-told (string-trim " " said) 200))))))))))
 
 (defun step-place-in-force (direction)
   "Go to the next place (DIRECTION 1) or the one before (-1) in the list of

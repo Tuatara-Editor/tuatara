@@ -39,7 +39,7 @@ they offer."
                                                           :default (candidate-string default) :details details)))
                      (cond ((zerop (length revision)))
                            ((git-revision-p revision) (funcall then revision))
-                           (t (message "Not a name git takes: ~a" (escape-controls revision))))))))))
+                           (t (message "Not a name git takes: ~a" revision)))))))))
 
 (defun git-revision-candidates (job top at commits-only)
   "On JOB's thread: what GIT-ASK-REVISION offers for the repository at TOP, in
@@ -90,9 +90,10 @@ rebase those changed on disk too, in the order of their names."
            (lambda (files)
              (git-sequence-step what noun :skip top
                                 :ask (and files "Skip this commit?")
-                                :details (format nil "These files go back to the last commit; what was changed ~
-                                                      in them is lost:~%~a"
-                                                 (names-shown files :name-of #'escape-controls))))))
+                                :details (details-lines
+                                          '(("These files go back to the last commit; what was changed in them is lost:"
+                                             . :warning))
+                                          (names-shown files))))))
 
 (defun git-sequence-step (what noun step top &key ask details)
   "Go on with, skip or stop (STEP :CONTINUE, :SKIP or :ABORT) what git is in
@@ -132,7 +133,7 @@ saying what it is in their documentation."
          (with-git-repository (top)
            (git-sequence-step ,what ,noun :abort top
                                           :ask ,(format nil "Stop the ~a?" noun)
-                                          :details "What was done for it is lost."))))))
+                                          :details '(("What was done for it is lost." . :warning))))))))
 
 ;;; Merging
 
@@ -266,6 +267,16 @@ would read as an option (beginning with -)."
              (subject (if (equal (last subject 2) '("#" "empty")) (butlast subject 2) subject)))
         (values (second words) (format nil "~{~a~^ ~}" subject))))))
 
+(defun git-rebase-list (job top base switches directory)
+  "What GIT-REBASE-INTERACTIVE shows, read on JOB's thread, with DIRECTORY as
+GIT-READ-REBASE-TODO has it. Four values are git's list or NIL, what git said
+when it made none, what was checked out and where the branches were before the
+list, so that a commit made since is found out, and git's comment
+\(GIT-COMMENT-STRING)."
+  (let ((head (list (git-current-branch job top) (git-head-hash job top) (git-branch-hashes job top))))
+    (multiple-value-bind (todo said) (git-read-rebase-todo job top base switches directory)
+      (values todo said head (and todo (git-comment-string job top todo))))))
+
 (define-command git-rebase-interactive (:cursors :once)
   "Rebase the commits after a revision asked for (the commit on point's line
 first) as a list says. Git's own list of them is shown to change, a line a
@@ -279,15 +290,7 @@ menu's switches go with it (--autosquash orders fixups first)."
                       (lambda (base)
                         (let ((directory (new-private-directory (private-cache-directory "git/"))))
                           (start-git-job "Reading the commits to rebase"
-                                         (lambda (job)
-                                           ;; where HEAD and the branches were before the list, so that a commit
-                                           ;; made since is found out
-                                           (let ((head (list (git-current-branch job top) (git-head-hash job top)
-                                                             (git-branch-hashes job top))))
-                                             (multiple-value-bind (todo said)
-                                                 (git-read-rebase-todo job top base switches directory)
-                                               (values todo said head
-                                                       (and todo (git-comment-string job top todo))))))
+                                         (lambda (job) (git-rebase-list job top base switches directory))
                                          (lambda (todo said head comment)
                                            (cond ((null todo)
                                                   (message "git made no list of commits after ~a to rebase~@[: ~a~]"
@@ -656,7 +659,7 @@ keeping changes not committed; git refuses when they would be lost."
 the files with it, after asking: changes not committed are lost."
   (git-reset-to "--hard" "Reset to (hard): " "Reset to ~a, files and all"
                 :ask "Reset everything to ~a?"
-                :details "Changes not committed are lost and cannot be got back."))
+                :details '(("Changes not committed are lost and cannot be got back." . :warning))))
 
 (define-command git-reset-file (:cursors :once)
   "Put a file, the one on point's line of a status or the current one, back
@@ -666,10 +669,10 @@ committed are lost."
     (git-ask-revision "Put the file back to: " top
                       (lambda (revision)
                         (when (yes-or-no-p* (format nil "Put it back to ~a?" revision)
-                                            :details (format nil "~a: its changes not committed are lost." path))
+                                            :details (list path '("Its changes not committed are lost." . :warning)))
                           (git-run "Putting a file back" top (list "checkout" revision "--" path)
                                    (format nil "Put ~a back to ~a" path revision))))
-                      :details path)))
+                      :details (escape-controls path))))
 
 (commands-for-mode 'git-rebase-mode "a rebase's list" 'git-rebase-todo-finish 'git-rebase-todo-cancel)
 

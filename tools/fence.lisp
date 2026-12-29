@@ -19,8 +19,9 @@
   '(("HOME" . "home/") ("XDG_CONFIG_HOME" . "config/") ("XDG_STATE_HOME" . "state/") ("XDG_DATA_HOME" . "data/")
     ("XDG_CACHE_HOME" . "cache/") ("GNUPGHOME" . "gnupg/") ("XDG_RUNTIME_DIR" . "runtime/") ("TMPDIR" . "tmp/")
     ("XDG_DOWNLOAD_DIR" . "downloads/"))
-  "Each environment variable that leads the editor or a program it runs to a person's own files (their home, their
-settings, state, data, caches and GnuPG keys, the sockets of their running daemons, their temporary files, their
+  "Each environment variable that leads the editor or a program it runs to a
+person's own files (their home, their settings, state, data, caches and GnuPG
+keys, the sockets of their running daemons, their temporary files, their
 downloads), with the directory of a fence it is set to.")
 
 (defparameter *closed-variables*
@@ -31,12 +32,14 @@ downloads), with the directory of a fence it is set to.")
     "GIT_COMMON_DIR" "GIT_CONFIG_PARAMETERS" "GIT_CONFIG_COUNT" "GIT_AUTHOR_NAME" "GIT_AUTHOR_EMAIL"
     "GIT_COMMITTER_NAME" "GIT_COMMITTER_EMAIL" "EMAIL" "GIT_SSH_COMMAND" "GIT_SSH" "GIT_ASKPASS" "SSH_ASKPASS"
     "GIT_EXEC_PATH" "GIT_TEMPLATE_DIR")
-  "Each environment variable that leads a program to a person's running agents and servers outside their runtime
-directory (their ssh and GnuPG agents, session bus, display, sound, window manager, terminal multiplexer and
-keyrings), or git to one of their repositories, their name and address, their programs for ssh, passwords and git's
-own commands, or settings given for one run, unset in a fence. Their Kerberos tickets are fenced apart: KRB5CCNAME
-names a file in the fence, as Kerberos would otherwise look in their keyring. A test that needs a display starts its
-own and names it.")
+  "Each environment variable that leads a program to a person's running agents
+and servers outside their runtime directory (their ssh and GnuPG agents,
+session bus, display, sound, window manager, terminal multiplexer and
+keyrings), or git to one of their repositories, their name and address, their
+programs for ssh, passwords and git's own commands, or settings given for one
+run, unset in a fence. Their Kerberos tickets are fenced apart: KRB5CCNAME
+names a file in the fence, as Kerberos would otherwise look in their keyring.
+A test that needs a display starts its own and names it.")
 
 (defparameter *private-variables* '("GNUPGHOME" "XDG_RUNTIME_DIR")
   "The variables of *FENCED-VARIABLES* whose directory is for its owner alone, as the system's are.")
@@ -65,10 +68,11 @@ directory, as tuatara-fence-PID-RANDOM, RANDOM sixteen hexadecimal digits; NIL f
             (sb-posix:getpid) (read-byte random))))
 
 (defun remove-stale-fences ()
-  "Remove the fences in the temporary directory whose program has ended without removing its own (killed, or
-ended at once), so that none is left whatever way a run ended. Only a directory of this account's own is
-removed, never a link or what one leads to. Each is first given a name of this program's, so that of several
-programs starting at once one alone removes it."
+  "Remove the fences in the temporary directory whose program has ended
+without removing its own (killed, or ended at once), so that none is left
+whatever way a run ended. Only a directory of this account's own is removed,
+never a link or what one leads to. Each is first given a name of this
+program's, so that of several programs starting at once one alone removes it."
   (dolist (entry (uiop:directory* (merge-pathnames "tuatara-fence-*" (uiop:temporary-directory))))
     (let* ((path (string-right-trim "/" (sb-ext:native-namestring entry)))
            (pid (fence-pid (subseq path (1+ (position #\/ path :from-end t)))))
@@ -84,8 +88,9 @@ programs starting at once one alone removes it."
             (uiop:delete-directory-tree (uiop:ensure-directory-pathname own) :validate t)))))))
 
 (defun make-fence-directory ()
-  "Make a new directory for a fence in the temporary directory, for this account alone, under a name no one can
-guess beforehand (FENCE-PID), and return it as a pathname. Made only when nothing is there by that name, so that
+  "Make a new directory for a fence in the temporary directory, for this
+account alone, under a name no one can guess beforehand (FENCE-PID), and
+return it as a pathname. Made only when nothing is there by that name, so that
 nothing planted in its place is used."
   (loop (let ((path (new-fence-path)))
           (handler-case (progn (sb-posix:mkdir path #o700)
@@ -104,16 +109,22 @@ that two spellings of one directory give equal pathnames."
     (make-pathname :directory (cons :absolute (reverse parts)) :name nil :type nil :version nil :defaults path)))
 
 (defun fence-person-data (directory &key places)
-  "Point every variable of *FENCED-VARIABLES* at a directory of its own under DIRECTORY, made if missing (GNUPGHOME's
-private to its owner), unset those of *CLOSED-VARIABLES*, point KRB5CCNAME at a file in the fence, git at global
-settings in it (*GIT-SETTINGS*) and none of the system's, and the editor's init file at a file that does not exist, so
-that what runs after reads nothing of the person's, writes nothing there and reaches none of their agents; an editor
-loaded already looks for its state files anew. PLACES is a list of (VARIABLE . PLACE) overriding a variable's
-directory, or leaving it (a closed one, KRB5CCNAME or GIT_CONFIG_GLOBAL too) as it is when PLACE is :KEEP. When
-DIRECTORY is NIL the fence is a new directory in the temporary one (MAKE-FENCE-DIRECTORY), removed when Lisp exits,
-and those other runs left behind removed first (REMOVE-STALE-FENCES); but in a program fenced already ($TUATARA_FENCE
-names its fence, which every fence sets, and its state and settings directories are in it), as the tests are when they
-run a manual builder, that fence is kept and nothing is changed. Returns the directory as a pathname."
+  "Point every variable of *FENCED-VARIABLES* at a directory of its own under
+DIRECTORY, made if missing (GNUPGHOME's private to its owner), unset those of
+*CLOSED-VARIABLES*, point KRB5CCNAME at a file in the fence, git at global
+settings in it (*GIT-SETTINGS*) and none of the system's, and the editor's
+init file at a file that does not exist, so that what runs after reads nothing
+of the person's, writes nothing there and reaches none of their agents; an
+editor loaded already looks for its state files anew. PLACES is a list of
+\(VARIABLE . PLACE) overriding a variable's directory, or leaving it (a closed
+one, KRB5CCNAME or GIT_CONFIG_GLOBAL too) as it is when PLACE is :KEEP. When
+DIRECTORY is NIL the fence is a new directory in the temporary one
+\(MAKE-FENCE-DIRECTORY), removed when Lisp exits, and those other runs left
+behind removed first (REMOVE-STALE-FENCES); but in a program fenced already
+\($TUATARA_FENCE names its fence, which every fence sets, and its state and
+settings directories are in it), as the tests are when they run a manual
+builder, that fence is kept and nothing is changed. Returns the directory as a
+pathname."
   (let ((fenced (sb-posix:getenv "TUATARA_FENCE")))
     (when (and (null directory) fenced (probe-file fenced)
                ;; and the program is within it still, not one that only inherited the name

@@ -250,7 +250,7 @@ table of contents leads to (ORG-UPDATE-TOC). True when found."
 
 (defvar *org-notes-search* nil
   "The search of your notes under way for a link followed (ORG-SEARCH-NOTES),
-as (GATHERING WHAT FOUND), or NIL.")
+as (GATHERING THEN), THEN called with the path found or with NIL; or NIL.")
 
 (defun org-search-notes (what wanted found)
   "Look through your notes, the files in *FORMATTED-FILE-DIRECTORY* and under
@@ -275,7 +275,9 @@ search under way before stops."
                            (dolist (file files) (try (concatenate 'string root (car file))))
                            (files-under root :cancel cancel
                                              :each (lambda (path relative) (declare (ignore relative)) (try path)))))))
-                  what found))
+                  ;; what is found opens where it was looked for
+                  (carrying-work (lambda (path)
+                                   (if path (funcall found path) (message "No match for ~a" what))))))
       (message "Looking for ~a in your notes" what))))
 
 (defun org-notes-search-tick (editor)
@@ -285,16 +287,16 @@ it runs."
   (declare (ignore editor))
   (let ((search *org-notes-search*))
     (when search
-      (destructuring-bind (gathering what found) search
+      (destructuring-bind (gathering then) search
         (multiple-value-bind (paths done) (take-gathered gathering)
           (cond (paths
                  (setf *org-notes-search* nil)
                  (stop-gathering gathering)
-                 (funcall found (first paths))
+                 (funcall then (first paths))
                  nil)
                 (done
                  (setf *org-notes-search* nil)
-                 (message "No match for ~a" what)
+                 (funcall then nil)
                  nil)
                 (t t)))))))
 

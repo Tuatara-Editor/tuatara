@@ -119,8 +119,14 @@ in the session until then.")
 
 (defun waiting-evidence (owner)
   "The entries of the files opened safely that wait closed in the group of
-OWNER, a client or :EVERYONE (*EVIDENCE-WAITING*), but for those opened since."
-  (remove-if #'session-entry-buffer (cdr (assoc owner *evidence-waiting*))))
+OWNER, a client or :EVERYONE (*EVIDENCE-WAITING*), but for those opened since.
+Complexity: one pass over the buffers and one over the entries."
+  (let ((entries (cdr (assoc owner *evidence-waiting*))) (open (make-hash-table :test 'equal)))
+    (when entries
+      (dolist (buffer tuatara.buffer:*buffers*)
+        (let ((entry (session-entry buffer)))
+          (when entry (setf (gethash (cons (first entry) (third entry)) open) t))))
+      (remove-if (lambda (entry) (gethash (cons (first entry) (third entry)) open)) entries))))
 
 (defun remote-client-p (client)
   "True when CLIENT showed, or shows, an editor running in the background from
@@ -696,9 +702,10 @@ windows of its own is asked for those windows, laid out as they come
           (setf (buffer-wheel client)
                 (append (buffer-wheel client) (remove-if (lambda (b) (member b (buffer-wheel client))) wheel))))
         (dolist (buffer tuatara.buffer:*buffers*)
-          (let ((clients (buffer-clients buffer)))
-            (when (member ended clients)
-              (setf (tuatara.buffer:buffer-local buffer :clients) (adjoin client (remove ended clients))))))
+          (when (member ended (buffer-clients buffer))
+            (hand-buffer-over buffer ended client)))
+        ;; what its work still under way makes is CLIENT's too
+        (setf (client-heir ended) client)
         (dolist (entry evidence)
           (let ((buffer (session-open entry)))
             (when buffer

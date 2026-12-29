@@ -296,3 +296,51 @@
   ;; the heading the agenda reads loses its stars and the blanks after them, never a star of the title's own
   (let ((entries (tuatara.defaults::org-agenda-file-entries "/x.org" (format nil "* Top~%** *Urgent* call~%"))))
     (is equal '("Top" "*Urgent* call") (mapcar #'tuatara.defaults::agenda-entry-heading entries))))
+
+(define-test (org agenda-entry-found-without-copying-its-file)
+  ;; a file as the agenda read it is never copied to find an entry in it, open or just read from disk; a large one
+  ;; changed since is looked through in the background, and nothing is done when it changes meanwhile
+  (with-test-directory (dir)
+    (let* ((path (first (write-agenda-files dir 1 (format nil "~{* Head ~d~%text~%~}* TODO Task~%"
+                                                          (loop for i below 20000 collect i)))))
+           (tuatara-user:*org-agenda-files* (list path))
+           (tuatara.defaults::*org-agenda-at-once* 0)
+           (entry (first (last (tuatara.defaults::org-agenda-entries path))))
+           (buffer (tuatara.io:visit-file path))
+           (found '()))
+      (flet ((look () (tuatara.defaults::org-agenda-call-at-entry
+                       buffer entry
+                       (lambda (start)
+                         (push (cons (and start (tuatara.buffer:buffer-line-number buffer start))
+                                     (tuatara.command:prefix-argument))
+                               found))))
+             (put (text) (tuatara.buffer:buffer-insert buffer 0 text)))
+        (unwind-protect
+             (progn
+               (is = 0 (nth-value 1 (counting-calls (tuatara.buffer:buffer-string) (look))))
+               (is equal '((40000)) found)
+               (run-keys (list (lambda ()
+                                 (setf found '())
+                                 (put (format nil "* New~%"))
+                                 (tuatara.command:set-prefix tuatara.command:*editor* 4)
+                                 (is = 0 (nth-value 1 (counting-calls (tuatara.defaults::org-agenda-entry-line)
+                                                        (look))))
+                                 (tuatara.command:set-prefix tuatara.command:*editor* nil)
+                                 (is equal '() found)
+                                 (wait-for-thread-named "tuatara work"))
+                               :tick "j"
+                               (lambda ()
+                                 (is equal '((40001 . 4)) found)
+                                 (setf found '())
+                                 (look)
+                                 (put (format nil "* Newer~%"))
+                                 (wait-for-thread-named "tuatara work"))
+                               :tick "j"
+                               (lambda () (is equal '() found)))
+                         :width 80 :height 12)
+               ;; read again by the agenda as it is now
+               (setf entry (first (last (tuatara.defaults::org-agenda-entries path))))
+               (is = 0 (nth-value 1 (counting-calls (tuatara.buffer:buffer-string) (look))))
+               (is equal '((40002)) found))
+          (tuatara.buffer:buffer-mark-saved buffer)
+          (tuatara.buffer:kill-buffer buffer))))))

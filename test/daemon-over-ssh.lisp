@@ -468,7 +468,7 @@ processes."
                           (lambda () (tuatara.frontend:make-remote-client
                                       theirs local :request (tuatara.frontend:make-request :directory "/" :far t))))))
            (queue (tuatara.frontend:make-event-queue))
-           (remote (tuatara.frontend:make-remote-frontend mine :queue queue))
+           (remote (remote-with-frame mine :queue queue))
            (client (sb-thread:join-thread maker))
            (runner (sb-thread:make-thread (lambda () (tuatara.frontend:run-remote-client client))))
            (ran nil))

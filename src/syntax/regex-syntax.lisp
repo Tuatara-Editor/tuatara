@@ -759,15 +759,17 @@ finding what was never asked for."
   "The parse tree cl-ppcre reads TEXT as, a pattern ENGINE-PATTERN gave or one
 written for cl-ppcre itself. Every pattern is read here, so that none goes deeper
 than the stack has room for (CHECK-PATTERN-DEPTH) or weighs more than a pattern
-may (CHECK-PATTERN-WEIGHT). Signals PATTERN-REFUSED for one that would, and
+may (CHECK-PATTERN-WEIGHT), and that each is read by itself, whatever was read
+before (WITH-PATTERN-SYNTAX). Signals PATTERN-REFUSED for one that would, and
 cl-ppcre's syntax error for one that is wrong."
-  (let ((cl-ppcre::*syntax-error-string* text))
-    (check-pattern-depth text)
-    (let ((tree (handler-case (cl-ppcre:parse-string text)
-                  ;; it reads a number as a fixnum
-                  (type-error () (refuse-pattern "invalid: a number in it is too large")))))
-      (check-backward-repeats tree)
-      (check-pattern-weight tree))))
+  (with-pattern-syntax
+    (let ((cl-ppcre::*syntax-error-string* text))
+      (check-pattern-depth text)
+      (let ((tree (handler-case (cl-ppcre:parse-string text)
+                    ;; it reads a number as a fixnum
+                    (type-error () (refuse-pattern "invalid: a number in it is too large")))))
+        (check-backward-repeats tree)
+        (check-pattern-weight tree)))))
 
 (defun repeated-size (text)
   "How large TEXT, a pattern as cl-ppcre reads it, is once its repeats are
@@ -782,7 +784,7 @@ The length of TEXT when it cannot be read."
                       (* (max 1 (or high (* 2 (max 1 low)))) (size inner))))
                    ((consp tree) (max 1 (reduce #'+ (rest tree) :key #'size)))
                    (t 1))))
-    (handler-case (size (with-pattern-syntax (engine-tree text)))
+    (handler-case (size (engine-tree text))
       (error () (length text)))))
 
 (defun regex-special-char-p (char)

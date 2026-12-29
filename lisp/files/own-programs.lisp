@@ -42,34 +42,54 @@ format (ELF) program with the AppImage type 2 mark."
          (tuatara.text:octets-at-p head '(#x7f 69 76 70))
          (= (aref head 8) 65) (= (aref head 9) 73) (= (aref head 10) 2))))
 
+(defun appimage-name (program)
+  "The name of the AppImage PROGRAM's file, as one the cache can hold."
+  (attachment-file-name (tuatara.io:native-file-name program) "program"))
+
 (defun appimage-directory (program)
   "The directory of the cache the versions of the AppImage PROGRAM are unpacked
-in, appimages/NAME/, NAME its file's; a native name ending in /."
+in, appimages/NAME/, NAME its file's name and a sum of where it is, so that two
+AppImages of one name have each their own; a native name ending in /."
   (private-cache-directory
-   (format nil "appimages/~a/" (attachment-file-name (tuatara.io:native-file-name program) "program"))))
+   (format nil "appimages/~a-~a/" (appimage-name program)
+           (subseq (text-digest-name (tuatara.io:native program)) 0 16))))
 
 (defun appimage-unpacked-p (directory)
   "True when a version of an AppImage is unpacked whole in DIRECTORY, a native
 name ending in /: the file unpacked is written there last."
   (eq :regular (tuatara.io:path-kind (concatenate 'string directory "unpacked") :follow nil)))
 
-(defun forget-older-appimages (root version)
-  "Delete the versions of an AppImage unpacked in ROOT (APPIMAGE-DIRECTORY) but
+(defun appimage-version-name-p (name)
+  "True when NAME is that of a version of an AppImage unpacked: its size and time."
+  (and (cl-ppcre:scan "^[0-9]+-[0-9]+$" name) t))
+
+(defun forget-older-appimages (program version)
+  "Delete the versions of the AppImage PROGRAM unpacked in its APPIMAGE-DIRECTORY but
 the one of the name VERSION: each named as a version is and unpacked, whole or
-in part, and what a deleting that did not end left. One a program runs from, in
+in part, and what a deleting that did not end left. Those unpacked before each
+AppImage had a directory of its own, in appimages/NAME/, are deleted too, those of
+every AppImage of that name. One a program runs from, in
 any session, stays for the next time (CLEAR-CACHE-PATH), as all do where Tuatara
 is not known to have made the directory (CACHE-TOP-KNOWN-MADE-P)."
   (when (cache-top-known-made-p "appimages/")
-    (loop for (name) in (ignoring-errors-reported ("listing ~a" root) (tuatara.io:directory-entries root))
-          for directory = (concatenate 'string root name "/")
-          when (or (and (cl-ppcre:scan "^[0-9]+-[0-9]+$" name) (string/= name version)
-                        (or (appimage-unpacked-p directory)
-                            (eq :directory (tuatara.io:path-kind (concatenate 'string directory "squashfs-root")
-                                                                 :follow nil))))
-                   ;; moved aside by CLEAR-CACHE-PATH
-                   (and (uiop:string-prefix-p +gone-prefix+ name)
-                        (eq :directory (tuatara.io:path-kind (string-right-trim "/" directory) :follow nil))))
-            do (ignoring-errors-reported ("deleting ~a" directory) (clear-cache-path directory)))))
+    (flet ((forget-in (root version)
+             (loop for (name) in (ignoring-errors-reported ("listing ~a" root) (tuatara.io:directory-entries root))
+                   for directory = (concatenate 'string root name "/")
+                   when (or (and (appimage-version-name-p name) (not (equal name version))
+                                 (or (appimage-unpacked-p directory)
+                                     (eq :directory (tuatara.io:path-kind
+                                                     (concatenate 'string directory "squashfs-root") :follow nil))))
+                            ;; moved aside by CLEAR-CACHE-PATH
+                            (and (uiop:string-prefix-p +gone-prefix+ name)
+                                 (eq :directory (tuatara.io:path-kind (string-right-trim "/" directory) :follow nil))))
+                     do (ignoring-errors-reported ("deleting ~a" directory) (clear-cache-path directory)))))
+      (forget-in (appimage-directory program) version)
+      (let ((before (format nil "~a~a/" (private-cache-directory "appimages/") (appimage-name program))))
+        (when (eq :directory (tuatara.io:path-kind (string-right-trim "/" before) :follow nil))
+          (forget-in before nil)
+          (ignoring-errors-reported ("deleting ~a" before)
+            (when (every (lambda (name) (string= name "unpacking.lock")) (tuatara.io:directory-names before))
+              (clear-cache-path before))))))))
 
 (defun move-part-unpacked-away (directory top)
   "Move DIRECTORY, where an AppImage was unpacked only in part, aside into TOP,
@@ -90,7 +110,7 @@ and one it has made whole is put back."
 (defun unpacked-appimage (program cancel)
   "The directory, ending in /, where the AppImage PROGRAM is unpacked, unpacking
 it the first time: run with --appimage-extract, outside the sandbox, as it is
-your own program, into appimages/NAME/ in the cache, NAME its file's, once for
+your own program, into its directory of the cache (APPIMAGE-DIRECTORY), once for
 each version of it, the older ones not in use deleted (FORGET-OLDER-APPIMAGES).
 It is unpacked under the lock of unpacking.lock there, so that a second
 unpacking of it at the same time, in this session or another, waits for the
@@ -114,7 +134,7 @@ unpacking is done."
                         finally (refuse "~a is being unpacked elsewhere still" (abbreviated-path program)))))
         (unwind-protect
              (unless (appimage-unpacked-p directory)
-               (forget-older-appimages root version)
+               (forget-older-appimages program version)
                ;; in a directory of its own until it is whole, so that no other session deletes it meanwhile
                (let* ((top (private-cache-directory "appimages/"))
                       (new (concatenate 'string top +new-prefix+ (tuatara.io:random-name) "/"))

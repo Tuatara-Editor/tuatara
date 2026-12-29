@@ -213,7 +213,8 @@ looked through, as the numbers of colours may all be those of letters."
 (defun claims-in-order (claims how)
   "Those of CLAIMS that are HOW, in the order of the file, none over another: where two meet, the first has it."
   (let ((reached 0))
-    (loop for (from to nil name) in (sort (remove how claims :key #'third :test-not #'eq) #'< :key #'first)
+    (loop for (from to nil name) in (sort (remove-if-not (lambda (of) (eq of how)) claims :key #'third)
+                                          #'< :key #'first)
           for start = (max from reached)
           when (< start to)
             collect (list start (setf reached to) how name))))
@@ -228,7 +229,7 @@ looked through, as the numbers of colours may all be those of letters."
                    do (when (< at (min to end)) (push (list at (min to end) how name) laid) (setf at (min to end)))
                       (if (<= to end) (pop around) (return)))
              (setf at (max at end))))
-      (dolist (claim (sort (remove :within claims :key #'third :test-not #'eq)
+      (dolist (claim (sort (remove-if-not (lambda (of) (eq of :within)) claims :key #'third)
                            (lambda (one other)
                              (or (< (first one) (first other))
                                  (and (= (first one) (first other)) (> (second one) (second other)))))))

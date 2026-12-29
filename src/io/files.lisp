@@ -171,7 +171,7 @@ and is told in the debug log."
                         (and real (string/= real (native path)) (reason path))))
       (error (condition)
         (tuatara.runtime:debug-report :file "whether ~a opens safely could not be told, so it does: ~a"
-                                      (native path) (tuatara.runtime:condition-words condition))
+                                      (native path) (tuatara.runtime:failure-words condition))
         (cons :check-failed (format nil "the check whether it opens safely failed (~a)"
                                     (tuatara.runtime:condition-words condition)))))))
 
@@ -217,6 +217,54 @@ closed with FD, and the error signalled."
                 (release-lease fd)
                 (tuatara.text:close-mapping mapping))))))))
 
+(defun memory-read-text (fd path size class)
+  "The text of the file at PATH, open as FD, SIZE octets, read into memory, as a
+rope. A file of a pseudo file system (CLASS :PSEUDO), whose size is not to be
+trusted, is read to its end, but never past *MEMORY-READ-LIMIT*, an error; any
+other only to SIZE, so that what a writer adds meanwhile is followed after."
+  (let ((octets (if (eq class :pseudo)
+                    (read-fd-octets fd :path path :size-hint (max 4096 (min size *memory-read-limit*))
+                                       :most *memory-read-limit*)
+                    (read-fd-start fd path size size))))
+    (when (> (length octets) *memory-read-limit*)
+      (error 'file-system-error :operation "read" :path path
+                                :reason (format nil "it gives more than ~:d octets, the most read into memory"
+                                                *memory-read-limit*)))
+    (tuatara.text:octets->rope octets)))
+
+(defun mapped-text (fd path stamp class safe keep)
+  "The text of the large file at PATH, open as FD, with STAMP on a file system of
+CLASS, mapped into memory and kept safe from what is written to the file as this
+file's header says, SAFE as OPEN-FILE-TEXT has it. Four values: its rope, the
+mapping, how it is kept (FILE-ISOLATION), and the lease or the copy being made
+that keeps it, or NIL. KEEP is called once FD belongs to what is returned."
+  (let ((size (stamp-size stamp)))
+    (flet ((copies-directory () (if safe (cache-directory) (snapshot-directory path class :room size)))
+           (mapped (copy control isolation)
+             ;; the whole file read from COPY, a descriptor of its own
+             (let ((mapping (tuatara.runtime:with-fd-closed-on-error (copy control path)
+                              (tuatara.text:map-fd copy size path))))
+               (values (tuatara.text:mapping-rope mapping) mapping isolation nil))))
+      (let* ((lease (and *lease-large-files* (eq class :local)
+                         (leased-mapping fd path stamp size (copies-directory) keep)))
+             (clone (and (null lease) (not safe) (eq class :local) (try-clone fd path)))
+             (mapping (and (null lease) (null clone)
+                           (tuatara.runtime:ignoring-errors-reported ("mapping ~a" path)
+                             (tuatara.text:map-fd fd size path)))))
+        (cond (lease (values (tuatara.text:mapping-rope (lease-mapping lease)) (lease-mapping lease) :leased lease))
+              (clone (mapped clone "the clone of ~a" :clone))
+              (mapping
+               (funcall keep)
+               (let ((snapshot (and *snapshot-large-files* (not (read-only-mount-p fd))
+                                    ;; no snapshot is no reason not to show the file
+                                    (tuatara.runtime:ignoring-errors-reported ("starting a copy of ~a" path)
+                                      (start-snapshot mapping fd path stamp (copies-directory))))))
+                 (values (tuatara.text:mapping-rope mapping) mapping (if snapshot :pending :direct) snapshot)))
+              ;; a file system that cannot map this file: map a copy instead, when copies are wanted
+              (*snapshot-large-files* (mapped (copy-to-cache fd size path) "the copy of ~a" :snapshot))
+              (t (error 'file-system-error :operation "map" :path path
+                                           :reason "it could not be mapped into memory")))))))
+
 (defun open-file-text (path &key safe usual)
   "The text of the file at PATH, as an OPENED-FILE. Refuses what is not a
 regular file without opening it, so that a named pipe or a device is never
@@ -242,57 +290,8 @@ however a link is changed meanwhile."
            (unless safe (let-reading-be-seen fd stamp))
            (multiple-value-bind (rope mapping isolation keeper)
                (if (or (eq class :pseudo) (<= size *memory-read-limit*))
-                   ;; pseudo files report sizes that are not to be trusted: read to the end, but never past the limit;
-                   ;; other files only to the size stamped, so that what a writer adds meanwhile is followed after
-                   (let ((octets (if (eq class :pseudo)
-                                     (read-fd-octets fd :path path :size-hint (max 4096 (min size *memory-read-limit*))
-                                                     :most *memory-read-limit*)
-                                     (read-fd-start fd path size size))))
-                     (when (> (length octets) *memory-read-limit*)
-                       (error 'file-system-error :operation "read" :path path
-                              :reason
-                              (format nil "it gives more than ~:d octets, the most read into memory"
-                                      *memory-read-limit*)))
-                     (values (tuatara.text:octets->rope octets) nil :memory nil))
-                   (let* ((lease (and *lease-large-files* (eq class :local)
-                                      (leased-mapping fd path stamp size
-                                                      (if safe
-                                                          (cache-directory)
-                                                          (snapshot-directory path class :room size))
-                                                      (lambda () (setf keep-fd t)))))
-                          (clone (and (null lease) (not safe) (eq class :local) (try-clone fd path))))
-                     (cond
-                       (lease
-                        (values (tuatara.text:mapping-rope (lease-mapping lease)) (lease-mapping lease) :leased lease))
-                       (clone
-                        (let ((mapping (tuatara.runtime:with-fd-closed-on-error (clone "the clone of ~a" path)
-                                         (tuatara.text:map-fd clone size path))))
-                          (values (tuatara.text:mapping-rope mapping) mapping :clone nil)))
-                       (t
-                        (let ((mapping (tuatara.runtime:ignoring-errors-reported ("mapping ~a" path)
-                                         (tuatara.text:map-fd fd size path))))
-                          (if (null mapping)
-                              ;; a file system that cannot map this file: map a copy instead, when copies are wanted
-                              (let ((copy (if *snapshot-large-files*
-                                              (copy-to-cache fd size path)
-                                              (error 'file-system-error :operation "map" :path path
-                                                     :reason "it could not be mapped into memory"))))
-                                (let ((mapping (tuatara.runtime:with-fd-closed-on-error (copy "the copy of ~a" path)
-                                                 (tuatara.text:map-fd copy size path))))
-                                  (values (tuatara.text:mapping-rope mapping) mapping :snapshot nil)))
-                              (progn
-                                (setf keep-fd t) ; the mapping owns it now
-                                (let ((snapshot (and *snapshot-large-files* (not (read-only-mount-p fd))
-                                                     ;; no snapshot is no reason not to show the file
-                                                     (tuatara.runtime:ignoring-errors-reported
-                                                         ("starting a copy of ~a" path)
-                                                       (start-snapshot
-                                                        mapping fd path stamp
-                                                        (if safe
-                                                            (cache-directory)
-                                                            (snapshot-directory path class :room size)))))))
-                                  (values (tuatara.text:mapping-rope mapping) mapping
-                                          (if snapshot :pending :direct) snapshot)))))))))
+                   (values (memory-read-text fd path size class) nil :memory nil)
+                   (mapped-text fd path stamp class safe (lambda () (setf keep-fd t))))
              (make-opened-file rope mapping stamp isolation keeper class why)))
       (unless keep-fd (sb-posix:close fd)))))
 
@@ -585,19 +584,19 @@ a second and third value, when it cannot be read."
     (file-system-error (e) (values nil (file-system-error-reason e) (file-system-error-errno e)))))
 
 (defun directory-entries (directory &key stamps (order #'string<) (links t) keep-times same-as)
-  "The entries of DIRECTORY, hidden ones included, sorted by name with ORDER
-\(a predicate of two names, STRING< as standard). They are lists of the name
-\(an octet that is no UTF-8 as its raw byte's character), the kind (as
-STAMP-KIND gives it, following symbolic links; :SYMLINK for one that leads
-nowhere or was not read, as in evidence), the size in octets and the entry's own
-kind (:SYMLINK for a link, whatever it leads to; :OTHER when it could not be
-examined). With STAMPS they hold the STAMP of what it leads to (NIL when it could not be examined). Read
-as LIST-DIRECTORY reads it: only the directory is opened, so named pipes and
-devices in it are safe to list, and nothing is examined twice. With LINKS NIL no
-link is read or followed, and its kind and stamp are its own. With KEEP-TIMES
-and SAME-AS, as LIST-DIRECTORY has them. NIL, and the reason as a second value,
-when it cannot be read; the third value is DIRECTORY's own STAMP, as
-LIST-DIRECTORY gives it."
+  "The entries of DIRECTORY, hidden ones included, sorted by name with ORDER (a
+predicate of two names, STRING< as standard). They are lists of the name (an
+octet that is no UTF-8 as its raw byte's character), the kind (as STAMP-KIND
+gives it, following symbolic links; :SYMLINK for one that leads nowhere or was
+not read, as in evidence), the size in octets and the entry's own kind
+\(:SYMLINK for a link, whatever it leads to; :OTHER when it could not be
+examined). With STAMPS they hold the STAMP of what it leads to (NIL when it
+could not be examined). Read as LIST-DIRECTORY reads it: only the directory is
+opened, so named pipes and devices in it are safe to list, and nothing is
+examined twice. With LINKS NIL no link is read or followed, and its kind and
+stamp are its own. With KEEP-TIMES and SAME-AS, as LIST-DIRECTORY has them.
+NIL, and the reason as a second value, when it cannot be read; the third value
+is DIRECTORY's own STAMP, as LIST-DIRECTORY gives it."
   (multiple-value-bind (listed reason read-at)
       (list-directory (native (directory-pathname directory)) :links links :keep-times keep-times
                                                                         :same-as same-as)
@@ -1201,6 +1200,29 @@ text of OPENED, OPENED is let go of (DISCARD-OPENED-FILE)."
       (tuatara.buffer:buffer-mark-saved buffer)
       buffer)))
 
+;;; A file read again and again
+
+(defun call-as-unasked-reading (buffer function)
+  "Call FUNCTION, which reads BUFFER's file again because another program
+changed it, and return what it returns. A file rewritten all the time would else
+have every version of itself kept for undo: when only such readings, and what the
+file grew by (ADD-APPENDED), changed BUFFER since one before this, the texts
+between the one before the first of them and the one now are let go of first
+\(TUATARA.BUFFER:FORGET-TEXTS-BETWEEN). Undo then goes to the text before the
+last reading, and from there to the one before them all. However FUNCTION ends,
+no other text is let go of, now or by a later reading."
+  ;; kept as (CONTENT . UNDER): what the buffer held after the last such reading, and the undo stack under the first
+  ;; of them, weakly, so that history let go of is. No count is kept, which a reading that fails would leave wrong.
+  (destructuring-bind (&optional content . under) (tuatara.buffer:buffer-local buffer :unasked-readings)
+    (let ((stack (tuatara.buffer:buffer-undo-stack buffer)))
+      (multiple-value-bind (since there) (if under (sb-ext:weak-pointer-value under) (values '() nil))
+        (if (and there (eql content (tuatara.buffer:buffer-content-number buffer)) (tailp since stack))
+            (tuatara.buffer:forget-texts-between buffer since)
+            (setf under (sb-ext:make-weak-pointer stack)))))
+    (multiple-value-prog1 (funcall function)
+      (setf (tuatara.buffer:buffer-local buffer :unasked-readings)
+            (cons (tuatara.buffer:buffer-content-number buffer) under)))))
+
 ;;; A file that grew
 
 (defun add-appended (buffer added stamp tail)
@@ -1214,12 +1236,18 @@ one after another with nothing done between undo together."
          (read-only (if stale
                         (tuatara.buffer:buffer-local buffer :read-only-before-stale)
                         (tuatara.buffer:buffer-read-only-p buffer)))
-         (group (eql (tuatara.buffer:buffer-content-number buffer) (tuatara.buffer:buffer-local buffer :appended))))
+         (content (tuatara.buffer:buffer-content-number buffer))
+         (group (eql content (tuatara.buffer:buffer-local buffer :appended)))
+         (readings (tuatara.buffer:buffer-local buffer :unasked-readings)))
     (tuatara.buffer:with-read-only-lifted (buffer :after read-only)
       (tuatara.buffer:buffer-insert buffer size added :group group))
     (when at-end
       (setf (tuatara.buffer:buffer-point buffer) (tuatara.buffer:buffer-size buffer)))
     (when unmodified (tuatara.buffer:buffer-mark-saved buffer))
+    ;; between two readings of the whole file, growth is one of them
+    (when (and readings (eql content (first readings)))
+      (setf (tuatara.buffer:buffer-local buffer :unasked-readings)
+            (cons (tuatara.buffer:buffer-content-number buffer) (rest readings))))
     (setf (tuatara.buffer:buffer-local buffer :appended) (tuatara.buffer:buffer-content-number buffer)
           (buffer-file-stamp buffer) stamp
           (tuatara.buffer:buffer-local buffer :disk-state) nil

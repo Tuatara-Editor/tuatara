@@ -449,7 +449,7 @@ the capture is for that day (ORG-CAPTURE-ON-DAY)."
 elsewhere, \\[org-capture-kill] throws it away: ~a, ~a"
                                    description (org-capture-target-text target)))))
                 (lambda (window) (declare (ignore window)) line)))
-        (setf (tuatara.io:buffer-plaintext-p buffer) (tuatara.io:buffer-plaintext-p origin))
+        (tuatara.io:keep-text-as buffer origin)
         (tuatara.buffer:buffer-mark-saved buffer)
         (pop-to-buffer buffer)
         (setf (tuatara.buffer:buffer-point buffer)

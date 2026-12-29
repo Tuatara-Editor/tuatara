@@ -8,7 +8,7 @@
   (:shadow #:load-theme)
   (:shadowing-import-from #:tuatara.display #:define-theme)
   (:import-from #:tuatara.buffer #:buffer-char-before #:buffer-crlf-p #:buffer-line-head #:buffer-read-only-p
-                #:cr-newlines #:crlf-newlines #:lf-newlines #:next-line-start #:text-for-buffer)
+                #:crlf-newlines #:lf-newlines #:next-line-start #:text-for-buffer)
   (:import-from #:tuatara.display #:define-face #:next-tab-stop #:set-face-attributes #:static-header-line)
   (:import-from #:tuatara.io #:crc32 #:directory-name #:fd-octets #:inflate #:walk-directory #:zip-entries
                 #:zip-entry-octets #:zip-error #:*zip-largest-entry* #:*zip-largest-ratio* #:zip-octets #:zip-write
@@ -18,7 +18,7 @@
                 #:ignoring-errors-reported #:jobs-of #:locked-table-entries #:publish #:published
                 #:put-back-misfit-settings #:refusal #:refuse #:reporting-errors #:run-hook #:run-hook-until-done
                 #:run-hook-until-success #:*secret-at-hand* #:set-setting #:setting-in-force #:setting-value-fault
-                #:setting-values-words #:settings-snapshot #:setting-obsolete
+                #:setting-values-words #:settings-snapshot #:setting-obsolete #:variable-value-words
                 #:user-count-index #:user-count-number #:with-fd-closed-on-error #:with-scratch-store
                 #:with-scratch-vectors)
   (:import-from #:tuatara.text #:blank-char-p #:*blank-characters* #:blank-text-p #:ends-with-newline-p
@@ -26,11 +26,11 @@
                 #:name-char-p #:apostrophe-p #:ascii-digit-p #:joined-text #:name-near-p #:names-near
                 #:number-formatter
                 #:octets-integer #:octets-signed #:octets-text
-                #:octets-words #:parse-decimal #:search-count #:space-or-tab-char-p
+                #:octets-words #:parse-decimal #:count-substring #:space-or-tab-char-p
                 #:space-or-tab-octet-p #:spaces #:string-at-p
                 #:unescape-with #:string-line-end #:string-line-start #:text-lines
                 #:utf-16-text #:whole-number #:word-char-p #:word-goes-on-p #:combining-mark-p
-                #:xml-all-text #:xml-attribute #:xml-child #:xml-children
+                #:xml-all-text #:xml-attribute #:xml-flag-p #:xml-child #:xml-children
                 #:*xml-deepest* #:xml-element #:xml-element-inner #:xml-element-inside #:xml-elements #:xml-entity
                 #:xml-escape #:xml-find-all #:xml-first-text #:xml-local-children #:xml-local-name #:xml-outermost
                 #:*xml-most-elements*

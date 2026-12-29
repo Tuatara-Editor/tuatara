@@ -245,7 +245,7 @@ with *LEASE-LOCK* held, before the lease is listed."
                               (sb-thread:with-mutex (*lease-lock*)
                                 (when (eq *lease-keeper* sb-thread:*current-thread*)
                                   (setf *lease-keeper* nil)))))
-                          :name "tuatara lease keeper"))))
+                          :name "tuatara lease keeper" :kept t))))
 
 (defun hold-lease (mapping fd path stamp place)
   "Keep the lease just taken on file descriptor (FD), which MAPPING reads, and
@@ -664,6 +664,14 @@ code files leave it alone."
   "Keep BUFFER's text from the disk and other programs when VALUE is true
 \(BUFFER-PLAINTEXT-P)."
   (setf (tuatara.buffer:buffer-local buffer :plaintext) value))
+
+(defun keep-text-as (buffer origin)
+  "Keep the text of BUFFER, which a command is about to make from that of the
+buffer ORIGIN (a list of places in it, a piece of it laid out otherwise), from
+the disk and other programs as ORIGIN's is (BUFFER-PLAINTEXT-P), or no more
+when ORIGIN's is not or ORIGIN is NIL. Every buffer made from the text of
+another asks this as it is made, and again as it is made anew."
+  (setf (buffer-plaintext-p buffer) (and origin (buffer-plaintext-p origin))))
 
 (defun buffer-scratch-directory (buffer)
   "Where the scratch files of work on BUFFER's text go (the runs of a sort,

@@ -340,24 +340,22 @@ and LINES lines when given, else in the background on all but two cores. A
 buffer whose text never goes to disk (an encrypted file's) is changed at once
 up to HERE octets whatever its lines, and past them not in the background, but
 refused, saying so (TOO-LARGE-HERE-P with DOING). PREPARE, when given, is
-called first with the text, where its lines start and end, a function of none
-answering true once the work is stopped, and how records end when ENDS is given
-\(RECORD-ENDS), else NIL. A pattern slow on the text, or too deep for it, has all
-of it done in the background, or for a text that never goes to disk, waited for.
-What is done at once is worked out before anything is changed; when it takes
-long it is waited for (LOOKED-FOR-WAITING), and \\`C-g' stops it with the lines
-as they were. One change to undo either way. With ENDS true (RECORD-ENDS), the
-lines are those of whole records, told from the text's start (RECORDS-TOLD), in
-the background when that takes long; with GOES-ON PER-LINE is given each record
-whole (START-LINE-JOB). From a record that is not told on, nothing is changed.
-ASK, when given, is called on the editor's thread once it is known what changes
-and before it is changed, when anything is: a function of a function of none that
-answers true when the text is no longer the one looked at. It returns NIL for the
-change to be made, or words saying why it is not, which are said; \\`C-g' in a
-question of its own leaves the lines as they are.
-Returns :DONE once done at once, the job, :QUEUED (QUEUE-IF-BUSY), or NIL when
-refused or stopped, which is said. With :DONE, where a record that is not told
-begins, or NIL, is the second value (REWRITE-LINES-HERE)."
+called first (START-LINE-JOB). A pattern slow on the text, or too deep for it,
+has all of it done in the background, or for a text that never goes to disk,
+waited for. What is done at once is worked out before anything is changed; when
+it takes long it is waited for (LOOKED-FOR-WAITING), and \\`C-g' stops it with
+the lines as they were. One change to undo either way. With ENDS true
+\(RECORD-ENDS), the lines are those of whole records, told from the text's start
+\(RECORDS-TOLD), in the background when that takes long; with GOES-ON PER-LINE is
+given each record whole (START-LINE-JOB). From a record that is not told on,
+nothing is changed. ASK, when given, is called on the editor's thread once it is
+known what changes and before it is changed, when anything is: a function of a
+function of none that answers true when the text is no longer the one looked at.
+It returns NIL for the change to be made, or words saying why it is not, which
+are said; \\`C-g' in a question of its own leaves the lines as they are. Returns
+:DONE once done at once, the job, :QUEUED (QUEUE-IF-BUSY), or NIL when refused
+or stopped, which is said. With :DONE, where a record that is not told begins,
+or NIL, is the second value (REWRITE-LINES-HERE)."
   (let* ((version (tuatara.buffer:buffer-version buffer))
          (rope (tuatara.text:version-rope version))
          (in-memory (tuatara.io:buffer-plaintext-p buffer))
@@ -395,13 +393,6 @@ begins, or NIL, is the second value (REWRITE-LINES-HERE)."
                (too-large-here-p low high doing)
                nil)
               (t (apply #'start-line-job buffer from to make-per-line
-                        :prepare (and prepare
-                                      (lambda (job)
-                                        (declare (notinline rewrite-rope rewrite-low rewrite-high rewrite-cancel
-                                                            rewrite-ends))
-                                        (funcall prepare (rewrite-rope job) (rewrite-low job) (rewrite-high job)
-                                                 (lambda () (car (rewrite-cancel job)))
-                                                 (rewrite-ends job))))
                         (alexandria:remove-from-plist job :here :lines))))))))
 
 (defun change-lines (buffer start end words per-line report &key prepare lines ends goes-on ask)

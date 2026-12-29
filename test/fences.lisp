@@ -10,6 +10,11 @@
 ;;;; run directories of its own for the rest, which REMOVE-TEST-DIRECTORIES takes
 ;;;; away. In a Lisp session that also runs the editor, loading the tests sets
 ;;;; these for that session.
+;;;;
+;;;; What is watched is this Lisp's own opening of files. A program a test starts
+;;;; is kept out of the developer's home only by its environment (HOME, the XDG
+;;;; directories, GNUPGHOME): one given a path there as an argument is neither
+;;;; stopped nor noticed, so no test may write such a path out.
 
 (in-package #:tuatara.tests)
 
@@ -417,7 +422,7 @@ the editor that signals on failure does."
                    (lambda (place &rest more) (declare (ignore more)) (if (integerp place) '() (list place)))
                    #'nothing-refused)
   (guard-real-home 'tuatara.io::inotify-watch "list" #'second-one #'nothing-refused)
-  (guard-real-home 'tuatara.io::set-path-mode "change" #'first-one #'nothing-refused)
+  (guard-real-home 'tuatara.io::set-path-mode "change" #'first-one (file-system-refused "change the permissions of"))
   (guard-real-home 'tuatara.io::make-hard-link "change" #'first-one (file-system-refused "give another name to")))
 
 ;; ssh takes its settings, keys and known hosts from the home the password database names, never HOME: the

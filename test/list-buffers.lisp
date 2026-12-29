@@ -34,7 +34,10 @@ is filled again only when the jobs have changed.")
   (dolist (gone '("BUFFERS-QUIT" "JOBS-QUIT" "HELP-QUIT" "ORG-AGENDA-QUIT" "CALENDAR-EXIT" "RIMU-QUIT"
                   "BUFFERS-REFRESH" "JOBS-REFRESH" "FONT-LIST-REFRESH" "RIMU-REFRESH" "RIMU-TRASH-REFRESH"
                   "ORG-AGENDA-REFRESH"))
-    (false (tuatara.command:command-symbol gone) "~(~a~) is no command" gone)))
+    (false (tuatara.command:command-symbol gone) "~(~a~) is no command" gone))
+  ;; the list of fonts copies as git rewind does, so that w is left to move by words
+  (is eq 'tuatara.defaults::font-list-copy (list-key-binding 'font-list-mode "C-c w"))
+  (is eq nil (list-key-binding 'font-list-mode "w")))
 
 (defun binding-or-nil (mode keys)
   "What KEYS run in MODE's buffers, NIL when nothing."
@@ -181,8 +184,15 @@ is filled again only when the jobs have changed.")
       (tuatara.defaults::list-question "Copy" "file" '("a" "b") :the nil :where "in 2 directories" :after "to:")
     (is string= "Copy 2 files to:" question)
     (is string= "They are in 2 directories." details))
+  ;; where they are named by a directory whose name has a line end in it: one line
+  (is string= "They are in /a^Jy: b/."
+      (nth-value 1 (tuatara.defaults::list-question "Copy" "file" '("a" "b") :where (format nil "in /a~%y: b/"))))
   (is string= "Delete 2 entries" (tuatara.defaults::list-question "Delete" "entry" '("x" "z") :the nil))
-  (is string= "a" (tuatara.defaults::list-question nil "file" '("a") :the nil)))
+  (is string= "a" (tuatara.defaults::list-question nil "file" '("a") :the nil))
+  ;; a name that is no text is shown as it prints, its control characters written out like a text's
+  (is string= "Empty the register b" (tuatara.defaults::list-question "Empty" "register" '(#\b)))
+  (is string= "Empty the register ^A" (tuatara.defaults::list-question "Empty" "register" (list (code-char 1))))
+  (is string= "b, 4 and x" (tuatara.defaults::names-shown '(#\b 4 "x") :separator :words)))
 
 (define-test (list-buffers ask-list-question-passes-the-details)
   ;; the asker gets the question with its end, then the caller's arguments, and the details as :details
@@ -234,6 +244,24 @@ is filled again only when the jobs have changed.")
       (is = 20 (count-if (lambda (line) (search "/f" line))
                          (uiop:split-string (second asked) :separator '(#\Newline))))
       (true (search "and 4980 more" (second asked))))))
+
+;; A newline or a direction control in a name would make the files beside a question read as other files.
+(define-test (list-buffers names-in-a-question-hide-nothing)
+  (with-test-directory (dir)
+    (let ((paths (list (namestring (merge-pathnames "one" dir))
+                       (format nil "~atwo~%three~cfdp.exe" (namestring dir) (code-char #x202E))))
+          (asked nil))
+      (sb-int:encapsulate 'tuatara.command:yes-or-no-p* 'recorded
+                          (lambda (function prompt &key details)
+                            (declare (ignore function prompt))
+                            (setf asked details)
+                            nil))
+      (unwind-protect (tuatara.defaults::confirm-wipe paths)
+        (sb-int:unencapsulate 'tuatara.command:yes-or-no-p* 'recorded))
+      (true (search "two^Jthree<202E>fdp.exe" asked))
+      (false (find (code-char #x202E) asked))))
+  (is string= "a^Jb and c<202E>" (tuatara.defaults::names-shown (list (format nil "a~%b") (format nil "c~c" (code-char #x202E)))
+                                                            :separator :words)))
 
 (define-modal-test (list-buffers buffers-refreshed-with-marks)
   (dolist (b (copy-list tuatara.buffer:*buffers*))

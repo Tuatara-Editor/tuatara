@@ -9,6 +9,18 @@ refused, first in first out, on the text as the one before leaves it; the mode l
 the one running has got and counts those waiting, their text is painted, and M-x jobs-manager lists
 the jobs and drops those marked.")
 
+(define-test (jobs what-a-kind-means-at-exit)
+  ;; what each kind of job has done to it at a kill or an exit is in one list: asked about, stopped, waited for,
+  ;; waited for once stopped
+  (loop for (kind . expected) in '((:stop t t nil nil) (:quiet nil t nil nil) (:wait t nil t nil)
+                                   (:finish t t nil t))
+        for job = (tuatara.defaults::make-remote-write-job nil nil nil nil)
+        do (with-functions-replaced ((tuatara.runtime:job-at-exit (constantly kind)))
+             (is equal expected (loop for meaning in '(:asks :stops :waits :finishes)
+                                      collect (tuatara.runtime:job-at-exit-p job meaning))
+                 "~a" kind)))
+  (is equal '(:stop :quiet :wait :finish) (mapcar #'first tuatara.runtime::*kinds-at-exit*)))
+
 (defun waiting-spans (frontend)
   "The (START END) spans in :job-waiting of every frame FRONTEND painted."
   (loop for (spans) in (reverse (tuatara.frontend.fake::fake-face-history frontend))
@@ -143,6 +155,13 @@ the jobs and drops those marked.")
                                                                 :width 150
                                                                 :height 12)
                                                       "No jobs in the background")))))
+
+(define-test (jobs places-in-line-by-buffer)
+  ;; a waiting job's place is among those of its own buffer
+  (let* ((jobs (loop for buffer in '(:one :two :one :two :two)
+                     collect (tuatara.defaults::make-queued-job buffer "work" nil nil nil nil nil)))
+         (places (let ((tuatara.defaults::*job-queue* jobs)) (tuatara.defaults::queue-places))))
+    (is equal '(1 1 2 2 3) (mapcar (lambda (job) (gethash job places)) jobs))))
 
 (define-modal-test (jobs marked-waiting-job-keeps-its-place)
   ;; marking a waiting job draws its row again with its own place in line, not one counted on from the full draw

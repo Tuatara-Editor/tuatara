@@ -10,8 +10,7 @@
 Facility (ASDF) system definition at load time.")
 
 (defun version ()
-  "Return the Tuatara version as a string, for example \"0.90.1\".
-Complexity: O(1)."
+  "Return the Tuatara version as a string, for example \"0.90.1\"."
   *version*)
 
 (defvar *build* nil

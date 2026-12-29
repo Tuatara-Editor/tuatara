@@ -96,7 +96,7 @@ one whose changes meet others is kept, said so."
   (with-git-repository (top)
     (git-ask-stash "Drop stash: " top
                    (lambda (name hash)
-                     (when (yes-or-no-p* (format nil "Drop ~a?" name) :details "It cannot be undone.")
+                     (when (yes-or-no-p* (format nil "Drop ~a?" name) :details '(("It cannot be undone." . :warning)))
                        (git-run-on-stash "Dropping a stash" top (list "drop") name hash
                                          (format nil "Dropped ~a" name)))))))
 

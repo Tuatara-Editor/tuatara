@@ -105,26 +105,13 @@ stopped by that then tried again once memory is back."
       (if (plusp machine) (min wanted (floor machine 4)) wanted))))
 
 (define-record (parse-job (:constructor make-parse-job (rope old cancel host)) (:copier nil))
-  "One parse, run in its syntax's parse thread: of ROPE, from OLD (a copy of the
-tree before, edited to match ROPE, or NIL), until it finishes or CANCEL (a
-foreign flag) is set. RESULT is the new tree, or NIL; FINISHED is set when the
-parse is done; OBSOLETE when the text changed too much for its tree to be of
-use. HOST, the host where the parse was asked for, is woken when it finishes
-\(HOST-WAKE), unless NIL; STARTED and ENDED are when it began and ended, in
-internal time units. FAULT is the condition when the grammar's own code failed
-while reading; LIMIT is how many seconds the parse may take and BUDGET how many
-octets of memory (NIL: no limit), SLOW :SLOW when it took longer (or the program
-parsing was ended for it), :MEMORY when it took more and :SHORT when memory ran
-short, and was given up, or :REFUSED when tree-sitter refuses the language.
-REFRESH is set for a parse afresh of a text left alone (REFRESH-SYNTAX), which
-an edit stops. SETTINGS calls a function with the settings for starting a helper
-as they were where the parse was asked for (WITH-HELPER-SETTINGS), for the
-thread parsing."
+  "One parse, run in its syntax's parse thread, until it finishes or is stopped by
+its CANCEL flag: what it reads and may take, and once FINISHED, what came of it."
   (rope nil :read-only t :documentation "The text the job parses.")
-  (settings (with-helper-settings) :read-only t
+  (settings (helper-settings-carrier) :read-only t
             :documentation "The function that calls another with the settings for starting a helper as they were where
 PARSE-JOB's parse was asked for.")
-  (old nil :read-only t :documentation "The job's copy of the tree it starts from, or NIL.")
+  (old nil :read-only t :documentation "The job's copy of the tree it starts from, edited to match ROPE, or NIL.")
   (cancel (null-pointer) :type sb-sys:system-area-pointer :read-only t
           :documentation "The foreign flag that stops the job's parse.")
   (host nil :read-only t :documentation "The host the job wakes when it finishes, or NIL.")
@@ -423,7 +410,7 @@ the next is asked for; the editor carries on."
     (when host
       (tuatara.runtime:ignoring-errors-reported ("waking the editor after parsing ~a"
                                                  (tuatara.buffer:buffer-name (syntax-buffer syntax)))
-        (tuatara.runtime:host-wake host)))))
+        (tuatara.runtime:host-wake host (list (syntax-buffer syntax)))))))
 
 (defun end-parse-job (syntax job tree)
   "Record TREE, or NIL, as the result of the parse JOB of SYNTAX and mark the
@@ -517,7 +504,7 @@ waiting. True when handed over; NIL when no thread could be started."
       (unless (and worker (sb-thread:thread-alive-p worker))
         (setf (syntax-worker syntax)
               (tuatara.runtime:ignoring-errors-reported ("starting a parse thread")
-                (tuatara.runtime:make-guarded-thread #'parse-thread-loop :name "tuatara parse"
+                (tuatara.runtime:make-guarded-thread #'parse-thread-loop :name "tuatara parse" :kept t
                                                      :arguments (list syntax))))))
     (when (syntax-worker syntax)
       (setf (syntax-next syntax) job)

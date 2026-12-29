@@ -360,10 +360,10 @@ file sets them."
                (is = (length (format nil "first line~%the foo and the bar~%")) (tuatara.buffer:buffer-point buffer))))
            ;; M-r: literal text, the prompt saying so, and back to a regular expression
            (let ((f (run-keys '("C-x n g" :wait "f . o SPC a l" :wait) :width 100 :height 20)))
-             (true (fake-frame-showing* f "Regex search formatted files [1 file not searched; 2 left out]:"))
+             (true (fake-frame-showing* f "Regex search formatted files [1 file not searched whole; 2 left out]:"))
              (true (fake-frame-showing* f "foo alone")))
            (let ((f (run-keys '("C-x n g" :wait "M-r" :wait "f . o SPC a l" :wait) :width 100 :height 20)))
-             (true (fake-frame-showing* f "Literal search formatted files [1 file not searched; 2 left out]:"))
+             (true (fake-frame-showing* f "Literal search formatted files [1 file not searched whole; 2 left out]:"))
              (false (fake-frame-showing* f "foo alone")))
            (multiple-value-bind (f editor)
                (run-keys '("C-x n g" :wait "M-r f o o SPC a l" :wait "RET") :width 100 :height 20)
@@ -695,10 +695,19 @@ file sets them."
              ;; a directory under it: its files, their paths from there
              (is equal '("20260101T100000--newer-note__sketch.txt")
                  (mapcar #'car (tuatara.defaults::indexed-files (merge-pathnames "sub/" dir))))
-             (multiple-value-bind (files gathering) (tuatara.defaults::list-formatted-files (namestring dir))
+             (let ((gathering (tuatara.defaults::list-formatted-files (namestring dir))))
+               (true (tuatara.defaults::wait-for-gathering gathering 5))
                (is equal '("sub/20260101T100000--newer-note__sketch.txt" "20250101T100000--older-note__project.org")
-                   (mapcar #'car files))
-               (false gathering))
+                   (mapcar #'car (tuatara.defaults::take-gathered gathering))))
+             ;; what is made of each file is made away from the editor's thread
+             (let* ((threads '())
+                    (gathering (tuatara.defaults::list-formatted-files
+                                (namestring dir)
+                                :keep (lambda (relative) (declare (ignore relative))
+                                        (push sb-thread:*current-thread* threads)))))
+               (true (tuatara.defaults::wait-for-gathering gathering 5))
+               (is = 2 (length threads))
+               (false (member sb-thread:*current-thread* threads)))
              ;; SPC d f and SPC d g answer at once from it, nothing read while they ask
              (multiple-value-bind (f editor) (run-keys "SPC d f o l d e r RET" :width 100 :height 20)
                (false (tuatara.frontend.fake:fake-frame-showing f "(listing"))
@@ -1838,7 +1847,7 @@ file sets them."
           (dolist (thing (tuatara.defaults::take-gathered gathering))
             (when (and (consp thing) (eq (first thing) :left-out)) (push (rest thing) rows)))
           (is equal '(4 1 1 0 2) (tuatara.defaults::left-out-under rows "") "rows of a reading"))
-        (is string= "2 files not searched; 8 left out" (tuatara.defaults::found-lines-note 3 2000 2 nil '(4 1 1 0 2)))
+        (is string= "2 files not searched whole; 8 left out" (tuatara.defaults::found-lines-note 3 2000 2 nil '(4 1 1 0 2)))
         (is string= "8 left out, files or directories: 4 hidden, 1 backup, 1 symbolic link, 2 as .gitignore files say"
             (tuatara.defaults::found-lines-cut 3 2000 t 0 '(4 1 1 0 2)))
         (false (tuatara.defaults::found-lines-cut 3 2000 t 0 '(0 0 0 0 0)))))))
@@ -1892,7 +1901,7 @@ file sets them."
   (let ((wakes 0)
         (release (sb-thread:make-semaphore)))
     (with-functions-replaced ((tuatara.command:wake-editor (lambda (editor) (declare (ignore editor)) (incf wakes))))
-      (let* ((tuatara.command:*editor* :an-editor)
+      (let* ((tuatara.command:*editor* (tuatara.command:make-editor (tuatara.frontend.fake:make-fake-frontend)))
              (gathering (tuatara.defaults::start-gathering "tuatara test soon after"
                                                            (lambda (give cancel)
                                                              (declare (ignore cancel))

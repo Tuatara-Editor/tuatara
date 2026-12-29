@@ -55,14 +55,20 @@ marker line of a conflict left in it: no <<<<<<<, ||||||| or >>>>>>> line,
 alone or with a name after, in any number. A ======= line alone is no marker
 \(a heading underlined in a text is one) and counts only where another kind
 is in the file, which is then not resolved all the same. Changes not saved in
-its buffer do not count."
-  (let ((octets (ignoring-errors-reported ("reading ~a" path) (tuatara.io:file-octets path))))
-    (and octets
-         (conflict-map-markers (tuatara.text:octets->rope (coerce octets 'tuatara.text:octets))
-                               (lambda (kind at)
-                                 (declare (ignore at))
-                                 (unless (char= kind #\=) (return-from merge-resolved-p nil))))
-         t)))
+its buffer do not count. A file that cannot be read, or is larger than
+*DIFFERENCES-LIMIT*, past which no merge is made either, counts as not resolved:
+NIL and why, words."
+  (handling-errors-reported ("reading ~a" path)
+      (progn
+        (conflict-map-markers
+         (tuatara.text:octets->rope (coerce (tuatara.io:file-octets path :limit *differences-limit*)
+                                            'tuatara.text:octets))
+         (lambda (kind at)
+           (declare (ignore at))
+           (unless (char= kind #\=) (return-from merge-resolved-p nil))))
+        t)
+    (error (e) (values nil (format nil "~a could not be looked through for conflicts: ~a"
+                                   (abbreviated-path path) (tuatara.runtime:failure-words e :said t))))))
 
 (defmethod tuatara.runtime:job-take-in ((job merge-job))
   "Put the merge in the buffer, its conflicts marked, and say how many there
@@ -93,7 +99,8 @@ visiting MERGED, its conflicts marked and left to resolve; saving it writes
 MERGED. The editor, or the client of one running in the background, ends
 with the code 0 when the file MERGED, as saved on disk, which is what git
 reads, has no conflict marker line left in it (<<<<<<<, ||||||| or >>>>>>>),
-else 1. A buffer that is read only (a file of evidence) is left as
+else 1, and the client says why when the file could not be read or is larger
+than *DIFFERENCES-LIMIT*. A buffer that is read only (a file of evidence) is left as
 it is, and that is said."
   (let ((buffer (buffer-visiting merged)))
     (cond ((null buffer) (message "~a could not be opened: nothing merged" (abbreviated-path merged)))
@@ -109,5 +116,8 @@ it is, and that is said."
                       (three-way-merge (merge-job-local job) (merge-job-base job) (merge-job-remote job)
                                        :cancel (tuatara.runtime:job-cancel job))))
               :name "tuatara merge"))))
-    (push (lambda (client) (setf (client-exit-code client) (if (merge-resolved-p merged) 0 1)))
+    (push (lambda (client)
+            (multiple-value-bind (resolved why) (merge-resolved-p merged)
+              (setf (client-exit-code client) (if resolved 0 1))
+              (when why (setf (client-exit-words client) why))))
           (client-endings (current-client)))))

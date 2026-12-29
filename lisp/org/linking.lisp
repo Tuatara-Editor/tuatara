@@ -300,6 +300,31 @@ or stop LaTeX: \\% and the like are those characters written as text."
     (cond ((not (zerop depth)) "a label whose braces do not pair would end the link early")
           (bare (format nil "a label with ~a, not written \\~a, breaks the LaTeX" bare bare)))))
 
+(defun org-change-link (parse link mode)
+  "Ask for the address and the label of LINK, a link in brackets of PARSE (an
+ORG-PARSE), as they are to begin with, and write it so; MODE, the buffer's, says
+what label it cannot have (MODE-LINK-LABEL-PROBLEM)."
+  (multiple-value-bind (answer parse places)
+      (org-ask-keeping-places
+       parse (list (cons (org-node-begin link) (org-node-written-end link)))
+       (lambda ()
+         (let ((target (read-string "Link: " :initial (org-property link :raw-link)))
+               (old-label (if (org-node-contents-begin link)
+                              (subseq (org-parse-text parse) (org-node-contents-begin link)
+                                      (org-node-contents-end link))
+                              "")))
+           (list target (read-string "Label: " :initial old-label :select-initial t)))))
+    (destructuring-bind (target label) answer
+      (let* ((begin (first places))
+             (link (and begin (org-node-of-type-at (org-parse-tree parse) begin 'link :titles t)))
+             (problem (mode-link-label-problem mode label))
+             (written (org-link-text target label)))
+        (cond (problem (message "Link not changed: ~a" problem))
+              ((not (and link (= (org-node-begin link) begin) (eq (org-property link :format) 'bracket)))
+               (refuse "The link is no longer there: not changed"))
+              (t (org-replace-chars parse begin (org-node-written-end link) written
+                                    :point (+ begin (length written)))))))))
+
 (define-command insert-link ()
   "Insert a link (\\`C-c C-l' in Org, Markdown and LaTeX files), written as
 the file's mode writes links: [[LINK][LABEL]] in Org, [LABEL](LINK) in
@@ -321,26 +346,7 @@ label offered. With \\[universal-argument], a link to a file."
                               (list link parse))))))
     (if on-link
         (destructuring-bind (link parse) on-link
-          (multiple-value-bind (answer parse places)
-              (org-ask-keeping-places
-               parse (list (cons (org-node-begin link) (org-node-written-end link)))
-               (lambda ()
-                 (let ((target (read-string "Link: " :initial (org-property link :raw-link)))
-                       (old-label (if (org-node-contents-begin link)
-                                      (subseq (org-parse-text parse) (org-node-contents-begin link)
-                                              (org-node-contents-end link))
-                                      "")))
-                   (list target (read-string "Label: " :initial old-label :select-initial t)))))
-            (destructuring-bind (target label) answer
-              (let* ((begin (first places))
-                     (link (and begin (org-node-of-type-at (org-parse-tree parse) begin 'link :titles t)))
-                     (problem (mode-link-label-problem mode label))
-                     (written (org-link-text target label)))
-                (cond (problem (message "Link not changed: ~a" problem))
-                      ((not (and link (= (org-node-begin link) begin) (eq (org-property link :format) 'bracket)))
-                       (refuse "The link is no longer there: not changed"))
-                      (t (org-replace-chars parse begin (org-node-written-end link) written
-                                            :point (+ begin (length written)))))))))
+          (org-change-link parse link mode))
         (let ((region (selected-region buffer)))
           (multiple-value-bind (target suggested)
               (if (prefix-argument) (values (read-file-link buffer) nil) (read-link-target buffer))

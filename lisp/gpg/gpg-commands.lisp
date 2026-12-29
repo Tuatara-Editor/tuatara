@@ -54,11 +54,9 @@ verifying the selection."
   :doing (gpg-job-words job)
   :description (format nil "gpg: ~a" (gpg-job-words job))
   :verb (gpg-job-verb job)
-  :left-words (gpg-job-left job))
-
-(defmethod tuatara.runtime:job-at-exit ((job gpg-job))
-  "Stop work that only shows something without asking; ask before stopping any other."
-  (if (gpg-job-quiet job) :quiet :stop))
+  :left-words (gpg-job-left job)
+  ;; work that only shows something is stopped without asking
+  :at-exit (if (gpg-job-quiet job) :quiet :stop))
 
 (defun stop-gpg-looks ()
   "Keyboard-quit function: stop gpg's work for the current buffer that only
@@ -108,33 +106,38 @@ be lent."
   (:documentation "Signalled to leave the file gpg was writing to as it was
 \(GPG-RUN-TO-FILE), what gpg gave being no file to keep."))
 
-(defun gpg-run-to-file (target keep private arguments &rest keys)
+(defun gpg-run-to-file (target keep private arguments &rest keys &key origin cancel &allow-other-keys)
   "Run gpg as GPG-RUN-EXPECTING does with ARGUMENTS and KEYS, what it writes
 going a block at a time into a new file beside TARGET, never whole in memory;
 that file is renamed over TARGET (TUATARA.IO:REPLACE-FILE, for you alone with
 PRIVATE) when KEEP, a function of gpg's status lines, whether it ended well
 and the octets it wrote, says to keep it, else taken away, TARGET left as
-it was. That is the last thing done, once all is written and on disk: a stop
-that comes any time before leaves TARGET as it was, STOPPED then the last status
-line. GPG-RUN's four values, the first how many octets gpg wrote."
-  (let ((results '()) (cancel (getf keys :cancel)))
-    (handler-case
-        (tuatara.io:replace-file target
-                                 (lambda (fd)
-                                   (setf results (multiple-value-list
-                                                  (apply #'gpg-run-expecting arguments :output-fd fd keys)))
-                                   (destructuring-bind (count statuses ok &rest more) results
-                                     (declare (ignore more))
-                                     (unless (funcall keep statuses ok count)
-                                       (error 'gpg-output-not-kept))
-                                     ;; the disk may take long: a stop meanwhile still counts
-                                     (tuatara.io:flush-fd fd target)
-                                     (when (and cancel (car cancel))
-                                       (setf (second results) (append statuses (list "STOPPED"))
-                                             (third results) nil)
-                                       (error 'gpg-output-not-kept))))
-                                 :private private)
-      (gpg-output-not-kept () nil))
+it was. ORIGIN, the file it is made from when that is untrusted
+\(SOURCE-UNTRUSTED-P), else NIL, has the new file marked as come from outside,
+or remembered where files carry no marks, before it has its name
+\(CALL-KEEPING-UNTRUSTED). The renaming comes once all is written and on disk: a
+stop that comes any time before leaves TARGET as it was, STOPPED then the last
+status line.
+GPG-RUN's four values, the first how many octets gpg wrote."
+  (let ((results '()) (keys (alexandria:remove-from-plist keys :origin)))
+    (labels ((contents (fd)
+               (setf results (multiple-value-list (apply #'gpg-run-expecting arguments :output-fd fd keys)))
+               (destructuring-bind (count statuses ok &rest more) results
+                 (declare (ignore more))
+                 (unless (funcall keep statuses ok count)
+                   (error 'gpg-output-not-kept))
+                 ;; the disk may take long: a stop meanwhile still counts
+                 (tuatara.io:flush-fd fd target)
+                 (when (and cancel (car cancel))
+                   (setf (second results) (append statuses (list "STOPPED"))
+                         (third results) nil)
+                   (error 'gpg-output-not-kept))))
+             (put (&optional naming)
+               (tuatara.io:replace-file target #'contents :private private :naming naming)))
+      (handler-case (if origin
+                        (call-keeping-untrusted origin target #'put :origin origin)
+                        (put))
+        (gpg-output-not-kept () nil)))
     (values-list results)))
 
 (defun run-gpg-work (words arguments then &key input-path input passphrase second-path (asker (gpg-asker))
@@ -145,9 +148,9 @@ FILE), its input the file at INPUT-PATH or the octets INPUT, or what INPUT, a
 function of no arguments called on the thread of the work, gives; a detached
 signature at SECOND-PATH given as its second input; THEN called with what it
 gave (its output, status lines, whether it ended well and what it said). With
-OUTPUT-TO, a list of a path, a function and PRIVATE as GPG-RUN-TO-FILE takes its
-first three arguments, what gpg writes goes into that file, and the output given
-THEN is how many octets it wrote. EXPECTING, when given, is the kind of message
+OUTPUT-TO, a list of a path, a function, PRIVATE and ORIGIN as GPG-RUN-TO-FILE
+takes them, what gpg writes goes into that file, and the output given THEN is how
+many octets it wrote. EXPECTING, when given, is the kind of message
 that is to be all there is, as GPG-RUN-EXPECTING takes it, and VOUCHED, a hash
 table given again for the next of several files, spares listing a key again. READ-WHOLE is called
 as GPG-RUN calls it, and CHECK, a function of no arguments that may refuse the
@@ -169,13 +172,13 @@ had for it."
                                 (when (functionp input) (setf input (funcall input)))
                                 ;; the files read by gpg's pipes a block at a time, never whole in memory
                                 (if output-to
-                                    (apply #'gpg-run-to-file
-                                           (append output-to (list arguments :expecting expecting :input input
-                                                                             :input-path (and (null input) input-path)
-                                                                             :passphrase passphrase :cancel cancel
-                                                                             :second-path second-path :asker asker
-                                                                             :read-whole read-whole
-                                                                             :vouched vouched)))
+                                    (destructuring-bind (target keep private origin) output-to
+                                      (gpg-run-to-file target keep private arguments
+                                                       :origin origin :expecting expecting
+                                                       :input input :input-path (and (null input) input-path)
+                                                       :passphrase passphrase :cancel cancel
+                                                       :second-path second-path :asker asker
+                                                       :read-whole read-whole :vouched vouched))
                                     (gpg-run-expecting arguments :expecting expecting
                                                        :input input :input-path (and (null input) input-path)
                                                        :passphrase passphrase :cancel cancel
@@ -275,14 +278,14 @@ through a link; and show it in the lists of its directory."
   "True when nothing is at PATH, or you say to write over what is."
   (or (null (tuatara.io:path-stamp path :follow nil))
       (yes-or-no-p* (format nil "Write over ~a?" (tuatara.io:native-file-name path))
-                    :details (format nil "~a exists." (abbreviated-path path)))))
+                    :details (list (format nil "~a exists." (abbreviated-path path))))))
 
 (defun confirm-decrypting-to-disk (what &optional details)
   "True when, asked, you say to decrypt WHAT (words naming a file, or files) to
 disk, where its text can then be read; DETAILS, when given, are shown before
 what the answer does."
   (yes-or-no-p* (format nil "Decrypt ~a to disk?" what)
-                :details (format nil "~@[~a~%~%~]Its text is then on disk, where it can be read." details)))
+                :details (details-lines details (and details "") "Its text is then on disk, where it can be read.")))
 
 (defun gpg-stripped-name (path endings)
   "PATH without the first of ENDINGS it ends in (.gpg), or NIL."
@@ -322,8 +325,7 @@ when given, is what gpg is given in place of the file (RUN-GPG-WORK)."
       (run-gpg-work (format nil "~aing ~a" verb name) arguments
                     (lambda (count statuses ok words)
                       (if (keep-p statuses ok count)
-                          (progn (keeping-untrusted (path target))
-                                 (paths-changed (list target))
+                          (progn (paths-changed (list target))
                                  ;; asked to stop once this was made: nothing follows it, no file wiped
                                  (let ((stopped (and then tuatara.runtime:*job-taken-in*
                                                      (car (tuatara.runtime:job-cancel
@@ -342,7 +344,7 @@ when given, is what gpg is given in place of the file (RUN-GPG-WORK)."
                                (setf left (tuatara.io:cut-short-writes (tuatara.io:parent-path target)))))
                     :read-whole (lambda (stamp) (setf read stamp))
                     :expecting (and decrypting :encrypted)
-                    :output-to (list target #'keep-p private)))))
+                    :output-to (list target #'keep-p private (and (source-untrusted-p path) path))))))
 
 (defun encrypt-file-to (path encryption &key then after (passphrase nil passphrase-p))
   "Encrypt the file at PATH as ENCRYPTION says (:KEYS, :SYMMETRIC, and the keys'
@@ -412,7 +414,7 @@ only after it, asked again, opens what was made."
            (multiple-value-bind (passphrase wipe check)
                (gpg-encryption-answers what encryption
                                        (lambda ()
-                                         (wipe-original-question "the originals once encrypted" paths
+                                         (ask-wipe-original "the originals once encrypted" paths
                                                                  encryption)))
              (gpg-files-in-turn
               paths
@@ -530,6 +532,101 @@ is refused (REFUSE-CUT-LINES)."
                              (lambda () (call-with-file-text path (tuatara.io:path-stamp path) #'refuse-cut-lines)))
                  :input (and without-blanks (lambda () (file-without-line-end-blanks path))))))
 
+(defun sign-file-detached (path then &key key sha256)
+  "Make a detached signature of the file at PATH in a new file beside it, PATH.sig,
+in the background, check it as gpg checks any, and call THEN on the editor's
+thread: with the signature's path and what gpg says of it in words; or with NIL
+and the words saying why there is none. THEN is called once, whatever happens, when
+you give up the passphrase, when that cannot be asked for, or when you stop the job.
+
+KEY names the key to sign with (SETTLE-SIGNING-KEY): best its fingerprint, else its
+ID, or a user ID, all of it, its address or its name. It is settled before anything
+is signed: a name that fits no key of yours, or more than one, signs nothing, and so
+does a part of a name. The key signs by the signing subkey gpg chooses, the newest.
+To sign with one subkey, give its fingerprint, with or without gpg's ! at its end;
+the primary key's with ! has the primary key itself sign. NIL is gpg's own choice
+for you, your default key. The passphrase is asked for as \\[gpg-sign-file] asks for
+it.
+
+Nothing is written over: with a file of that name there, nothing is signed. The
+signature of a file from outside is marked as come from outside too. The
+signature is told as made only when it was read back from the disk and found good,
+of the file at PATH, the only one in its file, and by KEY or a subkey of it; else
+its file is deleted. With SHA256, the sum in hex of what is to be signed
+\(SUMS-REPORT-SHA256), a file that holds anything else is not signed: the sum is
+taken of the octets gpg is given. A signature shows that the file is the one signed,
+and not when: the time in it is this computer's."
+  (let ((name (tuatara.io:native-file-name path)) (told nil) (passphrase nil) (asker nil))
+    (flet ((tell (signature words)
+             (unless (shiftf told t) (funcall then signature words))))
+      (let ((trouble (handling-errors-reported ("asking for the passphrase to sign ~a" path)
+                         (progn (setf passphrase (gpg-own-passphrase (format nil "signing ~a" name) :fresh t)
+                                      asker (gpg-asker))
+                                nil)
+                       (quit () "the passphrase was not given")
+                       (error (condition)
+                         (wipe-string passphrase)
+                         (format nil "the passphrase could not be asked for: ~a"
+                                 (tuatara.runtime:failure-words condition :said t))))))
+        (if trouble
+            (tell nil trouble)
+            (gpg-in-background (format nil "signing ~a" name)
+                               (lambda (cancel)
+                                 (unwind-protect
+                                      (handler-case (make-detached-signature path key sha256 passphrase asker cancel)
+                                        ((or tuatara.io:file-system-error tuatara.runtime:refusal) (condition)
+                                          (values nil (tuatara.runtime:failure-words condition :said t))))
+                                   (wipe-string passphrase)))
+                               #'tell
+                               :asker asker :left "nothing signed"
+                               :finished-p (lambda (signature words) (declare (ignore words)) signature)
+                               :after (lambda (done)
+                                        (declare (ignore done))
+                                        (wipe-string passphrase)
+                                        (tell nil "the signing was stopped or failed"))))))))
+
+(defun make-detached-signature (path key sha256 passphrase asker cancel)
+  "Do what SIGN-FILE-DETACHED says, on the thread of its job, PASSPHRASE, ASKER and
+CANCEL as GPG-RUN takes them. Two values, as its THEN takes them."
+  (let ((target (signature-name path (first *signature-kinds*))) (read nil) (kept nil))
+    (when (tuatara.io:path-stamp target :follow nil) (refuse "~a is there already" target))
+    (multiple-value-bind (given allowed) (and key (settle-signing-key key cancel))
+      (multiple-value-bind (octets statuses ok said)
+          (gpg-run (append '("--detach-sign") (and given (list "--local-user" given)) '("--output" "-"))
+                   :input-path path :passphrase passphrase :cancel cancel :asker asker
+                   :sum-read t :read-whole (lambda (stamp sum) (declare (ignore stamp)) (setf read sum)))
+        ;; SIG_CREATED's sixth field is the fingerprint of the key that signed
+        (let ((signer (sixth (tuatara.text:split-words (or (gpg-status-rest statuses "SIG_CREATED") "")
+                                                       '(#\Space)))))
+          (cond ((not (and ok signer (plusp (length octets)))) (values nil (gpg-failure-words statuses said)))
+                ((null read) (values nil (format nil "~a changed while it was signed" path)))
+                ((and sha256 (string-not-equal sha256 read))
+                 (values nil (format nil "~a is not what was to be signed: its SHA-256 is ~a, not ~a"
+                                     path read sha256)))
+                ((and key (not (member signer allowed :test #'string-equal)))
+                 (values nil (format nil "gpg signed with another key, ~a, than the one asked for" signer)))
+                (t (keeping-untrusted (path target)
+                     (tuatara.io:write-new-file target octets :sync t))
+                   (unwind-protect
+                        (multiple-value-bind (words good) (detached-signature-words path target signer cancel)
+                          (setf kept good)
+                          (if good (values target words) (values nil words)))
+                     (unless kept (tuatara.io:remove-file-if-there target))))))))))
+
+(defun detached-signature-words (path signature signer cancel)
+  "What gpg says of the detached signature in the file SIGNATURE of the file at PATH,
+in words, and true when it is good, the only one, and made by the key whose
+fingerprint is SIGNER."
+  (multiple-value-bind (output statuses ok said)
+      (gpg-run-expecting (list "--verify" "--" :second-input "-")
+                         :expecting :signature :input-path path :second-path signature :cancel cancel)
+    (declare (ignore output))
+    (let ((signatures (gpg-signatures statuses)))
+      (values (signature-words statuses said ok)
+              (and (member (signature-state statuses ok) '(:good :named :trusted))
+                   (null (rest signatures))
+                   (equal signer (getf (first signatures) :fingerprint)))))))
+
 (defun file-without-line-end-blanks (path)
   "The text of the file at PATH to clear-sign, without the blanks its lines end
 in (WITHOUT-LINE-END-BLANKS), as octets. Refused when it cannot be read, is too
@@ -564,9 +661,11 @@ which and what to do instead (UNSIGNED-LINE-WORDS)."
 for the text to be clear-signed; NIL for no. Keys typed before the question shows,
 while the text was looked at, do not answer it."
   (y-or-n-p* "Take away blanks at line ends?" :fresh t
-             :details (format nil "gpg does not sign the blanks a line ends in, and ~a has some. Yes signs the text ~
-                                   without them.~%~%In a mail, the line \"-- \" above your name is known by its blank."
-                              what)))
+             :details (list (format nil "gpg does not sign the blanks a line ends in, and ~a has some. Yes signs the ~
+                                         text without them."
+                                    what)
+                            ""
+                            "In a mail, the line \"-- \" above your name is known by its blank.")))
 
 (define-command gpg-sign-file (:cursors :once)
   "Sign the file shown (in a list of a directory, the files marked, or the one
@@ -588,7 +687,8 @@ clear-signed, as gpg would cut the line."
                                                 (call-with-file-text path (tuatara.io:path-stamp path)
                                                                      #'line-end-blanks-p))
                                               paths))
-                             (lambda (blanks) (sign-files-asking paths what kind blanks))
+                             (lambda (blanks)
+                               (undone-said ("Not signed: ~a" what) (sign-files-asking paths what kind blanks)))
                              :asker :agent)
           (sign-files-asking paths what kind '())))))
 
@@ -602,8 +702,8 @@ leaving them out; whether to write over files; and the passphrase."
          (detached (and blanks (not taken)
                         (y-or-n-p* "Make a detached signature (FILE.sig) instead?" :fresh t
                                    :details
-                                   (format nil "For ~a: it covers the blanks too, and leaves the file as it is."
-                                           names)))))
+                                   (list (format nil "For ~a: it covers the blanks too, and leaves the file as it is."
+                                                 names))))))
     (flet ((blank-p (path) (member path blanks :test #'string=)))
       (flet ((kind-of (path) (if (and detached (blank-p path)) (first *signature-kinds*) kind)))
         (when (and blanks (not taken) (not detached))
@@ -665,10 +765,11 @@ window, and nothing a signer chose, then hides those."
 it: what would hide or end it is written out or replaced (ESCAPE-CONTROLS), and
 a long one cut, by its width and by how many characters it has."
   (let* ((most 60)
+         (name (tuatara.runtime:secrets-hidden name))
          ;; letters that take no width would never fill it
          (name (if (> (length name) (* 2 most)) (format nil "~a…" (subseq name 0 (* 2 most))) name))
          (plain (substitute-if #\' (lambda (char) (find char "\"“”„‟«»″＂ʺ˝")) (tuatara.display:escape-controls name))))
-    (format nil "\"~a\"" (tuatara.display:shorten-string plain most))))
+    (format nil "\"~a\"" (tuatara.display:shorten-told plain most))))
 
 (defun signature-words (statuses said ok)
   "What gpg's STATUSES of a verification say, in words, of every signature in
@@ -786,7 +887,7 @@ between them, by how many keys, and the names of those that are not good."
 message says how many are good, after how many are not, are not checked, are not
 all signed or are by keys not trusted, which it names (VERIFIED-COUNT-WORDS); the
 words of each are listed in a help buffer unless all are :TRUSTED."
-  (flet ((name (path) (tuatara.display:shorten-string (tuatara.io:native-file-name path) 60)))
+  (flet ((name (path) (tuatara.display:shorten-told (tuatara.io:native-file-name path) 60)))
     (let ((states (loop for path in paths
                         for entry = (find path found :key #'first :test #'string=)
                         collect (cons (name path) (if entry (third entry) :unchecked)))))
@@ -1230,7 +1331,9 @@ that is said first, and which lines the decrypted text now takes: the rest was
 never part of it. When the decrypted text does not end its last line and more
 follows, a line end is put in between, and that is said. The buffer's text is then kept from the
 disk as an encrypted file's is (no auto-save, no clipboard but on request), and a
-save asks before writing the decrypted text to the file unencrypted."
+save asks before writing the decrypted text to the file unencrypted. In a client
+closed before gpg is done, with nobody to take its buffers up, the block stays
+encrypted."
   (let ((buffer (current-buffer)))
     (check-writable buffer)
     (armoured-block-then
@@ -1245,19 +1348,24 @@ save asks before writing the decrypted text to the file unencrypted."
                            (lambda (output statuses ok said)
                              ;; wiped however the replacement ends, refused for a buffer made read only too
                              (unwind-protect
-                                  (if (gpg-decrypted-p statuses ok)
-                                      ;; kept from the disk before the decrypted text goes in
-                                      (let* ((line-end (line-end-wanted-p rope start end output))
-                                             (place (decrypted-place-words more line output line-end)))
-                                        (when (replace-region-when-unchanged
-                                               buffer start end version output "Decrypting"
-                                               :before (lambda () (keep-from-disk buffer))
-                                               :line-end line-end)
-                                          (message "~@[~a. ~]Decrypted in place~@[, ~a~]: not auto-saved, and a save ~
-                                                    asks before writing it unencrypted~@[. ~a~]"
-                                                   (decrypted-warning statuses ok (beside-troubles more)) place
-                                                   (decrypted-words statuses said ok))))
-                                      (message "Not decrypted: ~a" (gpg-failure-words statuses said)))
+                                  (cond ((not (gpg-decrypted-p statuses ok))
+                                         (message "Not decrypted: ~a" (gpg-failure-words statuses said)))
+                                        ;; the text would stand decrypted with nobody to read it or to close it
+                                        ((work-unseen-p)
+                                         (message "Not decrypted: the client that asked has closed; the block in ~a ~
+                                                   stays encrypted" (tuatara.buffer:buffer-name buffer)))
+                                        (t
+                                          ;; kept from the disk before the decrypted text goes in
+                                          (let* ((line-end (line-end-wanted-p rope start end output))
+                                                 (place (decrypted-place-words more line output line-end)))
+                                            (when (replace-region-when-unchanged
+                                                   buffer start end version output "Decrypting"
+                                                   :before (lambda () (keep-from-disk buffer))
+                                                   :line-end line-end)
+                                              (message "~@[~a. ~]Decrypted in place~@[, ~a~]: not auto-saved, and a ~
+                                                        save asks before writing it unencrypted~@[. ~a~]"
+                                                       (decrypted-warning statuses ok (beside-troubles more)) place
+                                                       (decrypted-words statuses said ok))))))
                                (fill output 0)))
                            :input cipher :expecting :encrypted
                            :passphrase (gpg-message-passphrase cipher "the block"))))))))
@@ -1280,10 +1388,11 @@ line of more than 19,993 octets is refused, as gpg would cut the line."
                                  (unwind-protect (line-end-blanks-p (tuatara.text:make-rope octets))
                                    (fill octets 0))))
                              (lambda (blanks)
-                               (if (or (null blanks) (take-away-blanks-p "the selection"))
-                                   (sign-region-text buffer start end version #'text blanks)
-                                   (message "Not signed: \\[gpg-sign-file] makes a detached signature of the file, ~
-                                             which covers the blanks")))
+                               (undone-said ("Not signed: the selection is as it was")
+                                 (if (or (null blanks) (take-away-blanks-p "the selection"))
+                                     (sign-region-text buffer start end version #'text blanks)
+                                     (message "Not signed: \\[gpg-sign-file] makes a detached signature of the ~
+                                               file, which covers the blanks"))))
                              :asker :agent))))))
 
 (defun sign-region-text (buffer start end version text blanks)
@@ -1428,7 +1537,7 @@ begins with the name of its own. Text changed meanwhile gets no answer."
              (t
               ;; the window of several shown makes another buffer the current one
               (let ((there (and (not (eq buffer (current-buffer)))
-                                (tuatara.display:shorten-string (tuatara.buffer:buffer-name buffer) 16))))
+                                (tuatara.display:shorten-told (tuatara.buffer:buffer-name buffer) 16))))
                 (when (rest checked)
                   (show-help (escape-key-marks
                               (format nil "Signatures checked~%~%~@[~a~%~%~]~:{Line ~d: ~a~%~}"
@@ -1654,9 +1763,8 @@ yours with its secret part, asked twice."
   (let ((keys (list-entries-of list ids)))
     (cond ((null keys) (message "No key on this line"))
           ((not (yes-or-no-p* (format nil "Delete ~d key~:p from your keyring?" (length keys))
-                              :details (format nil "~{~a~^~%~}"
-                                               (mapcar (lambda (k) (or (getf k :name) (getf k :id)))
-                                                       keys))))
+                              ;; whoever made a key chose its name
+                              :details (mapcar (lambda (k) (or (getf k :name) (getf k :id))) keys)))
            (message "Nothing deleted"))
           ((and (some (lambda (k) (getf k :secret)) keys)
                 (not (yes-or-no-p* "Delete your own keys too?"
@@ -1696,12 +1804,15 @@ not, in words."
         (incf deleted)))))
 
 (defun install-gpg-commands ()
-  "Bind the keys of the list of GnuPG keys; its keys have no mark for deletion.
+  "Bind the keys of the list of GnuPG keys; its keys have no mark for deletion,
+and so \\`d' and \\`x' do nothing there.
 Have \\[keyboard-quit] stop what gpg only looks at (STOP-GPG-LOOKS)."
   (pushnew 'stop-gpg-looks *keyboard-quit-functions*)
   (entry-list-keys 'gpg-keys-mode "the list of GnuPG keys (\\[gpg-keys-manager])")
-  (define-key (mode-keymap 'gpg-keys-mode) "d" :undefined)
+  (define-keys (mode-keymap 'gpg-keys-mode) '(("d" :undefined) ("x" :undefined)))
   ;; they take the keys of the list's lines, which no other list has
   (commands-for-mode 'gpg-keys-mode "the list of GnuPG keys (\\[gpg-keys-manager])" 'gpg-keys-export 'gpg-keys-insert)
-  (define-keys *gpg-keys-keymap* '(("i" gpg-keys-import) ("x" gpg-keys-export)
-                                   ("I" gpg-keys-insert) ("D" list-delete-marked))))
+  (define-keys *gpg-keys-keymap* '(("i" gpg-keys-import) ("e" gpg-keys-export)
+                                   ("I" gpg-keys-insert) ("D" list-delete-marked)
+                                   ("C-c i" gpg-keys-import) ("C-c e" gpg-keys-export)
+                                   ("C-c I" gpg-keys-insert))))

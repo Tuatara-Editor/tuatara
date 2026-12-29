@@ -154,24 +154,26 @@ so that words of the PDF are not broken at the line ends in it; NIL when they
 are there or cannot be asked."
   (let* ((row (export-language code))
          (path (cdr (assoc engine (latex-engines-found) :test #'string-equal)))
-         (found (and row (hyphenation-files-found (kpsewhich-for path) (list (fifth row))))))
+         (found (and row (hyphenation-files-found (kpsewhich-for path) (list (export-language-fact row :patterns))))))
     (when (and row (listp found) (null found))
       (format nil "TeX Live has no hyphenation patterns for ~a, so its words are not broken at line ends: ~
                    install ~a (tlmgr install ~:*~a, or your system's TeX Live language packages)"
-              (second row) (sixth row)))))
+              (export-language-fact row :name) (export-language-fact row :package)))))
 
 (defun latex-language-words ()
   "Which languages' hyphenation patterns are installed for the PDFs of Org and
 LaTeX, as M-x self-check says it; NIL when TeX Live cannot be asked."
   (let* ((engine (first (latex-engines-found)))
-         (rows (remove-duplicates *export-languages* :key #'fifth :test #'string= :from-end t))
-         (found (and engine (hyphenation-files-found (kpsewhich-for (cdr engine)) (mapcar #'fifth rows)))))
+         (patterns (remove-duplicates (mapcar (lambda (row) (export-language-fact row :patterns)) *export-languages*)
+                                      :test #'string= :from-end t))
+         (found (and engine (hyphenation-files-found (kpsewhich-for (cdr engine)) patterns))))
     (when (listp found)
       (flet ((names (present)
                (format nil "~{~a~^, ~}"
                        (loop for row in *export-languages*
-                             when (eq present (and (member (fifth row) found :test #'string=) t))
-                             collect (first row)))))
+                             when (eq present
+                                      (and (member (export-language-fact row :patterns) found :test #'string=) t))
+                             collect (export-language-fact row :code)))))
         (format nil "Hyphenation in PDFs by #+language: ~a~@[; patterns missing for ~a~]"
                 (names t) (let ((missing (names nil))) (and (plusp (length missing)) missing)))))))
 
@@ -237,12 +239,10 @@ what looks like a mark and hides nothing (ORG-EXPORT-TWIN-UNHIDDEN), or how many
 REDACTION-FINDINGS, the text as a rope and those in its setup files (LOOK-FOR-REDACTIONS); NIL when it found
 nothing."))
 
-(define-record (pdf-export (:include export-job)
-                          (:constructor make-pdf-export (buffer source kind then save rope enhanced))
-                          (:copier nil))
-  "A PDF being made of an Org note or a LaTeX file, a job
-(TUATARA.RUNTIME:JOB): what it was asked for, the LaTeX written, the programs
-run and what they said. Each slot says what it holds."
+(define-record (pdf-request (:include export-job) (:constructor nil) (:copier nil) (:predicate nil)
+                            (:conc-name pdf-export-))
+  "What a PDF of an Org note or a LaTeX file was asked for with, the part of a PDF-EXPORT that is
+settled before the job begins."
   (source nil :documentation "The file of the buffer PDF-EXPORT makes a PDF of.")
   (kind nil :documentation "The kind of the source, :ORG or :LATEX.")
   (then nil
@@ -254,6 +254,21 @@ desktop's program) or :LATEX-ONLY.")
 LaTeX file's is copied to the source once the save is done (EXPORT-PLACE). NIL otherwise.")
   (rope nil :documentation "The text of an Org buffer as it was when the export was asked for.")
   (enhanced nil :documentation "True for Tuatara's own improvements on Org's LaTeX.")
+  (part nil :documentation "The words for a part exported alone, as the subtree \"Findings\", or NIL.")
+  (origins nil :documentation "The line of the file each line of the text of a part comes from, a vector.")
+  (lines nil :documentation "The lines of the file, a vector, for what is said of them.")
+  (after nil :documentation "A function of the job called once the PDF is made and THEN done, or NIL.")
+  (engines '()
+           :documentation "The LaTeX programs found when PDF-EXPORT was asked for, as LATEX-ENGINES-FOUND gives
+them.")
+  (unconfined nil :documentation "True when you said the LaTeX programs of PDF-EXPORT may run without the sandbox."))
+
+(define-record (pdf-export (:include pdf-request)
+                          (:constructor make-pdf-export (buffer source kind then save rope enhanced))
+                          (:copier nil))
+  "A PDF being made of an Org note or a LaTeX file, a job
+(TUATARA.RUNTIME:JOB): what it was asked for (PDF-REQUEST), and here what it is doing, the LaTeX
+written, the programs run and what they said. Each slot says what it holds."
   (step "starting" :documentation "What PDF-EXPORT does now, in words.")
   (tex nil :documentation "The LaTeX file PDF-EXPORT writes.")
   (text nil :documentation "The Org text written as LaTeX.")
@@ -265,21 +280,13 @@ LaTeX file's is copied to the source once the save is done (EXPORT-PLACE). NIL o
   (missing '()
            :documentation "The characters no font here has, each (CHARACTER . LINE) by the LaTeX line it is first on.")
   (notes '() :documentation "What else to say of PDF-EXPORT.")
-  (part nil :documentation "The words for a part exported alone, as the subtree \"Findings\", or NIL.")
-  (origins nil :documentation "The line of the file each line of the text of a part comes from, a vector.")
-  (lines nil :documentation "The lines of the file, a vector, for what is said of them.")
   (trusted '() :documentation "The texts of the template and setup files that are your own.")
   (pictures '() :documentation "The files the pictures of PDF-EXPORT are drawn from (ORG-LATEX-PARTS).")
   (bibliographies '() :documentation "The bibliography files the note of PDF-EXPORT names (ORG-LATEX-PARTS).")
   (untrusted :unknown
              :documentation "Whether the file PDF-EXPORT makes a PDF of is untrusted (EXPORT-JOB-UNTRUSTED-P),
 :UNKNOWN until asked.")
-  (after nil :documentation "A function of the job called once the PDF is made and THEN done, or NIL.")
   (line-starts nil :documentation "Where each line of the text of PDF-EXPORT begins (TEXT-LINE-STARTS), once asked.")
-  (engines '()
-           :documentation "The LaTeX programs found when PDF-EXPORT was asked for, as LATEX-ENGINES-FOUND gives
-them.")
-  (unconfined nil :documentation "True when you said the LaTeX programs of PDF-EXPORT may run without the sandbox.")
   (untrusted-files '()
                    :documentation "The setup files and template the note of PDF-EXPORT took in from directories not
 trusted (ORG-LATEX-PARTS), by path."))
@@ -354,6 +361,17 @@ where TeX and the fonts are, and the date a PDF is said to be made.")
 and fonts from, as kpsewhich tells them; the last, TEXMFVAR, is where it keeps
 what it makes for itself.")
 
+(defparameter *tex-system-places*
+  '("/etc/texlive" "/etc/texmf" "/var/lib/texmf" "/etc/paperspecs" "/etc/papersize")
+  "What the TeX of a Linux distribution's own packages reads outside /usr: the
+directories of its settings (texmf.cnf, the maps of its fonts) and of the formats
+made as it is installed, without which none of its programs starts; and the sizes
+of paper by name, without which the PDF is not written (xdvipdfmx).")
+
+(defun tex-system-places ()
+  "Those of *TEX-SYSTEM-PLACES* that are here, shown read only to a TeX program shut in."
+  (remove-if-not #'tuatara.io:path-kind *tex-system-places*))
+
 (defvar *tex-trees* (make-hash-table :test 'equal :synchronized t)
   "The directories of TeX found for each LaTeX program (TEX-TREES), by its path and the home directory.")
 
@@ -370,10 +388,11 @@ them taken apart."
   "What the kpsewhich beside the LaTeX program at PATH says TeX's directories
 \(*TEX-TREE-VARIABLES*) are, one to a line, asked shut in by the sandbox, shown
 the program's own directory and the one two above it, where TeX Live keeps its
-settings, for ten seconds at most, and ended at once when the job asking is
-stopped. NIL when there is no kpsewhich there, no sandbox, or it failed. True as
-a second value when the answer is to be kept: not when the asking was stopped or
-ran out of time."
+settings, and those of the system's own TeX (TEX-SYSTEM-PLACES), for ten
+seconds at most, and ended at once when the job asking is stopped. NIL when
+there is no kpsewhich there, no sandbox, or it failed. True as a second value
+when the answer is to be kept: not when the asking was stopped or ran out of
+time."
   (let ((kpsewhich (tuatara.io:find-program (tuatara.io:path-join (tuatara.io:parent-path path) "kpsewhich"))))
     (if (null kpsewhich)
         (values nil t)
@@ -383,18 +402,20 @@ ran out of time."
               (tuatara.io:sandbox-run kpsewhich (list (format nil "-expand-var=~{$~a~^~%~}" *tex-tree-variables*))
                                       :seconds 10
                                       :cancel (tuatara.runtime:current-job-cancel)
-                                      :directories (remove-if-not #'tuatara.io:shown-place-p
-                                                                  (remove "" (list own root) :test #'string=))
+                                      :directories (append (remove-if-not #'tuatara.io:shown-place-p
+                                                                          (remove "" (list own root) :test #'string=))
+                                                           (tex-system-places))
                                       :environment (latex-sandbox-environment kpsewhich))
             (values (and (eq outcome :done) (tuatara.text:lenient-string output))
                     (member outcome '(:done :failed :unavailable))))))))
 
 (defun tex-trees (path)
   "The directories of TeX that the LaTeX program at PATH reads, as two values: a
-list of them, its own directory first; and the directory it keeps what it makes
-for itself in (TEXMFVAR), or NIL. As kpsewhich beside it tells them, asked
-once (TEX-SETTINGS-SAID) and kept; only the program's directory when there is
-no kpsewhich there, or no sandbox to ask it in. Directories under /usr, which a
+list of them, its own directory first, then those of the system's own TeX
+\(TEX-SYSTEM-PLACES, among which are files); and the directory it keeps what it
+makes for itself in (TEXMFVAR), or NIL. The others are as kpsewhich beside it
+tells them, asked once (TEX-SETTINGS-SAID) and kept; none of them when there is no
+kpsewhich there, or no sandbox to ask it in. Directories under /usr, which a
 program shut in sees already, are left out, and so are those not to be shown
 whole (TUATARA.IO:SHOWN-PLACE-P), which a setting may name."
   (let* ((own (string-right-trim "/" (tuatara.io:parent-path path)))
@@ -409,7 +430,8 @@ whole (TUATARA.IO:SHOWN-PLACE-P), which a setting may name."
                         (if kept (setf (gethash key *tex-trees*) found) found))))))
     (flet ((system-p (directory) (or (string= directory "/usr") (uiop:string-prefix-p "/usr/" directory)
                                      (not (tuatara.io:shown-place-p directory)))))
-      (values (remove-duplicates (cons own (remove-if #'system-p (first found))) :test #'string= :from-end t)
+      (values (remove-duplicates (cons own (append (tex-system-places) (remove-if #'system-p (first found))))
+                                 :test #'string= :from-end t)
               (let ((var (second found))) (and var (not (system-p var)) var))))))
 
 (defun tex-cache-overlay (var)
@@ -539,26 +561,35 @@ settings, read only; to write in, DIRECTORY alone, and TeX's own cache
               :writable (cons directory var-writable)
               :overlays overlays)))))
 
+(defun latex-places-unshown (job tex)
+  "Words saying which of the directories of TEX and of the file JOB exports no
+LaTeX program shut in is shown, and why (TUATARA.IO:PLACE-UNSHOWN-WORDS), a
+string each; NIL when both are shown."
+  (loop for dir in (remove-duplicates (list (tuatara.io:parent-path tex)
+                                            (tuatara.io:parent-path (pdf-export-source job)))
+                                      :test #'string=)
+        for words = (tuatara.io:place-unshown-words dir "TeX")
+        when words collect words))
+
 (defun latex-sandbox-places (job tex path directory)
   "What the LaTeX program at PATH, making a PDF of TEX for JOB in DIRECTORY,
 is shown, shut in, as a plist of SANDBOX-RUN's :DIRECTORIES, :WRITABLE and
 :OVERLAYS: what any TeX program is shown (TEX-PROGRAM-PLACES), and read only
 the directory of TEX and that of the file exported, each when it may be shown
-whole (TUATARA.IO:SHOWN-PLACE-P; else TEX alone). The files the note's pictures are drawn
-from (those an export draws in latex/pictures/ among them), the pictures
-your own template and setup files have TEX include from elsewhere
+whole (TUATARA.IO:SHOWN-PLACE-P); else TEX alone, and JOB's notes say why
+\(LATEX-PLACES-UNSHOWN). The files the note's pictures are drawn from (those an
+export draws in latex/pictures/ among them), the pictures your own template and
+setup files have TEX include from elsewhere
 \(LATEX-PICTURE-FILES), or a LaTeX file exported as it is when it stands in
 a trusted directory (EXPORT-TRUSTED-PATH-P), are shown too, each file
 alone, read only."
   (let ((places (tex-program-places path directory)))
-    (list :directories (append (let ((dirs (list (tuatara.io:parent-path tex)
-                                                 (tuatara.io:parent-path (pdf-export-source job)))))
-                                 (if (every #'tuatara.io:shown-place-p dirs)
-                                     dirs
-                                     (progn (dolist (dir dirs)
-                                              (let ((words (tuatara.io:place-unshown-words dir "TeX")))
-                                                (when words (tuatara.runtime:debug-report :export "~a" words))))
-                                            (list tex))))
+    (list :directories (append (let ((unshown (latex-places-unshown job tex)))
+                                 (dolist (words unshown) (pushnew words (pdf-export-notes job) :test #'string=))
+                                 (if unshown
+                                     (list tex)
+                                     (list (tuatara.io:parent-path tex)
+                                           (tuatara.io:parent-path (pdf-export-source job)))))
                                (pdf-export-pictures job)
                                (pdf-export-bibliographies job)
                                (latex-picture-files tex (if (eq (pdf-export-kind job) :latex)
@@ -716,10 +747,9 @@ from outside or evidence (UNTRUSTED-PATH-P) is refused without asking."
                ((and source (untrusted-path-p source))
                 (values nil (latex-untrusted-refusal words source)))
                ((yes-or-no-p* "Run LaTeX without the sandbox?"
-                              :details (format nil "~a.~%~%~
-                                                    y: it runs with your rights, and the export says so when done~%~
-                                                    n: nothing is exported"
-                                               words))
+                              :details (list (format nil "~a." words)
+                                             '(:answer "y" "it runs with your rights, and the export says so when done")
+                                             '(:answer "n" "nothing is exported")))
                 :unconfined)
                (t (values nil "LaTeX runs only shut in the sandbox unless you say yes")))))))
 
@@ -1688,13 +1718,13 @@ note first. LINES, for a part exported alone, are the lines of the file its line
           do (if (integerp here)
                  (unless (gethash (cons here (bare-words needle)) named)
                    (push (cons here (shown-on-line needle here)) inside))
-                 (push (format nil "\"~a\" ~a" (tuatara.display:shorten-string needle 60 :one-line t) here) outside)))
+                 (push (format nil "\"~a\" ~a" (tuatara.display:shorten-told needle 60) here) outside)))
     (distinct-texts (append (nreverse outside) beside
                             (mapcar #'cdr (stable-sort (nreverse inside) #'< :key #'car))))))
 
 (defun shown-on-line (needle line)
   "The words naming NEEDLE, a hidden text shown on LINE, counted from 1, of its file."
-  (format nil "\"~a\" on line ~d" (tuatara.display:shorten-string needle 60 :one-line t)
+  (format nil "\"~a\" on line ~d" (tuatara.display:shorten-told needle 60)
           (user-count-number (1- line) :line)))
 
 (defun findings-words (text findings beside)
@@ -1732,7 +1762,7 @@ named in the text looked through. True when it had found any, NIL otherwise."
     (let* ((buffer (tuatara.runtime:job-buffer job))
            (agreed (export-job-agreed job))
            (shown (export-job-shown job))
-           (printed (remove :printed shown :key #'car :test-not #'eq))
+           (printed (remove-if-not (lambda (how) (eq how :printed)) shown :key #'car))
            (unhidden (remove :printed (remove-if-not #'consp shown :key #'cdr) :key #'car))
            (beside (shown-beside (remove-if #'consp shown :key #'cdr) text findings beside
                                  (and (pdf-export-p job) (pdf-export-origins job))))
@@ -1741,17 +1771,19 @@ named in the text looked through. True when it had found any, NIL otherwise."
         (when (live-buffer-p buffer)
           ;; the places named in the text looked through, whatever the buffer holds now
           (when findings (show-redaction-findings buffer text findings rope))
-          (if (yes-or-no-p*
-               (format nil "Make ~a anyway?" words)
-               :details (concatenate
-                         'string
-                         (if (plusp count)
-                             (format nil "~d place~:p show~:*~[~;s~:;~] text hidden elsewhere in the note~:[~; ~
-                                          (see *Redactions*)~]:~%~a~%"
-                                     count findings (findings-words text findings beside))
-                             "")
-                         (printed-words printed)
-                         (unhidden-words unhidden)))
+          ;; C-g is no
+          (if (undone-said ()
+                (yes-or-no-p*
+                 (format nil "Make ~a anyway?" words)
+                 :details (concatenate
+                           'string
+                           (if (plusp count)
+                               (format nil "~d place~:p show~:*~[~;s~:;~] text hidden elsewhere in the note~:[~; ~
+                                            (see *Redactions*)~]:~%~a~%"
+                                       count findings (findings-words text findings beside))
+                               "")
+                           (printed-words printed)
+                           (unhidden-words unhidden))))
               (funcall (export-job-again job) (if (listp agreed) (append shown agreed) shown))
               (message "Not exported~:[~;: *Redactions* lists where hidden text shows~]" findings)))
         t))))
@@ -1850,8 +1882,9 @@ document that never ends would take the next as long."
      :cancel (tuatara.runtime:job-cancel job))
     ;; the first problem the first program met, where it is in what was written
     (let ((first (first (cdr (assoc (car (last (pdf-export-failed job))) (pdf-export-errors job) :test #'string=)))))
-      (refuse "~{~a~^ and ~} failed~@[ (~a)~]~@[; ~a~]; *LaTeX errors* has what they said"
-              (reverse (pdf-export-failed job)) (and first (error-words job first)) not-tried))))
+      (refuse "~{~a~^ and ~} failed~@[ (~a)~]~@[; ~a~]~{; ~a~}; *LaTeX errors* has what they said"
+              (reverse (pdf-export-failed job)) (and first (error-words job first)) not-tried
+              (latex-places-unshown job tex)))))
 
 (defun helpers-failed (job)
   "The names of the programs making JOB's bibliography or index that failed, in order."
@@ -1896,6 +1929,8 @@ through, each problem with a place one of them."
                          (funcall put (format nil "    ~a" context) nil entry))))))))
       (let ((list (set-search-filtering (buffer-in-mode "*LaTeX errors*" 'latex-errors-mode)
                                         :nouns "errors" :heading (lambda (entry) (eq (first entry) :engine)))))
+        ;; the lines the errors are on are quoted
+        (tuatara.io:keep-text-as list (tuatara.runtime:job-buffer job))
         (render-pieces list (cons (format nil "Making a PDF of ~a~@[, written as LaTeX in ~a~]~%~{~a~%~}"
                                           (abbreviated-path (pdf-export-source job))
                                           (and (eq (pdf-export-kind job) :org) (pdf-export-tex job)
@@ -2215,8 +2250,8 @@ NIL then, and as a second value the words saying why (EVIDENCE-REFUSAL)."
   (unless (decrypted-text-allowed-p
            (decrypted-source-name buffer) nil
            :prompt "Export it all the same?"
-           :details (format nil "~a is encrypted, but its export and what is made for it are not."
-                            (tuatara.buffer:buffer-name buffer)))
+           :details (list (format nil "~a is encrypted, but its export and what is made for it are not."
+                                  (tuatara.buffer:buffer-name buffer))))
     (return-from export-target-allowed-p nil))
   (let* ((file (or source (tuatara.io:native (tuatara.io:expand-path (tuatara.buffer:buffer-file buffer)))))
          (of (export-note-name buffer))
@@ -2249,18 +2284,18 @@ NIL then, and as a second value the words saying why (EVIDENCE-REFUSAL)."
                             (outside (abbreviated-path (first made)))
                             (t (delivered-name delivery (first made))))))
           (yes-or-no-p* (format nil "Export to ~a?" target)
-                        :details (cond (outside
-                                        (format nil "#+EXPORT_FILE_NAME writes ~:[~;over ~]~a, outside the note's ~
-                                                     directory or in your templates or logos directories."
-                                                existing target))
-                                       (renamed
-                                        (format nil "#+EXPORT_FILE_NAME sends ~a to the note's machine, over a ~
-                                                     file of that name there."
-                                                target))
-                                       (t
-                                        (format nil "The export is copied over ~a, a file no export of the note ~
-                                                     made."
-                                                target))))))))
+                        :details (list (cond (outside
+                                              (format nil "#+EXPORT_FILE_NAME writes ~:[~;over ~]~a, outside the ~
+                                                           note's directory or in your templates or logos directories."
+                                                      existing target))
+                                             (renamed
+                                              (format nil "#+EXPORT_FILE_NAME sends ~a to the note's machine, over a ~
+                                                           file of that name there."
+                                                      target))
+                                             (t
+                                              (format nil "The export is copied over ~a, a file no export of the ~
+                                                           note made."
+                                                      target)))))))))
 
 (defun export-target-refused-p (buffer types text source delivery)
   "True, having said why, when exporting BUFFER, or TEXT, the part of it

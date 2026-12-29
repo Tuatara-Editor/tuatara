@@ -152,7 +152,8 @@ next day."
 (defparameter *api*
   '(;; defining commands, modes, keys, faces, settings and background work
     tuatara.command:define-command tuatara.command:define-command-alias tuatara.modes:define-major-mode define-face
-    tuatara-user:define-theme tuatara.packages:define-package-setting tuatara.packages:declare-package-needs
+    tuatara-user:define-theme tuatara.packages:define-package-setting tuatara.runtime:mark-secret
+    tuatara.packages:declare-package-needs
     tuatara.packages:package-program
     tuatara.command:define-key tuatara.command:define-keys tuatara.command:label-keys tuatara.modes:mode-keymap
     tuatara.modes:add-mode-hook
@@ -249,8 +250,10 @@ next day."
     tuatara.io:native tuatara.io:native-file-name tuatara.io:native-file-stem tuatara.io:native-file-type
     tuatara.io:expand-path tuatara.io:parent-path tuatara.io:slash-ended tuatara.io:path-within-p
     tuatara.io:real-path-or-parent tuatara.io:path-join tuatara.io:path-kind tuatara.io:path-stamp tuatara.io:fd-stamp
-    tuatara.io:stamp-size tuatara.io:stamp-dev tuatara.io:stamp-kind
+    tuatara.io:stamp-size tuatara.io:stamp-dev tuatara.io:stamp-kind tuatara.dates:stamp-modified-time
+    tuatara.io:stamp-stands-p
     tuatara.io:free-octets tuatara.io:directory-entries walk-directory tuatara.io:call-with-file tuatara.io:file-head
+    with-scratch-lists scratch-list-add map-scratch-list
     tuatara.io:binary-head-p tuatara.io:read-fd-start tuatara.io:read-fd-at tuatara.io:read-fd-octets
     tuatara.io:write-octets tuatara.io:truncate-fd
     tuatara.io:file-system-error tuatara.io:drive-refuses-p
@@ -268,7 +271,9 @@ next day."
     copy-out-later copy-out-directory copy-out-directory-later file-octets-shown-p
     ;; evidence, and the places nothing is written in
     tuatara.io:writing-refusal tuatara.io:writing-refused tuatara.io:writable-p
-    copy-file-checked evidence-place evidence-entries buffer-evidence link-in-evidence
+    copy-file-checked make-sums-report tell-sums-report sums-report-count sums-report-words finish-sums-report
+    sums-report-path sums-report-sha256 sums-report-trouble show-sums-report sign-file-detached
+    evidence-place evidence-entries buffer-evidence link-in-evidence
     tuatara.io:with-places-looked-at-once tuatara.io:percent-decoded-octets file-kind
     tuatara.io:octets-kind tuatara.io:octets-picture-size tuatara.io:kind-name-disagrees-p tuatara.io:+binary-sample+
     tuatara.io:jpeg-frame-marker-p map-png-chunks
@@ -328,7 +333,8 @@ next day."
     pdf-stream-filters pdf-stream-octets pdf-resolve *pdf-picture-filters* pdf-object-stream-offsets pdf-packed-object
     map-pdf-content
     ;; octets shown as a hex dump, text shortened, and text from a file with its control characters shown
-    show-octets-in-hex tuatara.text:octets-hex tuatara.display:shorten-string tuatara.display:escape-controls
+    show-octets-in-hex tuatara.text:octets-hex tuatara.display:shorten-string
+    tuatara.display:shorten-told tuatara.display:escape-controls
     ;; programs from outside, shut in
     tuatara.io:find-program tuatara.io:program-missing tuatara.io:program-output tuatara.io:sandbox-run
     tuatara.io:program-variable tuatara.runtime:own-variable

@@ -58,7 +58,9 @@ output ended (WHAT, why in words), :TOO-LARGE for a message let go unread
 \(WHAT, its length), :CANCEL for a request a thread gave up waiting for
 \(WHAT, its number).")
 
-(define-record (lsp-server (:constructor make-lsp-server (name command root language options wake)) (:copier nil))
+(define-record (lsp-server (:constructor make-lsp-server (name command root language options wake
+                                                          &aux (workspace (lsp-workspace-p root))))
+                           (:copier nil))
   "A language server. NAME is its name as known (rust-analyzer). COMMAND is
 its program and arguments. ROOT is the project's directory it serves.
 LANGUAGE is the language it is started for. OPTIONS is what it is told at
@@ -72,13 +74,16 @@ the function called with the answer's result and its error. PROMISED is
 those whose answer a thread waits for (LSP-PROMISE), by number, given it by
 the thread that reads the server. CAPABILITIES is what it said it can do.
 ENCODING is :UTF-8 or :UTF-16, how its positions count characters. STATUS
-is :STARTING, :READY or :STOPPED. DOCUMENTS are the buffers it has open.
+is :STARTING, :READY or :STOPPED. SHUTDOWN is the LSP-PROMISE of its answer to
+being asked to shut down, or NIL. DOCUMENTS are the buffers it has open.
 SAID is its last lines on its error output, SAID-COUNT how many. PROGRESS
 is what it said it is busy with, by token, each (TITLE WORDS PERCENT).
 EVENTS are its last messages either way, newest first, each (TIME TO-IT
 TEXT), TEXT their start (*LSP-EVENT-LENGTH*), EVENTS-COUNT how many. ACTING
 is the numbers of the requests running its commands chosen to be run
-\(LSP-ACTING-P). LOCK is held while UNSENT, UNTAKEN, PROMISED, SAID or
+\(LSP-ACTING-P). FILES-WITHIN is, for each file not open it told of, whether
+it is in the project. WORKSPACE is true when ROOT may be its workspace, and
+OWN-DIRECTORY the one made for it to run in when not. LOCK is held while UNSENT, UNTAKEN, PROMISED, SAID or
 EVENTS change."
   (name nil :documentation "The name of LSP-SERVER as known, as in rust-analyzer.")
   (command nil :documentation "The program and arguments of LSP-SERVER.")
@@ -106,6 +111,7 @@ thread that reads the server.")
   (capabilities nil :documentation "What LSP-SERVER said it can do.")
   (encoding :utf-16 :documentation "How the positions of LSP-SERVER count characters, :UTF-8 or :UTF-16.")
   (status :starting :documentation "The status of LSP-SERVER: :STARTING, :READY or :STOPPED.")
+  (shutdown nil :documentation "The LSP-PROMISE of the answer to LSP-SERVER being asked to shut down, or NIL.")
   (documents '() :documentation "The buffers LSP-SERVER has open.")
   (said '() :documentation "The last lines LSP-SERVER wrote on its error output.")
   (said-count 0 :documentation "How many lines LSP-SERVER has written on its error output.")
@@ -116,8 +122,13 @@ thread that reads the server.")
 \(*LSP-EVENT-LENGTH*).")
   (events-count 0 :documentation "How many messages LSP-SERVER has had either way.")
   (acting '()
-          :documentation "The numbers of the requests running commands of LSP-SERVER chosen to be run, those still
-waiting for an answer under way (LSP-ACTING-P)."))
+          :documentation "The requests running commands of LSP-SERVER chosen to be run, each its number and the
+function that does more as part of the same work; those still waiting for an answer are under way (LSP-ACTING-P).")
+  (files-within (make-hash-table :test 'equal)
+                :documentation "For each file not open that LSP-SERVER told of, :IN or :OUT of its project.")
+  (workspace nil
+             :documentation "True when ROOT may be the workspace of LSP-SERVER (LSP-WORKSPACE-P).")
+  (own-directory nil :documentation "The directory made for LSP-SERVER to run in when ROOT is no workspace, or NIL."))
 
 (setf (documentation 'lsp-server-p 'function) "True when OBJECT is an LSP-SERVER.")
 
@@ -133,7 +144,7 @@ waiting for an answer under way (LSP-ACTING-P)."))
 for \\[lsp-events] and to say why it stopped; 0 for none.")
 
 (defvar *lsp-said-length* 300
-  "The most octets of a line a language server writes on its error output that are kept.")
+  "The most characters of a line a language server writes on its error output that are kept.")
 
 (defun push-capped (item list count most)
   "LIST, of COUNT items, with ITEM before it, kept to about MOST items: cut
@@ -203,7 +214,8 @@ octets as unsent until it is written. A server that leaves more than
 (defun lsp-start-writing (server)
   "Write what is sent to SERVER (its OUTBOX) on a thread of its own, until it
 is told to end, then end its standard input; once a write fails, the rest is
-let go."
+let go. A message that could not be made (a function of LSP-SEND's that fails)
+is left out, and those after it written."
   (let ((stream (sb-ext:process-input (lsp-server-process server)))
         (broken nil))
     (tuatara.runtime:make-guarded-thread
@@ -221,12 +233,13 @@ let go."
                                         stream)
                         (write-sequence octets stream)
                         (finish-output stream))
-                    (error () (setf broken t))))
+                    (stream-error () (setf broken t))
+                    (error () nil)))
              (sb-thread:with-mutex ((lsp-server-lock server))
                (decf (lsp-server-unsent server) (car sent))))
        (ignoring-errors-reported ("closing the input of ~a" (lsp-server-name server))
          (close stream :abort broken)))
-     :name (format nil "tuatara ~a writes" (lsp-server-name server)))))
+     :name (format nil "tuatara ~a writes" (lsp-server-name server)) :kept t)))
 
 (defun lsp-notify (server method &optional params (size *lsp-message-size*))
   "Tell SERVER of METHOD with PARAMS, wanting no answer. PARAMS may be a function
@@ -255,12 +268,14 @@ sent, NIL when SERVER is no longer there."
 
 (defun lsp-request (server method params then &key seconds)
   "Ask SERVER METHOD with PARAMS; THEN is called on the editor's thread with
-the answer's result and its error (a JSON object, or NIL) once it comes.
+the answer's result and its error (a JSON object, or NIL) once it comes, as
+part of the work that asks (CARRYING-WORK).
 With SECONDS, a question not answered in that time is no longer wanted
 \(LSP-CANCEL), THEN called with no result and the error :TIMEOUT
 \(LSP-GIVE-UP-LATE). Returns the request's number."
   (multiple-value-bind (id sent)
-      (lsp-send-request server method params (lambda (id) (setf (gethash id (lsp-server-waiting server)) then)))
+      (lsp-send-request server method params (lambda (id) (setf (gethash id (lsp-server-waiting server))
+                                                                      (carrying-work then))))
     (if sent
         (when seconds
           (push (list (tuatara.runtime:deadline-in seconds) server id) *lsp-deadlines*))
@@ -271,8 +286,11 @@ With SECONDS, a question not answered in that time is no longer wanted
 (defun lsp-acting-p (server)
   "True while a command of SERVER chosen to be run waits for its answer: what
 SERVER changes meanwhile (workspace/applyEdit) is what was chosen. One given
-up for want of an answer (LSP-REQUEST's SECONDS) is not."
-  (some (lambda (id) (nth-value 1 (gethash id (lsp-server-waiting server)))) (lsp-server-acting server)))
+up for want of an answer (LSP-REQUEST's SECONDS) is not. The value is then a
+function that calls the one it is given as part of the work the command was
+chosen in (CARRYING-WORK)."
+  (cdr (find-if (lambda (acting) (nth-value 1 (gethash (car acting) (lsp-server-waiting server))))
+                (lsp-server-acting server))))
 
 (defun lsp-cancel (server id)
   "Tell SERVER the request ID is no longer wanted; its answer, if it comes, is let go."
@@ -287,7 +305,7 @@ saying what was being done; the caller goes on to the others."
   (handling-errors-reported (doing who)
       (apply then arguments)
     (error (e)
-      (log-message (format nil "~a: what waited for an answer failed: ~a" who e)))))
+      (log-message (format nil "~a: what waited for an answer failed: ~a" who (tuatara.runtime:failure-words e))))))
 
 (defun lsp-give-up-late ()
   "Give up each request of *LSP-DEADLINES* past its time, telling what waited
@@ -329,7 +347,7 @@ their first line that says anything (*FAILURE-WORDS-LENGTH* characters at
 most), a program it could not run named alone, not by the command line it
 was run by (*COMMAND-LINE-SCANNER*): Failed to spawn rustfmt; \"it failed\"
 when they say nothing."
-  (let ((line (first-line-saying (or words "") *failure-words-length*)))
+  (let ((line (first-line-saying (tuatara.runtime:secrets-hidden (or words "")) *failure-words-length*)))
     (if (null line)
         "it failed"
         (cl-ppcre:regex-replace-all *command-line-scanner* line
@@ -497,6 +515,24 @@ the editor's thread."
         (keep-promise promise (tuatara.text:json-get message "result") (tuatara.text:json-get message "error"))
         (lsp-arrive server :message message octets))))
 
+(defun lsp-read-said-line (stream)
+  "The next line of STREAM, a language server's error output, as it is kept: its
+first *LSP-SAID-LENGTH* characters without what a variable marked secret holds
+\(TOLD-START), on one line, its colour escapes and direction controls harmless;
+NIL at the end of STREAM."
+  (let* ((line nil)
+         (told (tuatara.runtime:told-start
+                *lsp-said-length*
+                (lambda (most)
+                  ;; read as Latin-1, an octet a character: its octets taken as the UTF-8 it is written in, four at
+                  ;; most to a character
+                  (setf line (tuatara.io:read-line-bounded stream (* 4 most)))
+                  (let ((text (if line
+                                  (tuatara.text:lenient-string (sb-ext:string-to-octets line :external-format :latin-1))
+                                  "")))
+                    (subseq text 0 (min most (length text))))))))
+    (and line (tuatara.text:one-line told))))
+
 (defun lsp-start-reading (server)
   "Read what SERVER sends on threads of its own: its messages taken in
 \(LSP-RECEIVE); its error output's last lines into its SAID."
@@ -513,29 +549,24 @@ the editor's thread."
            (error (e) (setf why (princ-to-string e))))
          (break-promises server (format nil "the server stopped (~a)" why))
          (lsp-arrive server :ended why)))
-     :name (format nil "tuatara ~a" (lsp-server-name server)))
+     :name (format nil "tuatara ~a" (lsp-server-name server)) :kept t)
     (tuatara.runtime:make-guarded-thread
      (lambda ()
        (ignoring-errors-reported ("reading what ~a says" (lsp-server-name server))
          (handler-case
-             (loop for line = (tuatara.io:read-line-bounded (sb-ext:process-error process) *lsp-said-length*)
+             (loop for line = (lsp-read-said-line (sb-ext:process-error process))
                    while line
-                   ;; read as Latin-1, an octet a character: its octets taken as the UTF-8 it is written in, kept on
-                   ;; one line, its colour escapes and direction controls harmless
-                   do (let ((line (tuatara.text:one-line
-                                   (tuatara.text:lenient-string
-                                    (sb-ext:string-to-octets line :external-format :latin-1)))))
-                        (sb-thread:with-mutex ((lsp-server-lock server))
-                          (setf (values (lsp-server-said server) (lsp-server-said-count server))
-                                (push-capped line (lsp-server-said server) (lsp-server-said-count server)
-                                             *lsp-said-kept*)))))
+                   do (sb-thread:with-mutex ((lsp-server-lock server))
+                        (setf (values (lsp-server-said server) (lsp-server-said-count server))
+                              (push-capped line (lsp-server-said server) (lsp-server-said-count server)
+                                           *lsp-said-kept*))))
            ;; its error output closed as it ends
            (stream-error () nil))))
-     :name (format nil "tuatara ~a errors" (lsp-server-name server)))))
+     :name (format nil "tuatara ~a errors" (lsp-server-name server)) :kept t)))
 
 (defun lsp-said (server)
   "SERVER's last lines on its error output, the newest first, each on one
-line (TUATARA.TEXT:ONE-LINE)."
+line, without what a variable marked secret holds (LSP-READ-SAID-LINE)."
   (sb-thread:with-mutex ((lsp-server-lock server))
     (copy-list (lsp-server-said server))))
 
@@ -590,7 +621,8 @@ second value true when some are left."
                   (message "~a sent a message of ~:d octets, more than *lsp-largest-message*: let go"
                            (lsp-server-name server) what)))
              (error (e)
-               (log-message (format nil "~a: what it sent could not be taken in: ~a" (lsp-server-name server) e))))
+               (log-message (format nil "~a: what it sent could not be taken in: ~a" (lsp-server-name server)
+                                    (tuatara.runtime:failure-words e)))))
         until (tuatara.runtime:deadline-passed-p deadline)
         finally (return (values taken (not (sb-concurrency:queue-empty-p *lsp-inbox*))))))
 
@@ -625,8 +657,10 @@ error when no function answers METHOD, or the function failed."
         (let ((result (handling-errors-reported ("answering ~a's ~a" (lsp-server-name server) method)
                           (let ((*lsp-answer* answer)) (funcall function server params))
                         (error (e)
-                          (log-message (format nil "~a asked ~a, which failed: ~a" (lsp-server-name server) method e))
-                          (funcall answer nil (lsp-error -32603 (princ-to-string e)))))))
+                          (let ((words (tuatara.runtime:failure-words e)))
+                            (log-message (format nil "~a asked ~a, which failed: ~a" (lsp-server-name server) method
+                                                 words))
+                            (funcall answer nil (lsp-error -32603 words)))))))
           (unless (eq result :later)
             (funcall answer result))))))
 
@@ -637,11 +671,11 @@ each (CELL . THEN), CELL as TUATARA.RUNTIME:START-BACKGROUND-RESULT gives it.")
 (defun lsp-in-background (work then)
   "Call WORK, a function of no arguments that reads nothing the editor
 changes, on a thread of its own, and THEN with what it returns on the
-editor's thread once it is done (LSP-TAKE-IN-BACKGROUND), or with NIL when it
-failed."
+editor's thread once it is done (LSP-TAKE-IN-BACKGROUND), as part of the work
+this is called in (CARRYING-WORK), or with NIL when it failed."
   (push (cons (tuatara.runtime:start-background-result (lambda () (list (funcall work)))
                                                        "tuatara language server work" (editor-job-waker))
-              then)
+              (carrying-work then))
         *lsp-background*))
 
 (defun lsp-take-in-background ()

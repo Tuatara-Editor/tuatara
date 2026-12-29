@@ -442,15 +442,13 @@ row. While recorded keys play, moving up on the first line fails the play."
   "Move point to the end of the next word (or the prefix argument's worth,
 back with a negative one): past what is not a word, then past the word. No
 further than *TEXT-SCAN-LIMIT* octets, which is said at once."
-  (let ((n (prefix)))
-    (goto (if (minusp n) (words-backward (current-buffer) (point) (- n)) (words-forward (current-buffer) (point) n)))))
+  (goto (word-mover (current-buffer) (point) (prefix))))
 
 (define-command backward-word ()
   "Move point to the start of the previous word (or the prefix argument's
 worth, forward with a negative one). No further than *TEXT-SCAN-LIMIT*
 octets, which is said at once."
-  (let ((n (prefix)))
-    (goto (if (minusp n) (words-forward (current-buffer) (point) (- n)) (words-backward (current-buffer) (point) n)))))
+  (goto (word-mover (current-buffer) (point) (- (prefix)))))
 
 (defun parse-line-number (string)
   "The integer in STRING, ignoring the commas, underscores and spaces people
@@ -1463,11 +1461,7 @@ spans."
         (let ((edits (loop for (s . e) in spans
                            for rest = replacements then (rest rest)
                            for octets = (let ((text (first rest)))
-                                          (etypecase text
-                                            (null nil)
-                                            (string (tuatara.text:string-octets text))
-                                            ((array (unsigned-byte 8) (*)) (coerce text 'tuatara.text:octets))
-                                            (tuatara.text:rope (tuatara.text:rope-octets text))))
+                                          (and text (tuatara.buffer:text-octets text)))
                            collect (tuatara.text:make-edit s e (and octets (plusp (length octets)) octets)))))
           (when (some (lambda (edit) (or (< (tuatara.text:edit-start edit) (tuatara.text:edit-end edit))
                                          (plusp (tuatara.text:edit-insert-length edit))))

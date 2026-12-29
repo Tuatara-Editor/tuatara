@@ -47,9 +47,9 @@ day is told.
     tab; or the desktop's for Tuatara's own window, which its accessibility
     settings may show as a flash of the screen.
   - a sound file's name, ~ standing for your home, such as
-    \"/usr/share/sounds/freedesktop/stereo/bell.oga\": played on the computer Tuatara runs on by the first of
-    pw-play, paplay and aplay found on the PATH; it runs apart from the
-    editor, which never waits for it.
+    \"/usr/share/sounds/freedesktop/stereo/bell.oga\": played on the computer
+    Tuatara runs on by the first of pw-play, paplay and aplay found on the
+    PATH; it runs apart from the editor, which never waits for it.
 - nil: none (the standard)."
   :values (list-of (or (member :flash :bell) string)))
 

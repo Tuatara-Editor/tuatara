@@ -217,8 +217,8 @@ to read into each time.")
 Lisp text, as written there; NIL when POSITION is in no list, or the list is
 quoted, or starts with no name, or the form around it starts more than
 *LISP-OPERATOR-REACH* octets back. Only that form is read, into the octets
-read last time (*OPERATOR-OCTETS*, *OPERATOR-BLOCK*), so that nothing is made
-for it. On the editor's thread only."
+read last time (*OPERATOR-OCTETS*, *OPERATOR-BLOCK*), so that only the name
+given is made. On the editor's thread only."
   (let* ((rope (tuatara.buffer:buffer-text buffer))
          (start (lisp-text-start rope position *lisp-operator-reach* *operator-block*)))
     (when start
@@ -276,9 +276,19 @@ chose there, else TUATARA-USER, the init file's."
   (or (let ((name (tuatara.buffer:buffer-local buffer :lisp-package))) (and name (find-package name)))
       (find-package :tuatara-user)))
 
+(defparameter *definition-heads*
+  '((:variable . "defvar") (:constant . "defconstant") (:function . "defun") (:macro . "defmacro")
+    (:generic-function . "defgeneric") (:method . "defmethod") (:class . "defclass") (:structure . "defstruct")
+    (:condition . "define-condition") (:type . "deftype") (:compiler-macro . "define-compiler-macro")
+    (:setf-expander . "defsetf")
+    (:symbol-macro . "define-symbol-macro")
+    (:method-combination . "define-method-combination"))
+  "The kinds of definition sb-introspect knows, and what the list of definitions calls each.")
+
 (defparameter *definition-head-names*
-  '("DEFUN" "DEFMACRO" "DEFVAR" "DEFPARAMETER" "DEFCONSTANT" "DEFGENERIC" "DEFMETHOD"
-    "DEFCLASS" "DEFSTRUCT" "DEFTYPE" "DEFSETF")
+  (cons "DEFPARAMETER" (loop for (nil . head) in *definition-heads*
+                             unless (uiop:string-prefix-p "define-" head)
+                               collect (string-upcase head)))
   "The names of the forms that define a name, besides those beginning DEFINE-.")
 
 (defun definition-head-p (head)
@@ -472,8 +482,10 @@ had not ended, they are looked at again, and said, once it has. Unless TYPED
 \(at \\[eval-expression]), TEXT is BUFFER's, and the definitions in it are
 remembered as BUFFER's, for \\[xref-find-definitions]. The Lisp evaluated
 finds CURRENT the current buffer, when given, as the Lisp REPL's working
-buffer; else the one shown in the selected window."
+buffer; else the one shown in the selected window. A secret at hand where it
+is called (TUATARA.RUNTIME:*SECRET-AT-HAND*) is at hand on the thread too."
   (let* ((editor *editor*)
+         (secret tuatara.runtime:*secret-at-hand*)
          (box (list (lisp-package buffer)))
          (result nil)
          (settings (settings-snapshot))
@@ -481,11 +493,12 @@ buffer; else the one shown in the selected window."
          ;; then the settings as they were when it was given up on; then true once asked to stop
          (state (list :running nil nil))
          (thread
-           (sb-thread:make-thread
+           (tuatara.runtime:make-guarded-thread
             (lambda ()
               (with-scratch-store
                 (unwind-protect
                     (let* ((*editor* editor)
+                           (tuatara.runtime:*secret-at-hand* secret)
                            (*current-buffer* current)
                            (*evaluating-buffer* (unless typed buffer))
                            (output (make-string-output-stream))
@@ -497,7 +510,9 @@ buffer; else the one shown in the selected window."
                         ;; OUTCOME: (:values values count), (:error condition) or :stopped
                         (destructuring-bind (kind &optional got count) (if (consp outcome) outcome (list outcome))
                           (when (eq kind :error)
-                            (tuatara.runtime:debug-report :error "evaluating Lisp: ~a~{~%    ~a~}" got trace))
+                            (tuatara.runtime:debug-report :error "evaluating Lisp: ~a~{~%    ~a~}"
+                                                          (tuatara.runtime:failure-words got)
+                                                          (tuatara.runtime:safe-to-report trace)))
                           (setf result (make-evaluation :kind kind
                                                         :values (and (eq kind :values) got)
                                                         :count (or count 0)
@@ -506,7 +521,7 @@ buffer; else the one shown in the selected window."
                                                         :warnings warnings :package (car box)
                                                         :backtrace (and (eq kind :error) trace))))))
                   (evaluation-thread-ended state editor))))
-            :name "tuatara evaluation")))
+            :name "tuatara evaluation" :niceness 0)))
     (unless (wait-interruptibly thread :message "Evaluating..." :grace *evaluation-grace*
                                        :stop (lambda (thread) (stop-evaluation-thread thread state)))
       (unless result
@@ -522,12 +537,17 @@ buffer; else the one shown in the selected window."
       (setf (evaluation-put-back result) put-back))
     result))
 
-(defun printed-value (value &optional most)
+(defun printed-value (value &key most told)
   "VALUE printed readably, or #<a value that cannot be printed: WHY> when
 printing it fails. With MOST, at most MOST characters of it, the printing
-stopped there (PRINTED-WITHIN), so that a huge value costs no more than that."
+stopped there (PRINTED-WITHIN), so that a huge value costs no more than that;
+with TOLD, what is to be said, not kept, without what a variable marked secret
+holds (TUATARA.RUNTIME:TOLD-START)."
   (handling-errors-reported ("printing a value")
-      (if most (values (printed-within value most)) (prin1-to-string value))
+      (flet ((printed (most) (values (printed-within value most))))
+        (cond ((null most) (prin1-to-string value))
+              (told (tuatara.runtime:told-start most #'printed))
+              (t (printed most))))
     (error (e) (format nil "#<a value that cannot be printed: ~a>" (tuatara.runtime:failure-words e :said t)))))
 
 (defun write-output-and-values (out output values)
@@ -543,20 +563,24 @@ cut short."
     (dolist (value values)
       (write-line (printed-value value) out))))
 
-(defun format-values (values)
+(defun format-values (values &key told)
   "The printed VALUES, readably, separated by a semicolon, cut to fit one echo
-row; ; No values for none."
+row; ; No values for none. With TOLD, for a message, without what a variable
+marked secret holds; else as they are, to be put in a text."
   (if (null values)
       "; No values"
       (let ((*print-length* 40) (*print-level* 6) (*print-circle* t))
-        (tuatara.display:shorten-string (format nil "~{~a~^ ; ~}" (mapcar (lambda (value) (printed-value value 201))
-                                                                       values))
-                                        200 :one-line t))))
+        (let ((text (format nil "~{~a~^ ; ~}"
+                            (mapcar (lambda (value) (printed-value value :most 201 :told told)) values))))
+          (if told
+              (tuatara.display:shorten-told text 200)
+              (tuatara.display:shorten-string text 200 :one-line t))))))
 
 (defun expression-summary (text)
   "TEXT, the expressions evaluated, on one line for saying what gave a value:
-its blanks and line ends made single spaces, cut to 60 columns with …."
-  (tuatara.display:shorten-string (cl-ppcre:regex-replace-all "\\s+" text " ") 60 :one-line t))
+its blanks and line ends made single spaces, cut to 60 columns with …, without
+what a variable marked secret holds."
+  (tuatara.display:shorten-told (cl-ppcre:regex-replace-all "\\s+" (tuatara.runtime:secrets-hidden text) " ") 60))
 
 (defun integer-annotation (value)
   "For an integer VALUE, what the echo area shows after it when it is the one
@@ -578,7 +602,8 @@ value is said after what was evaluated, on one line: (setf x 1) => 1. A
 setting given a value it does not take is said last, kept as it was."
   (let* ((result (run-evaluation text buffer :typed typed))
          (printing (and print-at (eq (evaluation-kind result) :values)))
-         (lines (tuatara.text:split-words (evaluation-output result) '(#\Newline)))
+         ;; hidden whole: no line has a secret of several lines in it
+         (lines (tuatara.text:split-words (tuatara.runtime:secrets-hidden (evaluation-output result)) '(#\Newline)))
          (warnings (evaluation-warnings result))
          (note (let ((parts (remove nil (list (and (plusp warnings) (format nil "~d warning~:p" warnings))
                                               (and lines (not printing)
@@ -607,8 +632,8 @@ setting given a value it does not take is said last, kept as it was."
                  (t (message "~@[~a ~]=> ~a~@[~a~]~@[  (~:d forms)~]~@[~a~]"
                              ;; what was evaluated, unless it reads as its value (65, "x")
                              (let ((summary (expression-summary text)))
-                               (and (string/= summary (format-values values)) summary))
-                             (format-values values)
+                               (and (string/= summary (format-values values :told t)) summary))
+                             (format-values values :told t)
                              ;; one expression's one value, an integer: its octal, hex and character
                              (and (= (length values) 1) (<= count 1) (integer-annotation (first values)))
                              (and (> count 1) count) note)))))))
@@ -687,7 +712,8 @@ it is."
 (define-command eval-region (:cursors :once)
   "Evaluate the Lisp forms in the selection one after another, as a file's are
 \(IN-PACKAGE carries on to the next), and show the last one's value. Without a
-selection nothing is evaluated, nor with one of more than 32 MB."
+selection nothing is evaluated, nor with one larger than the editor rewrites at
+once (*REWRITE-THRESHOLD*)."
   (let ((b (current-buffer)))
     (multiple-value-bind (start end) (selected-region-or-say b 'eval-region)
       (cond ((null start))
@@ -702,8 +728,8 @@ selection nothing is evaluated, nor with one of more than 32 MB."
 
 (define-command eval-buffer (:cursors :once)
   "Evaluate every Lisp form in the current buffer one after another, as a
-file's are, and show the last one's value; not a buffer of more than 32 MB.
-In the init file, the packages it loads are loaded as at the start, each
+file's are, and show the last one's value; not a buffer larger than the editor
+rewrites at once (*REWRITE-THRESHOLD*). In the init file, the packages it loads are loaded as at the start, each
 before the forms after it are evaluated (CALL-WITH-START-PACKAGES)."
   (let ((b (current-buffer)))
     (unless (too-large-here-p 0 (tuatara.buffer:buffer-size b) "Evaluating")

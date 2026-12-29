@@ -302,7 +302,7 @@ go. A value the setting does not take is put back, and said
                         (message "Your init file sets ~a, which is gone: its entries are added to ~(~a~); ~
                                   move them there"
                                  name (symbol-name into)))))
-          do (makunbound symbol))
+             (makunbound symbol))
     (dolist (words (put-back-misfit-settings settings))
       (message "Your init file: ~a" words)
       (note-init-file-failure 1 words :kind :value))))
@@ -343,10 +343,11 @@ with the name it had before.")
 (defvar *unsettled-directories* '()
   "What of the init file could have set one of *DIRECTORIES-SETTINGS* and did not
 run to its end (DIRECTORIES-KNOWN-P), each (SETTING . FORMS): FORMS those of a
-load-package's :init or :config not run yet, NIL for what failed or was given
-up.")
+load-package's :init or :config not run yet, the INIT-FILE-FAILURE of a package
+that did not load and may yet, NIL for what failed or was given up.")
 
-(define-record (init-file-failure (:constructor make-init-file-failure (line why how kind form detail)) (:copier nil))
+(define-record (init-file-failure (:constructor make-init-file-failure (line why how kind form detail package))
+                              (:copier nil))
   "One thing that went wrong with the init file, for the buffer that tells of it
 \(INIT-FILE-REPORT)."
   (line 1 :documentation "The line it is on, from 1.")
@@ -354,7 +355,8 @@ up.")
   (how :error :documentation "How the reading went on, as *INIT-FILE-OUTCOME* has it: :ERROR, :STOPPED or :UNREAD.")
   (kind nil :documentation "What there is to do about it (INIT-FILE-ADVICE), or NIL.")
   (form nil :documentation "What failed: a text, the file's own lines, or a form; NIL when not known.")
-  (detail nil :documentation "What KIND's advice needs besides, or NIL."))
+  (detail nil :documentation "What KIND's advice needs besides, or NIL.")
+  (package nil :documentation "The name of the package that did not load, when that is what went wrong, or NIL."))
 
 (defvar *init-file-failures* '()
   "Each thing that went wrong with the init file, an INIT-FILE-FAILURE, the latest
@@ -368,73 +370,141 @@ reading besides.")
 (defparameter *init-file-failures-most* 50
   "The most failures of the init file kept to be shown; *Messages* has every one.")
 
-(defun form-part-p (form test)
+(defun form-part-p (form test &key outside)
   "True when TEST, a function of a part of FORM and whether it stands first in a
-list, as what is called does, is true of a part that is no list."
+list, as what is called does, is true of a part that is no list. The parts of a
+list that begins with the symbol OUTSIDE, when given, are not looked at."
   (let ((left (list (cons form nil))))
     ;; a form may be a list that leads back into itself
     (loop repeat 100000
           while left
           do (destructuring-bind (part . place) (pop left)
-               (cond ((consp part)
+               (cond ((and outside (consp part) (eq (car part) outside) (not (eq place :rest))))
+                     ((consp part)
                       (push (cons (cdr part) :rest) left)
                       (push (cons (car part) (if (eq place :rest) nil :first)) left))
                      ((and part (funcall test part (eq place :first))) (return t)))))))
 
-(defun protecting-form-p (form &optional (names (reduce #'append *directories-settings*)))
+(defun protecting-form-p (form &key (names (reduce #'append *directories-settings*)) outside)
   "True when FORM, of the init file, names one of NAMES, those of the settings that
 say which directories hold evidence or are not trusted unless given, or loads
-another file, which may."
+another file, which may; OUTSIDE as FORM-PART-P takes it."
   (form-part-p form (lambda (part first)
                       (declare (ignore first))
-                      (or (eq part 'load) (member part names)))))
+                      (or (eq part 'load) (member part names)))
+               :outside outside))
 
-(defun directories-setting-form-p (form setting)
+(defun directories-setting-form-p (form setting &key outside)
   "True when evaluating FORM, of the init file, could set SETTING, one of
 *DIRECTORIES-SETTINGS*: it names it (PROTECTING-FORM-P), evaluates what it works
-out, or calls what the init file defines itself."
-  (or (protecting-form-p form (assoc setting *directories-settings*))
+out, or calls what the init file defines itself. With OUTSIDE, as FORM-PART-P takes
+it, FORM was evaluated: a name that stands for no function by now, as one LET
+binds, was no call."
+  (or (protecting-form-p form :names (assoc setting *directories-settings*) :outside outside)
       (form-part-p form (lambda (part first)
                           (and first (symbolp part)
                                (or (member part '(eval require funcall apply set))
-                                   (and (eq (symbol-package part) (find-package :tuatara-user))
+                                   (and (or (null outside) (fboundp part))
+                                        (eq (symbol-package part) (find-package :tuatara-user))
                                         (eq :internal
-                                            (nth-value 1 (find-symbol (symbol-name part) :tuatara-user))))))))))
+                                            (nth-value 1 (find-symbol (symbol-name part) :tuatara-user)))))))
+                   :outside outside)))
 
-(defun note-unsettled-directories (form &key waiting (why ""))
+(defun note-unsettled-directories (form &key waiting (why "") failure)
   "Keep that FORM, of the init file, failed, for WHY, words, or with WAITING, that
 it is forms still to run (SETTLE-DIRECTORIES), for each setting it could have
 set of those that name directories (DIRECTORIES-KNOWN-P). FORM :UNKNOWN is one
-not known, which could have set any."
+not known, which could have set any. FAILURE, an INIT-FILE-FAILURE, is one that
+may be mended, and is settled then."
   (loop for (setting) in *directories-settings*
         when (or (eq form :unknown)
                  (directories-setting-form-p form setting)
                  (search (string-downcase (symbol-name setting)) why))
-          do (push (cons setting (and waiting form)) *unsettled-directories*)))
+          do (push (cons setting (if waiting form failure)) *unsettled-directories*)))
+
+(defvar *load-package-gave-nil* nil
+  "True once a load-package evaluated in the form of the init file being evaluated
+gave NIL (EVALUATE-FORM-OF-INIT-FILE), as what loads later or not at all does.")
+
+(defun evaluate-form-of-init-file (form line)
+  "Evaluate FORM, which stands on LINE of the init file or in a load-package there.
+When a load-package in it gives NIL, what else FORM holds may hang on that and not
+have run, so a setting saying which directories hold evidence or are not trusted
+that it could have set outside that load-package is not known (DIRECTORIES-KNOWN-P),
+which is said. The forms of a progn count each by itself. With LINE NIL, for one
+evaluated elsewhere, nothing is kept."
+  (if (and (consp form) (eq (car form) 'progn))
+      (let ((value nil))
+        (dolist (part (cdr form) value) (setf value (evaluate-form-of-init-file part line))))
+      (let ((*load-package-gave-nil* nil))
+        (prog1 (eval form)
+          (when (and *load-package-gave-nil* line)
+            (let ((hanging (loop with own = (form-part-p form (lambda (part first)
+                                                                (declare (ignore first))
+                                                                (eq part 'tuatara-user:load-package)))
+                                 for names in *directories-settings*
+                                 ;; a load-package run by a file or function the form calls: only what FORM names
+                                 when (if own
+                                          (directories-setting-form-p form (first names)
+                                                                      :outside 'tuatara-user:load-package)
+                                          (form-part-p form (lambda (part first)
+                                                              (declare (ignore first))
+                                                              (member part names))))
+                                   collect (first names))))
+              (dolist (setting hanging) (push (cons setting nil) *unsettled-directories*))
+              (when hanging
+                (message "The evidence directories and untrusted directories line ~d of your init file sets may not ~
+                          be known: a package named there is not loaded yet; set them in its :config, or in a form ~
+                          of their own"
+                         (line-said line)))))))))
 
 (defun settle-directories (forms)
-  "Keep that FORMS, noted as still to run (NOTE-UNSETTLED-DIRECTORIES), ran."
+  "Keep that FORMS, noted as still to run (NOTE-UNSETTLED-DIRECTORIES), ran, or
+that they, an INIT-FILE-FAILURE noted so, are mended."
   (when forms
     (setf *unsettled-directories* (remove forms *unsettled-directories* :key #'cdr :test #'eq))))
 
-(defun note-init-file-failure (line why &key (how :error) form text kind detail)
+(defun note-init-file-failure (line why &key (how :error) form text kind detail package)
   "Keep that the init file went wrong at LINE, from 1, for WHY, words, whoever dealt
 with the error: the first failure (*INIT-FILE-OUTCOME*, *INIT-FILE-STOP*), or,
 with HOW :STOPPED or :UNREAD, where its reading stopped; and all of them
 \(*INIT-FILE-FAILURES*), KIND and DETAIL being what its advice goes by. FORM is
 what failed, shown as TEXT, the file's own lines, when given; when it may say
 which directories hold evidence or are not trusted (PROTECTING-FORM-P), that is
-said too."
+said too. PACKAGE names the package that did not load, when that is what went
+wrong: the failure is forgotten once it loads (FORGET-PACKAGE-INIT-FAILURES)."
   (when (or (atom *init-file-outcome*) (not (eq how :error)))
     (setf *init-file-outcome* (cons how why)
           *init-file-stop* (cons line why)))
-  (if (or (< (length *init-file-failures*) *init-file-failures-most*) (not (eq how :error)))
-      (push (make-init-file-failure line why how kind (or text form) detail) *init-file-failures*)
-      (incf *init-file-failures-not-kept*))
-  (note-unsettled-directories form :why why)
+  (let ((failure (make-init-file-failure line why how kind (or text form) detail package)))
+    (if (or (< (length *init-file-failures*) *init-file-failures-most*) (not (eq how :error)))
+        (push failure *init-file-failures*)
+        (incf *init-file-failures-not-kept*))
+    (note-unsettled-directories form :why why :failure (and package failure)))
   (when (protecting-form-p form)
     (message "The evidence directories and untrusted directories line ~d of your init file sets may not be known"
              (line-said line))))
+
+(defun forget-package-init-failures (name)
+  "Forget that the package NAME did not load, as it has now: of the failures of
+the init file those that say so, and with the last of them what the mode line
+says (*INIT-FILE-OUTCOME*); the first one left is told in their place. What
+failed in its :init or :config, and what ended the reading, stays. Nothing is
+forgotten when none kept would be left and more came that were not
+\(*INIT-FILE-FAILURES-NOT-KEPT*)."
+  (flet ((mended-p (failure) (equal name (init-file-failure-package failure))))
+    (let* ((left (remove-if #'mended-p *init-file-failures*))
+           (first (first (last left))))
+      (when (and (some #'mended-p *init-file-failures*) (or left (zerop *init-file-failures-not-kept*)))
+        (dolist (failure *init-file-failures*)
+          (when (mended-p failure) (settle-directories failure)))
+        (setf *init-file-failures* left)
+        (when (eq :error (car (alexandria:ensure-list *init-file-outcome*)))
+          (setf *init-file-outcome* (if first (cons :error (init-file-failure-why first)) :read)
+                *init-file-stop* (and first (cons (init-file-failure-line first) (init-file-failure-why first)))))
+        (renew-init-file-report)
+        ;; the mode line of every buffer
+        (incf *display-generation*)))))
 
 (defun directories-known-p (&optional (setting 'tuatara-user:*evidence-directories*))
   "True when SETTING, one of *DIRECTORIES-SETTINGS*, *EVIDENCE-DIRECTORIES* unless
@@ -450,7 +520,9 @@ load-package's :init and :config included. One that never names it is known too.
   "Mode line function, just before the buffer's name, in every buffer: Init file
 not read, Init file not read to its end, or Init file: a line failed, in
 :mode-line-state-failed. It stays until the editor is started again with the
-file mended, since the settings that were not read do not hold until then."
+file mended, since the settings that were not read do not hold until then; but
+where all that failed was packages that did not load, until they have
+\(FORGET-PACKAGE-INIT-FAILURES)."
   (declare (ignore editor buffer))
   (when (consp *init-file-outcome*)
     (list (ecase (car *init-file-outcome*)
@@ -491,8 +563,9 @@ of its settings hold, KIND and DETAIL being what its advice goes by; kept for \\
 
 (defun init-form-failure-words (failure)
   "FAILURE, an error met reading or evaluating a form of the init file, or words,
-in words on one line, without the text stream Lisp's reader names."
-  (let ((words (if (stringp failure) failure (princ-to-string failure))))
+in words on one line, without the text stream Lisp's reader names or a text a
+variable marked secret holds (TUATARA.RUNTIME:SECRETS-HIDDEN)."
+  (let ((words (tuatara.runtime:secrets-hidden (if (stringp failure) failure (princ-to-string failure)))))
     (tuatara.text:one-line
      (string-trim " " (cl-ppcre:regex-replace-all "\\s+" (cl-ppcre:regex-replace "(?s)\\s*Stream: #<.*\\z" words "")
                                                   " ")))))
@@ -835,7 +908,8 @@ each setting it gave a value it does not take, put back
 \(PUT-BACK-MISFIT-SETTINGS)."
   (let ((settings (settings-snapshot)))
     (handling-errors-reported ("the init file's line ~d" (line-said line))
-        (progn (let ((*init-form-line* line)) (call-as-init-form line (lambda () (eval form))))
+        (progn (let ((*init-form-line* line))
+                 (call-as-init-form line (lambda () (evaluate-form-of-init-file form line))))
                (note-init-file-definition form path line))
       ;; running out of stack or heap included
       (serious-condition (e) (funcall fail line e :form form)))
@@ -916,7 +990,8 @@ said (SAY-INIT-FILE-UNREAD), when it could not be opened or read."
           (return-from read-init-file nil)))
     (flet ((fail (line e &key (how :error) form (kind (init-form-failure-kind e)) detail)
              (let ((why (init-form-failure-words e)))
-               (message "Error in ~a, line ~d: ~a" (tuatara.io:native file) (line-said line) why)
+               (message "Error in line ~d: ~a (~a)" (line-said line) why
+                        (abbreviated-path (tuatara.io:native file)))
                (note-init-file-failure line why :how how :form form :text (init-file-lines text line)
                                                 :kind kind :detail detail))))
       (when bad-line

@@ -62,11 +62,10 @@ when it has none."
       (tuatara.buffer:buffer-region buffer)
       (let ((p (tuatara.buffer:buffer-point buffer))) (values p p))))
 
-(defun activate-mark-at (position)
-  "Set the mark at POSITION and activate the region."
-  (let ((b (current-buffer)))
-    (setf (tuatara.buffer:buffer-mark b) position
-          (tuatara.buffer:buffer-mark-active-p b) t)))
+(defun activate-mark-at (position &optional (buffer (current-buffer)))
+  "Set the mark of BUFFER at POSITION and activate the region."
+  (setf (tuatara.buffer:buffer-mark buffer) position
+        (tuatara.buffer:buffer-mark-active-p buffer) t))
 
 ;;; Functions, types, parameters, comments, tests, entries and elements
 

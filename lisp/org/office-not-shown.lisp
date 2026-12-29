@@ -103,8 +103,7 @@ past *OFFICE-ALTERNATE-WORK*, or NIL. Complexity: O(its text), and the work so b
 
 (defun office-alternate-shown (alternate)
   "The one of the ways ALTERNATE, an mc:AlternateContent, has to show its content
-that a note of a workbook or a presentation has: the first, what a program that
-reads it shows; NIL for none."
+that a note has: the first, as a program that reads it shows, NIL for none."
   (or (first (xml-local-children alternate "Choice")) (first (xml-local-children alternate "Fallback"))))
 
 ;;; Kinds of words a part holds
@@ -263,18 +262,17 @@ a presentation its note does not read, beside those ending in Caption.")
 XML TEXT beginning at START begin and end, four places. Returns where the tag
 ends, past its > or at TEXT's end. Complexity: O(the tag)."
   (let ((n (length text)) (i (1+ start)) (name nil) (name-end nil))
-    (flet ((blank-p (c) (find c *blank-characters*)))
-      (loop
-        (when (>= i n) (return n))
-        (let ((c (char text i)))
-          (cond ((char= c #\>) (return (1+ i)))
-                ((or (char= c #\") (char= c #\'))
-                 (let ((end (or (position c text :start (1+ i)) n)))
-                   (when (and name name-end) (funcall function name name-end (1+ i) end))
-                   (setf name nil name-end nil i (min n (1+ end)))))
-                ((char= c #\=) (when name (setf name-end (or name-end i))) (incf i))
-                ((blank-p c) (when (and name (null name-end)) (setf name-end i)) (incf i))
-                (t (when (or (null name) name-end) (setf name i name-end nil)) (incf i))))))))
+    (loop
+      (when (>= i n) (return n))
+      (let ((c (char text i)))
+        (cond ((char= c #\>) (return (1+ i)))
+              ((or (char= c #\") (char= c #\'))
+               (let ((end (or (position c text :start (1+ i)) n)))
+                 (when (and name name-end) (funcall function name name-end (1+ i) end))
+                 (setf name nil name-end nil i (min n (1+ end)))))
+              ((char= c #\=) (when name (setf name-end (or name-end i))) (incf i))
+              ((blank-char-p c) (when (and name (null name-end)) (setf name-end i)) (incf i))
+              (t (when (or (null name) name-end) (setf name i name-end nil)) (incf i)))))))
 
 (defun ooxml-text-holds-words-p (text)
   "True when TEXT, that of a part of a workbook or a presentation, holds a word for
@@ -303,7 +301,7 @@ shapes, numbers and flags, is none. Complexity: O(TEXT)."
                           (and stop (named-p (+ end 2) stop '("lineWidthScale")))))))
              (tag-holds-words-p (start)
                ;; the tag at START, and where it ends
-               (let* ((name-end (or (position-if (lambda (c) (or (find c "/>") (find c *blank-characters*))) text
+               (let* ((name-end (or (position-if (lambda (c) (or (find c "/>") (blank-char-p c))) text
                                                  :start (1+ start))
                                     n))
                       (item-p (named-p (1+ start) name-end '("item" "tag")))
@@ -509,7 +507,7 @@ false none in quotes either. Complexity: O(TEXT), one pass."
                    ;; after a table's name; brackets that never end are no formula's
                    ((and (char= c #\[) (plusp i) (or (alphanumericp (char text (1- i))) (find (char text (1- i)) "_.")))
                     (setf word nil i (or (ooxml-columns-end text i) (return nil))))
-                   (t (cond ((find c *blank-characters*) (when word (setf word :blank)))
+                   (t (cond ((blank-char-p c) (when word (setf word :blank)))
                             ((or (alpha-char-p c) (char= c #\_))
                              (when (eq word :blank) (return nil))
                              (setf word t))
@@ -525,11 +523,11 @@ O(TEXT)."
   (let ((scanner (cdr (assoc kind *ooxml-value-scanners*))))
     (case kind
       ((:formula :condition) (ooxml-formula-p text (eq kind :condition)))
-      (:cells (flet ((blank-p (c) (find c *blank-characters*)))
-                (loop for start = (position-if-not #'blank-p text) then (position-if-not #'blank-p text :start end)
-                      while start
-                      for end = (or (position-if #'blank-p text :start start) (length text))
-                      always (cl-ppcre:scan scanner text :start start :end end))))
+      (:cells (loop for start = (position-if-not #'blank-char-p text)
+                      then (position-if-not #'blank-char-p text :start end)
+                    while start
+                    for end = (or (position-if #'blank-char-p text :start start) (length text))
+                    always (cl-ppcre:scan scanner text :start start :end end)))
       (t (and (cl-ppcre:scan scanner text) t)))))
 
 (defun ooxml-other-text (tree)

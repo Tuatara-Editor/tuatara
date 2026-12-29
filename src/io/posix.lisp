@@ -280,10 +280,10 @@ so no garbage is made for them; BODY must not keep SAP."
 (declaim (inline foreign-free %accept4 %bind %closedir %connect %copy-file-range %execv %execve %fchmodat %fcntl
                  %fdopendir %fgetxattr %getxattr %flistxattr %fsetxattr %fstatfs %fstatvfs %futimens %getgroups
                  %getsockopt %inotify-add-watch %inotify-init1 %inotify-rm-watch %ioctl %ioctl-with-int %lgetxattr
-                 %linkat %linkat-named %listen %lsetxattr %memfd-create %memset %mkdirat %openat %pidfd-open
-                 %pidfd-send-signal %pipe2 %poll %pread %pwrite %read %readlinkat %realpath %realloc %recvmsg %renameat2
-                 %send %sendmsg %shutdown %socket %socketpair %statvfs %statx %strlen %symlinkat %sync-file-range
-                 %unlinkat %utimensat %write))
+                 %linkat %linkat-named %listen %lremovexattr %lsetxattr %memfd-create %memset %mkdirat %openat
+                 %pidfd-open %pidfd-send-signal %pipe2 %poll %pread %pwrite %read %readlinkat %realpath %realloc
+                 %recvmsg %renameat2 %send %sendmsg %shutdown %socket %socketpair %statvfs %statx %strlen %symlinkat
+                 %sync-file-range %unlinkat %utimensat %write))
 
 (define-c-function ("memset" %memset) :pointer (sap :pointer) (octet :int) (count :size))
 (define-c-function ("strlen" %strlen) :size (sap :pointer))
@@ -312,6 +312,7 @@ so no garbage is made for them; BODY must not keep SAP."
 (define-c-function ("getxattr" %getxattr) :long (path :pointer) (name :pointer) (value :pointer) (size :size))
 (define-c-function ("lsetxattr" %lsetxattr) :int (path :pointer) (name :pointer) (value :pointer) (size :size)
   (flags :int))
+(define-c-function ("lremovexattr" %lremovexattr) :int (path :pointer) (name :pointer))
 (define-c-function ("flistxattr" %flistxattr) :long (fd :int) (names :pointer) (size :size))
 (define-c-function ("fgetxattr" %fgetxattr) :long (fd :int) (name :pointer) (value :pointer) (size :size))
 (define-c-function ("fsetxattr" %fsetxattr) :int (fd :int) (name :pointer) (value :pointer) (size :size) (flags :int))
@@ -323,6 +324,7 @@ so no garbage is made for them; BODY must not keep SAP."
 (define-c-function ("ioctl" %ioctl-with-int) :int (fd :int) (request :ulong) (argument :int))
 (define-c-function ("copy_file_range" %copy-file-range) :long
   (in :int) (in-offset :pointer) (out :int) (out-offset :pointer) (length :size) (flags :uint))
+(define-c-function ("syncfs" %syncfs) :int (fd :int))
 (define-c-function ("sync_file_range" %sync-file-range) :int (fd :int) (offset :long) (length :long) (flags :uint))
 (define-c-function ("read" %read) :long (fd :int) (sap :pointer) (count :size))
 (define-c-function ("send" %send) :long (fd :int) (sap :pointer) (count :size) (flags :int))
@@ -402,12 +404,17 @@ changed, in nanoseconds."))
 
 (setf (documentation 'make-stamp 'function) "Return a stamp with the given fields.")
 
+(defun mode-kind (mode)
+  "The kind of file the mode bits MODE tell: :REGULAR, :DIRECTORY, :FIFO,
+:CHARACTER-DEVICE, :BLOCK-DEVICE, :SOCKET, :SYMLINK or :OTHER."
+  (case (logand mode #o170000)
+    (#o100000 :regular) (#o040000 :directory) (#o010000 :fifo) (#o020000 :character-device)
+    (#o060000 :block-device) (#o140000 :socket) (#o120000 :symlink) (t :other)))
+
 (defun stamp-kind (stamp)
   "The kind of file STAMP describes: :REGULAR, :DIRECTORY, :FIFO, :CHARACTER-DEVICE,
 :BLOCK-DEVICE, :SOCKET, :SYMLINK or :OTHER."
-  (case (logand (stamp-mode stamp) #o170000)
-    (#o100000 :regular) (#o040000 :directory) (#o010000 :fifo) (#o020000 :character-device)
-    (#o060000 :block-device) (#o140000 :socket) (#o120000 :symlink) (t :other)))
+  (mode-kind (stamp-mode stamp)))
 
 (defun now-nanoseconds ()
   "The time now, in nanoseconds since 1970, as a stamp has it."
@@ -513,9 +520,10 @@ garbage is made (WITH-C-STRING), so the cost does not grow with its length."
 
 (defun mount-root-at-p (dirfd &optional name)
   "True when NAME (a string, or octets) in the directory open as DIRFD, or that
-directory itself with no NAME, is where something is mounted: a drive, or a directory shown there a second time (mount
---bind), which has the device number of the drive around it. NIL when it is
-not, or the system does not say (Linux before 5.8)."
+directory itself with no NAME, is where something is mounted: a drive, or a
+directory shown there a second time (mount --bind), which has the device number
+of the drive around it. NIL when it is not, or the system does not say (Linux
+before 5.8)."
   (let ((buffer (statx-fields dirfd (or name "") (if name +at-symlink-nofollow+ +at-empty-path+))))
     ;; STATX_ATTR_MOUNT_ROOT, among the attributes set and among those the system tells
     (and buffer
@@ -654,7 +662,7 @@ there is no such file, a FILE-SYSTEM-ERROR for any other failure."
              ;; not following, the slashes at the end are passed over, the name not copied
              (end (if (or follow (<= (length name) 1))
                       (length name)
-                      (max 1 (1+ (or (position #\/ name :from-end t :test-not #'char=) -1))))))
+                      (max 1 (1+ (or (position-if-not (lambda (c) (char= c #\/)) name :from-end t) -1))))))
         (statx-fields +at-fdcwd+ name (if follow 0 +at-symlink-nofollow+) :end end))
     (cond (buffer (statx-buffer-stamp buffer))
           ((errno-missing-p errno) nil)
@@ -1508,11 +1516,14 @@ says (the Umask line of /proc/self/status), read once and kept, never set;
 
 (defun set-path-mode (path mode)
   "Give the entry at PATH the permissions MODE, never what a link there leads
-to: a link is left as it is. True when done, NIL when not (a link, or no
-entry there). Refused (WRITING-REFUSED) where nothing may be written."
+to: a link is left as it is. A FILE-SYSTEM-ERROR when it cannot be done (a link,
+no entry there, a file system without permissions). Refused (WRITING-REFUSED)
+where nothing may be written. Returns PATH."
   (check-writing path "change the permissions of" :follow nil)
   (with-c-string (name (native path))
-    (zerop (%fchmodat +at-fdcwd+ name mode +at-symlink-nofollow+))))
+    (unless (zerop (%fchmodat +at-fdcwd+ name mode +at-symlink-nofollow+))
+      (fail "change the permissions of" path)))
+  path)
 
 (defun listen-at (path &key (backlog 16))
   "A local socket bound at PATH, listening, as a descriptor that ACCEPT-ON
@@ -1528,8 +1539,7 @@ where nothing may be written."
                    (unless (zerop (%bind fd sap length))
                      (fail "listen at" path))))
            ;; the socket itself, never what a link put in its place points at
-           (unless (set-path-mode path #o600)
-             (fail "make for you alone" path))
+           (set-path-mode path #o600)
            (unless (zerop (%listen fd backlog))
              (fail "listen at" path))
            (setf done t)
@@ -1852,6 +1862,16 @@ written."
         (with-octets-sap (value-sap (if (plusp (length octets)) octets (make-array 1 :element-type '(unsigned-byte 8))))
           (zerop (%lsetxattr sap key-sap value-sap (length octets) 0)))))))
 
+(defun remove-path-xattr (path name)
+  "Take the extended attribute NAME off the file or directory at PATH, a link itself
+and not what it leads to. True when it was there and is gone. Refused
+\(WRITING-REFUSED) where nothing may be written."
+  (check-writing path "mark" :follow nil)
+  (let ((key (sb-ext:string-to-octets name :external-format :latin-1 :null-terminate t)))
+    (with-c-string (sap (native path))
+      (with-octets-sap (key-sap key)
+        (zerop (%lremovexattr sap key-sap))))))
+
 ;;; Directories and unnamed files
 
 (defun sync-directory (directory)
@@ -1861,6 +1881,22 @@ renamed over another is then there after a power cut too."
               (sb-posix:open (native directory) (logior sb-posix:o-rdonly sb-posix:o-directory +o-cloexec+)))))
     (when fd
       (tuatara.runtime:ignoring-errors-reported ("syncing ~a" directory) (sb-posix:fsync fd))
+      (sb-posix:close fd))))
+
+(defun sync-file-system (path)
+  "Put on its disk all that was written to the file system of the directory PATH
+is in, by any program, and wait for it (syncfs): one call for a tree of any
+number of files. A FILE-SYSTEM-ERROR when that fails, as when what was written
+does not fit after all. File systems that cannot are let be. Complexity: the
+octets not on the disk yet."
+  (let ((fd (handler-case (sb-posix:open (parent-path path)
+                                         (logior sb-posix:o-rdonly +o-directory+ +o-cloexec+))
+              (sb-posix:syscall-error (e) (fail "open" (parent-path path) (sb-posix:syscall-errno e))))))
+    (unwind-protect
+         (unless (zerop (%syncfs fd))
+           (let ((errno (sb-alien:get-errno)))
+             (unless (member errno (list sb-posix:einval sb-posix:erofs sb-posix:enosys))
+               (fail "put on the disk" path errno))))
       (sb-posix:close fd))))
 
 (defconstant +o-noatime+ #o1000000
@@ -1994,7 +2030,7 @@ written, told by the directory opened."
   "Held while the names of accounts and groups are looked up, which the system
 does in one place for every thread.")
 
-(defvar *owner-names* (make-hash-table :test 'equal)
+(defvar *owner-names* (make-hash-table :test 'equal :synchronized t)
   "The names of accounts and groups looked up so far, by (:USER . user id
 \(UID)) and (:GROUP . group id (GID)); NIL for a number with no name.")
 
@@ -2014,19 +2050,23 @@ answer, NIL when the lookup failed."
 (defun looked-up-name (kind number)
   "The name of the account (KIND :USER) or group (KIND :GROUP) whose number is
 NUMBER, looked up once and kept (*OWNER-NAMES*); NIL when it has none, or
-when it could not be looked up this time."
-  (sb-thread:with-mutex (*owner-names-lock*)
-    (let ((key (cons kind number)))
-      (multiple-value-bind (name found) (gethash key *owner-names*)
-        (if found
-            name
-            ;; a lookup that failed (the directory service away) is not kept: it is made again next time
-            (multiple-value-bind (name kept)
-                (tuatara.runtime:handling-errors-reported ("looking up the name of ~(~a~) ~d" kind number)
-                    (system-owner-name kind number)
-                  (error () (values nil nil)))
-              (when kept (setf (gethash key *owner-names*) name))
-              name))))))
+when it could not be looked up this time. One kept is given at once, also
+while another is being looked up."
+  (let ((key (cons kind number)))
+    (flet ((kept ()
+             (multiple-value-bind (name found) (gethash key *owner-names*)
+               (when found (return-from looked-up-name name)))))
+      (kept)
+      (sb-thread:with-mutex (*owner-names-lock*)
+        ;; looked up by another thread, maybe, while the lock was waited for
+        (kept)
+        ;; a lookup that failed (the directory service away) is not kept: it is made again next time
+        (multiple-value-bind (name kept)
+            (tuatara.runtime:handling-errors-reported ("looking up the name of ~(~a~) ~d" kind number)
+                (system-owner-name kind number)
+              (error () (values nil nil)))
+          (when kept (setf (gethash key *owner-names*) name))
+          name)))))
 
 (defun owner-name (uid)
   "The name of the account whose number is user id (UID) (a file's owner:

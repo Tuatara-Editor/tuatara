@@ -149,6 +149,13 @@ none, its NONE words; for example, Open file (listing, 12 so far): ."
                          (if (functionp prompt) (funcall prompt) prompt))
                        (and words (format nil "~{~a~^; ~}" words)))))
 
+(defun prompt-told (text)
+  "TEXT, a question's prompt or a line of what is shown beside it, as it is
+shown: (secret) in place of what a variable marked secret holds
+\(TUATARA.RUNTIME:SECRETS-HIDDEN), and its control characters written out
+\(ESCAPE-CONTROLS)."
+  (values (escape-controls (tuatara.runtime:secrets-hidden text))))
+
 (defun take-in-source (editor)
   "Call the SOURCE of the completing read under way, when it has one, to take
 in what was found in the background: its candidates worked out again when
@@ -162,7 +169,7 @@ True while more may come."
               (completion-listed completion) listed)
         (when changed (setf (completion-stale completion) t))
         (when (editor-minibuffer-active editor)
-          (let ((prompt (values (escape-controls (shown-prompt completion)))))
+          (let ((prompt (prompt-told (shown-prompt completion))))
             (unless (equal prompt (editor-minibuffer-prompt editor))
               (setf (editor-minibuffer-prompt editor) prompt))))
         working))))
@@ -262,8 +269,13 @@ wide as the widest entry (KEY-HINT-COLUMN-WIDTH)."
 MAX-ROWS and COLUMN-WIDTH, without laying them out."
   (min (max 0 max-rows) (ceiling (length entries) (key-hint-columns entries width column-width))))
 
+(defun all-keys-note ()
+  "The words ending a list of keys with no room for all: the key that lists
+them (*PREFIX-HELP-KEY*)."
+  (format nil "... ~a lists all" *prefix-help-key*))
+
 (defun key-hint-rows (entries width max-rows
-                      &key (note (format nil "... ~a lists all" *prefix-help-key*)) column-width unavailable)
+                      &key (note (all-keys-note)) column-width unavailable)
   "Lay out key-hint ENTRIES, a list of (KEY . NAME), in columns fitting WIDTH
 and at most MAX-ROWS rows, as panel rows (STRING FACE SPANS). The columns are
 COLUMN-WIDTH wide when given (KEY-HINT-COLUMN-WIDTH, the same for groups shown
@@ -648,25 +660,32 @@ read whole, as the minibuffer's are."
         (values '() text '()))))
 
 (defvar *key-hint-entries-kept* nil
-  "What KEY-HINT-ENTRIES last made, as (BUFFER KEY ENTRIES . UNAVAILABLE): the
-buffer it was made for, held by a weak pointer so that it can go once killed,
-the pending keys and key maps, with the entries and the keys of those that
-cannot run there, so that the panel's height and its rows, asked for in one
-frame and in each frame after, walk the key maps once.")
+  "What KEY-HINT-ENTRIES last made, as (BUFFER KEY ENTRIES PENDING .
+UNAVAILABLE): the buffer it was made for, held by a weak pointer so that it can
+go once killed, the pending keys and key maps, with the entries. UNAVAILABLE is
+the keys of those that cannot run there, as it was when PENDING, the list of
+the keys, was typed. The panel's height and its rows, asked for in one frame
+and in each frame after, so walk the key maps once.")
 
 (defun key-hint-entries (editor)
   "The entries, (KEY . NAME), of the keys that can follow the keys EDITOR has
 pending, in the active key maps, and as a second value the keys of those whose
-commands cannot run in the current buffer (KEY-HINTS-UNAVAILABLE); made again
-only when the keys, the key maps or the buffer changed."
-  (let ((key (list (editor-pending editor) *keymaps-generation* (active-keymaps editor)))
+commands cannot run in the current buffer (KEY-HINTS-UNAVAILABLE). The entries
+are made again only when the keys, the key maps or the buffer changed, the
+second value each time the keys are typed anew, as what can run there may have
+changed in between."
+  (let ((pending (editor-pending editor))
+        (key (list (editor-pending editor) *keymaps-generation* (active-keymaps editor)))
         (buffer (selected-window-buffer editor))
         (kept *key-hint-entries-kept*))
     (unless (and kept (eq (sb-ext:weak-pointer-value (first kept)) buffer) (equal (second kept) key))
-      (let ((entries (prefix-entries (active-keymaps editor) (editor-pending editor))))
-        (setf kept (list* (sb-ext:make-weak-pointer buffer) key entries (key-hints-unavailable editor))
-              *key-hint-entries-kept* kept)))
-    (values (third kept) (cdddr kept))))
+      (setf kept (list* (sb-ext:make-weak-pointer buffer) key (prefix-entries (third key) pending) nil nil)
+            *key-hint-entries-kept* kept))
+    (destructuring-bind (entries typed . unavailable) (cddr kept)
+      (unless (eq typed pending)
+        (setf unavailable (key-hints-unavailable editor)
+              (cdddr kept) (cons pending unavailable)))
+      (values entries unavailable))))
 
 (defun key-hint-parts (editor)
   "The key hints for the keys EDITOR has pending, as the panel shows them: a

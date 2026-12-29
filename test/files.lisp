@@ -18,7 +18,13 @@ so that none is left for a later test to find."
 (defun forget-kept-indexes (directory)
   "Remove the indexes kept on disk for DIRECTORY and the directories in it
 (those of a directory kept read in a test), so that no test leaves one in the
-cache directory."
+cache directory. One still being read, and written there, is waited for: its
+thread would write on in the directory as it is removed."
+  (tuatara.runtime:wait-until
+   (lambda ()
+     (notany (lambda (thread) (equal "tuatara reading an indexed directory" (sb-thread:thread-name thread)))
+             (sb-thread:list-all-threads)))
+   30)
   (let ((indexes (merge-pathnames "indexes/" (tuatara.io:cache-directory)))
         (prefix (tuatara.io:path-file-name (namestring directory))))
     (dolist (kept (ignore-errors (uiop:subdirectories indexes)))
@@ -166,6 +172,38 @@ puts there is removed afterwards."
   `(let ((,buffer (tuatara.io:visit-file ,path)))
      (unwind-protect (progn ,@body)
        (tuatara.buffer:kill-buffer ,buffer))))
+
+(defmacro with-test-home ((home) &body body)
+  "Run BODY with HOME bound to a home directory of the test's own, in a new
+temporary directory, holding the directories Documents/ and notes/ and the file
+todo.org: ~ leads there meanwhile, never to your own home, and HOME is as it
+was afterwards (unset when it was)."
+  (let ((old (gensym "OLD")) (dir (gensym "DIR")))
+    `(with-test-directory (,dir)
+       (let ((,home (merge-pathnames "home/" ,dir))
+             (,old (uiop:getenv "HOME")))
+         (ensure-directories-exist (merge-pathnames "Documents/" ,home))
+         (ensure-directories-exist (merge-pathnames "notes/" ,home))
+         (put-file (merge-pathnames "todo.org" ,home) "* one")
+         (unwind-protect
+              (progn (sb-posix:setenv "HOME" (string-right-trim "/" (namestring ,home)) 1)
+                     ;; the directory ~ named a moment ago is looked up again
+                     (tuatara.runtime:forget-kept-answer tuatara.io::*default-directory-kept*)
+                     ,@body)
+           (if ,old (sb-posix:setenv "HOME" ,old 1) (sb-posix:unsetenv "HOME"))
+           (tuatara.runtime:forget-kept-answer tuatara.io::*default-directory-kept*))))))
+
+(defun save-buffer-file (buffer &key (path (tuatara.buffer:buffer-file buffer)) force)
+  "Save BUFFER as PATH (its file by default) now, safely (WRITE-TEXT-FILE),
+checked first as every save is (BEGIN-SAVE): a file changed on disk since the
+buffer read or saved it signals FILE-CHANGED-ON-DISK unless FORCE. Returns the
+file written."
+  (multiple-value-bind (path expected version content transform mappings) (tuatara.io::begin-save buffer path force)
+    (let ((written (tuatara.io::transformed-text transform (tuatara.text:version-rope version))))
+      (multiple-value-bind (stamp target in-place)
+          (tuatara.io:write-text-file written path :expected expected :mappings mappings)
+        (tuatara.io::record-save buffer path stamp content written in-place)
+        target))))
 
 (defun put-file (path text)
   "Make the file at PATH hold TEXT (a string), as a new file."
@@ -407,7 +445,7 @@ files, whatever it is: nothing is cloned to find out."
           (true (tuatara.buffer:buffer-local b :read-only))
           (fail (tuatara.buffer:buffer-insert b 0 "x"))
           (fail (tuatara.buffer:buffer-undo b))
-          (fail (tuatara.io:save-buffer-file b))
+          (fail (save-buffer-file b))
           (fail (tuatara.io:start-save b))
           (is eq :stale (tuatara.io:check-file b))      ; stays stale until reverted
           (tuatara.io:revert-buffer-file b)
@@ -747,7 +785,7 @@ that BUFFER's mapping holds."
         (wait-for-snapshots)
         (is eq :snapshot (tuatara.io:file-isolation b))
         (tuatara.buffer:buffer-insert b 0 "remote ")
-        (tuatara.io:save-buffer-file b)
+        (save-buffer-file b)
         (is string= (concatenate 'string "remote " *lines-text*) (file-text path)))
       (is equal '("shared.txt") (directory-names dir)))))
 
@@ -813,37 +851,42 @@ that BUFFER's mapping holds."
     (with-visited (b "/proc/self/comm")
       (unwind-protect
            (progn (tuatara.buffer:buffer-replace b 0 (tuatara.buffer:buffer-size b) "tuatara-test")
-                  (tuatara.io:save-buffer-file b)
+                  (save-buffer-file b)
                   (is string= (format nil "tuatara-test~%") (uiop:read-file-string "/proc/self/comm")))
         (with-open-file (out "/proc/self/comm" :direction :output :if-exists :overwrite)
           (write-string old out))))))
 
-(defun count-opens (path function)
+(defun inotify-to-be-had-p ()
+  "True when the system gives this account an inotify instance, asked of the system itself and not of what is tested;
+NIL when it has as many as it may have, or no file descriptor is left. Any other answer is an error."
+  (let ((fd (sb-alien:alien-funcall (sb-alien:extern-alien "inotify_init1" (function sb-alien:int sb-alien:int)) 0)))
+    (cond ((>= fd 0) (sb-posix:close fd) t)
+          ((member (sb-alien:get-errno) (list sb-posix:emfile sb-posix:enfile)) nil)
+          (t (error "inotify_init1: ~a" (sb-int:strerror (sb-alien:get-errno)))))))
+
+(defmacro with-inotify ((inotify) &body body)
+  "Run BODY with INOTIFY an inotify instance of its own, closed afterwards. An account may hold only so many, those of
+every program and test run counted: when the system has none left (INOTIFY-TO-BE-HAD-P), the tests of BODY are skipped,
+and it is said why. An error when it has one and TUATARA.IO::INOTIFY-OPEN gives none."
+  `(let ((,inotify (or (tuatara.io::inotify-open)
+                       (and (inotify-to-be-had-p)
+                            (or (tuatara.io::inotify-open) (error "INOTIFY-OPEN gives no instance, and there is one"))))))
+     (if (null ,inotify)
+         (skip "no inotify instance is left for this account" (true nil))
+         (unwind-protect (progn ,@body)
+           (tuatara.runtime:close-fd-quietly ,inotify)))))
+
+(defun count-opens (inotify path function)
   "Call FUNCTION, of no arguments, its errors taken as its value, and return
 how many times the file at PATH was opened meanwhile, as the system's file
 events say (opened, not only named or examined), and FUNCTION's value as a
-second value."
-  (let ((watch (sb-alien:alien-funcall (sb-alien:extern-alien "inotify_init1"
-                                                              (function sb-alien:int sb-alien:int)) #o4000)))
-    (when (minusp watch)
-      (error "No inotify instance to count opens with (~a): another run may hold all this account may have"
-             (sb-int:strerror (sb-alien:get-errno))))
-    (unwind-protect
-         (progn
-           (sb-alien:alien-funcall (sb-alien:extern-alien "inotify_add_watch"
-                                                          (function sb-alien:int sb-alien:int sb-alien:c-string
-                                                                    sb-alien:unsigned-int))
-                                   watch (namestring path) #x20) ; IN_OPEN
-           (let* ((value (handler-case (funcall function) (error (e) e)))
-                  (events (make-array 4096 :element-type '(unsigned-byte 8)))
-                  (got (tuatara.io:with-octets-sap (sap events)
-                         (sb-alien:alien-funcall (sb-alien:extern-alien "read" (function sb-alien:long sb-alien:int
-                                                                                         sb-sys:system-area-pointer
-                                                                                         sb-alien:unsigned-long))
-                                                 watch sap 4096))))
-             ;; an event on the watched file itself has no name: 16 octets each
-             (values (if (plusp got) (floor got 16) 0) value)))
-      (sb-posix:close watch))))
+second value. INOTIFY is the inotify instance asked."
+  (let* ((watch (tuatara.io::inotify-watch inotify (namestring path) #x20)) ; IN_OPEN
+         (value (handler-case (funcall function) (error (e) e)))
+         (opens (count-if (lambda (event) (logtest #x20 (second event)))
+                          (tuatara.io::inotify-events inotify (make-array 65536 :element-type '(unsigned-byte 8))))))
+    (tuatara.io::inotify-unwatch inotify watch)
+    (values opens value)))
 
 (define-test (visiting-and-saving devices-never-opened)
   ;; a named pipe or a device, reached by a link, is refused before it is opened: opening a serial
@@ -856,22 +899,23 @@ second value."
       (sb-posix:mkfifo fifo #o600)
       (sb-posix:symlink fifo link)
       (sb-posix:symlink "/dev/null" null-link)
-      ;; the count sees a real open
-      (is = 1
-          (count-opens fifo
-                       (lambda ()
-                         (sb-posix:close (sb-posix:open fifo (logior sb-posix:o-rdonly sb-posix:o-nonblock))))))
-      (dolist (try (list (lambda () (tuatara.io:visit-file link :safe t))
-                         (lambda () (tuatara.io:visit-file link))
-                         (lambda () (tuatara.io:open-for-reading link t))
-                         (lambda () (tuatara.io:call-with-file link (constantly t)))
-                         (lambda () (tuatara.io:file-text link :limit 100))
-                         (lambda () (tuatara.io:file-head link))
-                         (lambda () (tuatara.io:read-entry-start dir (tuatara.text:string-octets "evidence.txt") 10))
-                         (lambda () (tuatara.io:copy-regular-file link (namestring (merge-pathnames "copy" dir))))))
-        (multiple-value-bind (opens value) (count-opens fifo try)
-          (is = 0 opens)
-          (true (or (null value) (typep value 'tuatara.io:file-system-error)))))
+      (with-inotify (inotify)
+        ;; the count sees a real open
+        (is = 1
+            (count-opens inotify fifo
+                         (lambda ()
+                           (sb-posix:close (sb-posix:open fifo (logior sb-posix:o-rdonly sb-posix:o-nonblock))))))
+        (dolist (try (list (lambda () (tuatara.io:visit-file link :safe t))
+                           (lambda () (tuatara.io:visit-file link))
+                           (lambda () (tuatara.io:open-for-reading link t))
+                           (lambda () (tuatara.io:call-with-file link (constantly t)))
+                           (lambda () (tuatara.io:file-text link :limit 100))
+                           (lambda () (tuatara.io:file-head link))
+                           (lambda () (tuatara.io:read-entry-start dir (tuatara.text:string-octets "evidence.txt") 10))
+                           (lambda () (tuatara.io:copy-regular-file link (namestring (merge-pathnames "copy" dir))))))
+          (multiple-value-bind (opens value) (count-opens inotify fifo try)
+            (is = 0 opens)
+            (true (or (null value) (typep value 'tuatara.io:file-system-error))))))
       (let ((refusal (handler-case (tuatara.io:visit-file null-link :safe t)
                        (tuatara.io:file-system-error (e) (tuatara.io:file-system-error-reason e)))))
         (true (search "a device" refusal)))
@@ -1026,6 +1070,15 @@ it has ro among its options."
        (sb-int:encapsulate 'tuatara.defaults::message 'said #',put)
        (unwind-protect (progn ,@body)
          (sb-int:unencapsulate 'tuatara.defaults::message 'said)))))
+
+(defun call-with-writes-met (function meet)
+  "Call FUNCTION, MEET called with the name of each file a save writes, on the thread that writes it, before it does."
+  (sb-int:encapsulate 'tuatara.io:write-text-file 'met
+                      (lambda (original rope path &rest options)
+                        (funcall meet (file-namestring path))
+                        (apply original rope path options)))
+  (unwind-protect (funcall function)
+    (sb-int:unencapsulate 'tuatara.io:write-text-file 'met)))
 
 (defmacro with-renames ((function) &body body)
   "Run BODY with FUNCTION, a function form, called round each renaming of a new text over its file by a save: with a
@@ -1196,7 +1249,7 @@ function doing it, and the file's name."
       (with-visited (b path)
         (tuatara.buffer:buffer-insert b 3 " two")
         (let ((before (tuatara.io:path-stamp path)))
-          (tuatara.io:save-buffer-file b)
+          (save-buffer-file b)
           (let ((after (tuatara.io:path-stamp path)))
             (is = #o640 (logand (tuatara.io:stamp-mode after) #o7777))
             (isnt = (tuatara.io:stamp-ino before) (tuatara.io:stamp-ino after))
@@ -1207,7 +1260,7 @@ function doing it, and the file's name."
       (sb-posix:chmod (namestring path) #o755)
       (with-visited (b path)
         (tuatara.buffer:buffer-insert b 0 "#")
-        (tuatara.io:save-buffer-file b)
+        (save-buffer-file b)
         (is = #o755 (logand (tuatara.io:stamp-mode (tuatara.io:path-stamp path)) #o7777)))
       (sb-posix:chmod (namestring path) #o644)
       ;; a symbolic link stays a link, and the file it names gets the text
@@ -1215,7 +1268,7 @@ function doing it, and the file's name."
         (sb-posix:symlink "data.txt" (namestring link))
         (with-visited (b link)
           (tuatara.buffer:buffer-insert b 0 "via link: ")
-          (tuatara.io:save-buffer-file b))
+          (save-buffer-file b))
         (is eq :symlink (tuatara.io:stamp-kind (tuatara.io:path-stamp link :follow nil)))
         (is string= "via link: #one two" (file-text path)))
       ;; a file with two names is written in place, so both names see the new text
@@ -1224,7 +1277,7 @@ function doing it, and the file's name."
         (sb-posix:link (namestring path) (namestring other))
         (with-visited (b path)
           (tuatara.buffer:buffer-insert b 0 "both ")
-          (tuatara.io:save-buffer-file b))
+          (save-buffer-file b))
         (is = inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path)))
         (is string= "both via link: #one two" (file-text other)))
       ;; a new file gets the permissions the umask allows
@@ -1232,7 +1285,7 @@ function doing it, and the file's name."
             (umask (let ((u (sb-posix:umask 0))) (sb-posix:umask u) u)))
         (with-visited (b new)
           (tuatara.buffer:buffer-insert b 0 "fresh")
-          (tuatara.io:save-buffer-file b))
+          (save-buffer-file b))
         (is = (logand #o666 (lognot umask)) (logand (tuatara.io:stamp-mode (tuatara.io:path-stamp new)) #o777))
         (is string= "fresh" (file-text new)))
       ;; a save told to stop leaves the file as it was
@@ -1254,17 +1307,17 @@ function doing it, and the file's name."
         (replace-by-rename path "theirs")
         (is eq :changed (tuatara.io:check-file b))
         (is string= "Changed on disk" (tuatara.defaults::files-mode-line nil b))
-        (fail (tuatara.io:save-buffer-file b) tuatara.io:file-changed-on-disk)
+        (fail (save-buffer-file b) tuatara.io:file-changed-on-disk)
         (fail (tuatara.io:start-save b) tuatara.io:file-changed-on-disk)
         (is string= "theirs" (file-text path))
-        (tuatara.io:save-buffer-file b :force t)
+        (save-buffer-file b :force t)
         (is string= "mine: original" (file-text path))
         (is eq nil (tuatara.io:check-file b))
         ;; deleted on disk: saving writes it again without asking
         (delete-file path)
         (is eq :deleted (tuatara.io:check-file b))
         (tuatara.buffer:buffer-insert b 0 "again ")
-        (tuatara.io:save-buffer-file b)
+        (save-buffer-file b)
         (is string= "again mine: original" (file-text path))
         (is eq nil (tuatara.io:check-file b))))))
 
@@ -1699,7 +1752,7 @@ function doing it, and the file's name."
                  (is equal (list b) changed))
                (is eq :changed (tuatara.io:file-disk-state b))
                ;; saved over: what the watcher saw of the file before is not taken
-               (tuatara.io:save-buffer-file b :force t)
+               (save-buffer-file b :force t)
                (tuatara.io:watch-files (list b))
                (loop repeat 50 do (tuatara.io:take-file-looks) (sleep 0.01))
                (is eq nil (tuatara.io:file-disk-state b)))
@@ -1845,7 +1898,7 @@ one starts afresh."
                     :file path
                     :width 120)
         (true (tuatara.frontend.fake:fake-frame-showing f "with this buffer? (y or n, then RET)"))
-        (true (tuatara.frontend.fake:fake-frame-showing f "Not saved"))
+        (true (tuatara.frontend.fake:fake-frame-showing f "doc.txt is not saved: its file changed on disk;"))
         (is string= "theirs" (file-text path))
         (tuatara.buffer:kill-buffer (session-buffer editor)))
       ;; y overwrites it
@@ -1911,7 +1964,7 @@ one starts afresh."
           (declare (ignore f))
           (let ((b (session-buffer editor)))
             (is string= (cl-ppcre:regex-replace-all "abc" text "xyz") (tuatara.buffer:buffer-string b))
-            (tuatara.io:save-buffer-file b)
+            (save-buffer-file b)
             (is string= (cl-ppcre:regex-replace-all "abc" text "xyz") (file-text path))
             (tuatara.buffer:kill-buffer b))))
       (is equal '("rows.txt") (directory-names dir)))))
@@ -1928,7 +1981,7 @@ one starts afresh."
         (is string= name (tuatara.buffer:buffer-name b))
         (is string= path (tuatara.io:native (tuatara.buffer:buffer-file b)))
         (tuatara.buffer:buffer-insert b 0 "a,b")
-        (tuatara.io:save-buffer-file b))
+        (save-buffer-file b))
       (is string= "a,b" (file-text (sb-ext:parse-native-namestring path)))
       (sb-posix:mkfifo (concatenate 'string (tuatara.io:native dir) "pipe") #o600)
       (ensure-directories-exist (merge-pathnames "sub/" dir))
@@ -2823,7 +2876,7 @@ length, and a line inserted near the end. Returns the text it has then."
         (with-visited (b path)
           (is eq :leased (tuatara.io:file-isolation b))
           (let ((new (edit-far-apart b)))
-            (tuatara.io:save-buffer-file b)
+            (save-buffer-file b)
             ;; the same file, only the changes written; the buffer still reads it, leased again
             (is = inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path)))
             (is string= new (file-text path))
@@ -2852,7 +2905,7 @@ length, and a line inserted near the end. Returns the text it has then."
         (let ((inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path))))
           (with-visited (b path)
             (tuatara.buffer:buffer-insert b 0 "first ")
-            (tuatara.io:save-buffer-file b)
+            (save-buffer-file b)
             (isnt = inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path)))
             (is string= (concatenate 'string "first " *long-lines-text*) (file-text path))))
         ;; where blocks are shared, a new file as before (a file system that really shares them)
@@ -2862,7 +2915,7 @@ length, and a line inserted near the end. Returns the text it has then."
           (when (tuatara.io::shares-blocks-p dir)
             (with-visited (b path)
               (let ((new (edit-far-apart b)))
-                (tuatara.io:save-buffer-file b)
+                (save-buffer-file b)
                 (isnt = inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path)))
                 (is string= new (file-text path))))))
         (tuatara.io:finish-leases)
@@ -2910,7 +2963,7 @@ length, and a line inserted near the end. Returns the text it has then."
              (is equal (tuatara.io:cache-directory) (tuatara.io:scratch-directory path))
              (with-visited (b path)
                (let ((new (edit-far-apart b)))
-                 (tuatara.io:save-buffer-file b)
+                 (save-buffer-file b)
                  (is = inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path)))
                  (is string= new (file-text path))))
              (tuatara.io:finish-leases)
@@ -2929,7 +2982,7 @@ length, and a line inserted near the end. Returns the text it has then."
              (inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path))))
         (with-visited (b path)
           (let ((new (edit-far-apart b)))
-            (tuatara.io:save-buffer-file b)
+            (save-buffer-file b)
             (isnt = inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path)))
             (is string= new (file-text path))
             (is string= new (tuatara.buffer:buffer-string b))))
@@ -2953,7 +3006,7 @@ then cut short there, as by a crash. Returns the steps and the text saved."
                                          (when (and stop (= stop (length steps)))
                                            (throw 'crash nil)))))
         (catch 'crash
-          (tuatara.io:save-buffer-file b))))
+          (save-buffer-file b))))
     (tuatara.io:finish-leases)
     (values (nreverse steps) new)))
 
@@ -3006,13 +3059,13 @@ then cut short there, as by a crash. Returns the steps and the text saved."
             (let ((tuatara.io::*saving-step* (lambda (step)
                                                (when (eq step :file-written)
                                                  (error "The disk is full.")))))
-              (fail (tuatara.io:save-buffer-file b)))
+              (fail (save-buffer-file b)))
             (is string= *long-lines-text* (file-text path))
             (false (journal-there-p path))
             (true (tuatara.buffer:buffer-modified-p b))
             (is string= new (tuatara.buffer:buffer-string b))
             ;; and a second try saves it
-            (tuatara.io:save-buffer-file b)
+            (save-buffer-file b)
             (is string= new (file-text path))))
         (tuatara.io:finish-leases)
         ;; stopped while the file is written: as it was
@@ -3037,7 +3090,7 @@ then cut short there, as by a crash. Returns the steps and the text saved."
         (with-visited (b path)
           (edit-far-apart b)
           (let ((tuatara.io::*saving-step* (lambda (step) (when (eq step :file-written) (throw 'crash nil)))))
-            (catch 'crash (tuatara.io:save-buffer-file b))))
+            (catch 'crash (save-buffer-file b))))
         (tuatara.io:finish-leases)
         (let ((mixed (file-text path)))
           (true (journal-there-p path))
@@ -3057,7 +3110,7 @@ then cut short there, as by a crash. Returns the steps and the text saved."
 flushed, as by a crash: the file is then part old and part new, its journal
 beside it."
   (let ((tuatara.io::*saving-step* (lambda (step) (when (eq step :file-written) (throw 'crash nil)))))
-    (catch 'crash (tuatara.io:save-buffer-file buffer))))
+    (catch 'crash (save-buffer-file buffer))))
 
 (define-test (visiting-and-saving save-cut-short-put-back-with-saving-in-place-off)
   ;; a journal left while saving in place was on is used when it is off again: by a visit, a revert and a save
@@ -3094,7 +3147,7 @@ beside it."
             (true (journal-there-p path))
             (let ((tuatara-user:*ext4-save-in-place* nil)
                   (inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path))))
-              (tuatara.io:save-buffer-file b)
+              (save-buffer-file b)
               (isnt = inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path))))
             (false (journal-there-p path))
             (is string= new (file-text path))
@@ -3150,7 +3203,7 @@ file is left part old and part new, its journal beside it."
                          (with-visited (b path)
                            (list (tuatara.buffer:buffer-string b)
                                  (progn (edit-far-apart b)
-                                        (handler-case (progn (tuatara.io:save-buffer-file b) :saved)
+                                        (handler-case (progn (save-buffer-file b) :saved)
                                           (tuatara.io:file-system-error () :refused)))))))))
           (is equal (list *long-lines-text* :refused) (sb-thread:join-thread thread :timeout 30 :default :hung)))
         (tuatara.io:finish-leases)
@@ -3230,11 +3283,11 @@ file is left part old and part new, its journal beside it."
         (with-visited (b path)
           (tuatara.buffer:buffer-insert b 0 "mine, ")
           (dolist (tuatara-user:*ext4-save-in-place* '(t nil))
-            (fail (tuatara.io:save-buffer-file b) 'tuatara.io:file-system-error)
+            (fail (save-buffer-file b) 'tuatara.io:file-system-error)
             (is string= "theirs" (file-text path))
             (true (journal-there-p path)))
           (delete-file (tuatara.io::journal-path (namestring path)))
-          (tuatara.io:save-buffer-file b)
+          (save-buffer-file b)
           (is string= "mine, theirs" (file-text path)))
         (tuatara.io:finish-leases)))))
 
@@ -3434,7 +3487,7 @@ said of writing meanwhile."
         (put-file path *long-lines-text*)
         (with-visited (b path)
           (let ((new (edit-far-apart b)))
-            (tuatara.io:save-buffer-file b)
+            (save-buffer-file b)
             (is string= new (file-text path))))
         (tuatara.io:finish-leases)
         (is equal notes (journal-notes))))))
@@ -3540,7 +3593,7 @@ said of writing meanwhile."
                               (setf marked (- (tuatara.io:stamp-mtime (tuatara.io:fd-stamp fd journal))
                                               (getf (tuatara.io::read-journal-header fd journal) :made)))
                            (sb-posix:close fd))))))))
-            (tuatara.io:save-buffer-file b)))
+            (save-buffer-file b)))
         (tuatara.io:finish-leases)
         (true (and marked (> marked 1500000000)) "~a" marked)))))
 
@@ -3552,7 +3605,7 @@ said of writing meanwhile."
              (tuatara.io::*proc-fd-available* nil))
         (with-visited (b path)
           (let ((new (edit-far-apart b)))
-            (tuatara.io:save-buffer-file b)
+            (save-buffer-file b)
             (isnt = inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path)))
             (is string= new (file-text path))))
         (tuatara.io:finish-leases)
@@ -3571,7 +3624,7 @@ said of writing meanwhile."
           (let ((tuatara.io::*saving-step* (lambda (step)
                                              (when (eq step :text-moved)
                                                (sb-posix:rename (namestring other) (namestring path))))))
-            (handler-case (tuatara.io:save-buffer-file b)
+            (handler-case (save-buffer-file b)
               (tuatara.io:file-changed-on-disk () nil))))
         (tuatara.io:finish-leases)
         (is string= *long-lines-text* (file-text kept))
@@ -3587,7 +3640,7 @@ said of writing meanwhile."
         (unwind-protect
              (with-visited (b path)
                (let ((new (edit-far-apart b)))
-                 (tuatara.io:save-buffer-file b)
+                 (save-buffer-file b)
                  (isnt = inode (tuatara.io:stamp-ino (tuatara.io:path-stamp path)))
                  (is string= new (file-text path))))
           (tuatara.text:close-mapping mapping))
@@ -3600,7 +3653,7 @@ said of writing meanwhile."
       (let ((path (put-file (merge-pathnames "big.txt" dir) *long-lines-text*)))
         (with-visited (b path)
           (edit-far-apart b)
-          (tuatara.io:save-buffer-file b)
+          (save-buffer-file b)
           (let ((regions (car (tuatara.text::mapping-resources (tuatara.buffer:buffer-mapping b)))))
             (true (> (length regions) 1))
             (is = 1 (count-if #'first regions))))
@@ -3729,6 +3782,28 @@ said of writing meanwhile."
       (sb-int:unencapsulate 'tuatara.io::system-owner-name 'failing))
     (is equal (sb-posix:passwd-name (sb-posix:getpwuid uid)) (tuatara.io:owner-name uid))))
 
+(define-test (visiting-and-saving owner-name-kept-given-while-another-is-looked-up)
+  ;; a name known is given at once while the system is slow to say another
+  (let* ((uid (sb-posix:getuid)) (asked (sb-thread:make-semaphore)) (go (sb-thread:make-semaphore)) (slow nil))
+    (tuatara.io:owner-name uid)
+    (sb-int:encapsulate 'tuatara.io::system-owner-name 'slow
+                        (lambda (original kind number)
+                          (declare (ignore original kind number))
+                          (sb-thread:signal-semaphore asked)
+                          (sb-thread:wait-on-semaphore go :timeout 60)
+                          (values "slow" nil)))
+    (unwind-protect
+         (progn
+           (setf slow (sb-thread:make-thread (lambda () (tuatara.io:owner-name 4294967000)) :name "tuatara test owner"))
+           (true (sb-thread:wait-on-semaphore asked :timeout 60))
+           (is equal (sb-posix:passwd-name (sb-posix:getpwuid uid))
+               (sb-thread:join-thread (sb-thread:make-thread (lambda () (tuatara.io:owner-name uid))
+                                                             :name "tuatara test owner known")
+                                      :timeout (* 5 (machine-slowdown)) :default :held-up)))
+      (sb-thread:signal-semaphore go)
+      (when slow (sb-thread:join-thread slow :timeout 60 :default nil))
+      (sb-int:unencapsulate 'tuatara.io::system-owner-name 'slow))))
+
 (define-test (visiting-and-saving backup-of-a-pipe-not-held-up)
   ;; a file put aside for a named pipe just before its backup is made: the backup fails at once,
   ;; never waiting in the open for a program to write to the pipe
@@ -3797,7 +3872,7 @@ said of writing meanwhile."
         (sb-int:encapsulate 'tuatara.io::begin-save 'counting
                             (lambda (function &rest arguments) (incf begun) (apply function arguments)))
         (unwind-protect
-             (progn (fail (tuatara.io:save-buffer-file b) tuatara.io:file-changed-on-disk)
+             (progn (fail (save-buffer-file b) tuatara.io:file-changed-on-disk)
                     (fail (tuatara.io:start-save b) tuatara.io:file-changed-on-disk))
           (sb-int:unencapsulate 'tuatara.io::begin-save 'counting))
         (is = 2 begun)
@@ -3806,7 +3881,7 @@ said of writing meanwhile."
 (define-test (visiting-and-saving edit-during-a-save-s-question)
   ;; work taken in while the question before a save waits is in what is saved, now or in the background
   (with-test-directory (dir)
-    (dolist (save (list #'tuatara.io:save-buffer-file
+    (dolist (save (list #'save-buffer-file
                         (lambda (buffer)
                           (let ((job (tuatara.io:start-save buffer)))
                             (tuatara.runtime:join-within (tuatara.runtime:job-thread job) 10)
@@ -3838,7 +3913,7 @@ said of writing meanwhile."
                                      (setf (tuatara.buffer:buffer-file buffer) (pathname other))
                                      (put-file path "another program's")
                                      (lambda (rope) (push rope given) rope))))
-          (fail (tuatara.io:save-buffer-file b)))
+          (fail (save-buffer-file b)))
         (is equal '(nil) given)
         (true (tuatara.buffer:buffer-modified-p b))
         (is string= "another program's" (file-text path))
@@ -3855,7 +3930,7 @@ said of writing meanwhile."
                                      (declare (ignore host path))
                                      (tuatara.buffer:kill-buffer buffer)
                                      (lambda (rope) (push rope given) rope))))
-          (fail (tuatara.io:save-buffer-file b)))
+          (fail (save-buffer-file b)))
         (is equal '(nil) given)
         (is string= "one" (file-text path))))))
 
@@ -4100,3 +4175,192 @@ said of writing meanwhile."
                        :width 100)
              (is = 2 (length (compared))))
         (mapc #'tuatara.buffer:kill-buffer (compared))))))
+
+(define-test (visiting-and-saving why-files-saved-together-failed-names-no-encrypted-one)
+  ;; the reason is said to every client: with an encrypted file among them it names none, whichever of them the error
+  ;; is of, and says as much as it can; with none, all of it is said
+  (loop for (broken encrypted words named)
+          in '((:gone nil "its directory does not exist" "kea-nest.gpg")
+               (:gone t "its directory does not exist" nil)
+               (:changed nil "kea-nest.gpg changed on disk since" "kea-nest.gpg")
+               (:changed t "it changed on disk since" nil)
+               (:evidence t "it could not be written" nil))
+        do (with-test-directory (dir)
+             (let* ((paths (loop for name in '("notes.txt" "cases/kea-nest.gpg")
+                                 collect (put-file (namestring (ensure-directories-exist (merge-pathnames name dir)))
+                                                   "one")))
+                    (buffers (mapcar #'tuatara.io:visit-file paths))
+                    (evidence tuatara-user:*evidence-directories*))
+               (unwind-protect
+                    (progn
+                      (dolist (buffer buffers) (tuatara.buffer:buffer-insert buffer 0 "mine "))
+                      (when encrypted (setf (tuatara.buffer:buffer-local (second buffers) :encrypted) (list :keys '())))
+                      (let ((jobs (with-functions-replaced
+                                      ((tuatara.io:host-save-transform
+                                        (lambda (host buffer path)
+                                          (declare (ignore host buffer))
+                                          ;; after what is asked before a save, before its job looks
+                                          (when (search "kea" (tuatara.io:native path))
+                                            (ecase broken
+                                              (:gone (uiop:delete-directory-tree (merge-pathnames "cases/" dir)
+                                                                                 :validate #'tests-own-path-p))
+                                              (:changed (put-file path "another program's"))
+                                              (:evidence (setf tuatara-user:*evidence-directories*
+                                                               (list (namestring (merge-pathnames "cases/" dir)))))))
+                                          nil)))
+                                    (tuatara.io:start-saves buffers))))
+                        (dolist (job jobs) (sb-thread:join-thread (tuatara.io:save-job-thread job) :default nil))
+                        (is equal '(:failed :failed) (mapcar #'tuatara.io:save-job-status jobs) "~a" broken)
+                        (let ((said (tuatara.defaults::joint-save-words jobs)))
+                          (true (search words said) "~a: ~a" broken said)
+                          (is eq (and named t) (and (search "kea-nest" said) t) "~a: ~a" broken said))
+                        ;; one that failed by itself after the other was written
+                        (when encrypted
+                          (setf (tuatara.io:save-job-status (first jobs)) :done)
+                          (let ((said (tuatara.defaults::joint-save-words jobs)))
+                            (true (search (format nil "but not an encrypted file: ~a" words) said) "~a" said)
+                            (false (search "kea-nest" said) "~a" said)))))
+                 (setf tuatara-user:*evidence-directories* evidence)
+                 (dolist (buffer buffers)
+                   (setf (tuatara.buffer:buffer-local buffer :encrypted) nil)
+                   (tuatara.buffer:kill-buffer buffer)))))))
+
+(define-test (visiting-and-saving a-file-changed-while-asked-about-is-asked-about-again)
+  ;; other programs write the file while a question about it stands: a yes is for the file as it was asked about, each
+  ;; later text is asked about, and one written all the time is left as it is, which is said, and not asked about for
+  ;; ever; of one file saved alone, or of two saved together
+  (dolist (together '(nil t))
+    (loop for (writes questions saved) in '((0 1 t) (1 2 t) (2 3 t) (3 4 t) (100 4 nil))
+          do (with-test-directory (dir)
+               (let* ((paths (loop for name in (if together '("a.txt" "b.txt") '("a.txt"))
+                                   collect (put-file (namestring (merge-pathnames name dir)) "one")))
+                      (buffers (mapcar #'tuatara.io:visit-file paths)) (asked 0) (said '())
+                      (case (list together writes)))
+                 (flet ((other-program (n) (put-file (first paths) (format nil "other ~d~a" n (make-string n)))))
+                   (dolist (buffer buffers) (tuatara.buffer:buffer-insert buffer 0 "mine "))
+                   (other-program 0)
+                   (with-functions-replaced ((tuatara.defaults::yes-or-no-p*
+                                              (lambda (&rest arguments)
+                                                (declare (ignore arguments))
+                                                (when (<= (incf asked) writes) (other-program asked))
+                                                t)))
+                     (gathering-messages (said)
+                       (if together
+                           (when (tuatara.defaults::write-over-change-p
+                                  (first buffers) (tuatara.buffer:buffer-file (first buffers)) nil)
+                             (tuatara.defaults::begin-joint-save buffers))
+                           (tuatara.defaults::save-buffer-with-care (first buffers)))
+                       (tuatara.runtime:wait-until (lambda ()
+                                                     (tuatara.runtime:take-in-jobs)
+                                                     (null (tuatara.io:saves-running)))
+                                                   10)))
+                   (is = questions asked "~a ~s" case said)
+                   (dolist (path (if saved paths (rest paths)))
+                     (is string= (if saved "mine one" "one") (alexandria:read-file-into-string path) "~a" case))
+                   (unless saved
+                     (true (search "other 4" (alexandria:read-file-into-string (first paths))) "~a" case)
+                     (true (find-if (lambda (words) (search "is being written all the time" words)) said) "~s" said)
+                     (true (tuatara.buffer:buffer-modified-p (first buffers)) "~a" case))))
+               (forget-file-buffers)))))
+
+(define-test (visiting-and-saving what-a-changed-file-means-is-said-with-not-saved)
+  ;; one message has both, that nothing was saved and what the change on disk means: no notice of the change comes
+  ;; after it and takes its place, whether the answer was no or the file is written all the time
+  (loop for (together always names) in '((nil nil "a.txt is not saved") (nil t "a.txt is not saved")
+                                         (t nil "a.txt and b.txt are not saved") (t t "a.txt and b.txt are not saved"))
+        do (with-test-directory (dir)
+             (let* ((paths (loop for name in (if together '("a.txt" "b.txt") '("a.txt"))
+                                 collect (put-file (namestring (merge-pathnames name dir)) "one")))
+                    (buffers (mapcar #'tuatara.io:visit-file paths)) (writes 0) (said '()))
+               (flet ((other-program () (put-file (first paths) (make-string (incf writes) :initial-element #\o))))
+                 (dolist (buffer buffers) (tuatara.buffer:buffer-insert buffer 0 "mine "))
+                 (unless together (other-program))
+                 (with-functions-replaced ((tuatara.defaults::before-save-answer
+                                            ;; two together: changed after their own questions
+                                            (lambda (buffer)
+                                              (declare (ignore buffer))
+                                              (when together (other-program))
+                                              nil))
+                                           (tuatara.defaults::yes-or-no-p*
+                                            (lambda (&rest arguments)
+                                              (declare (ignore arguments))
+                                              (other-program)
+                                              always)))
+                   (gathering-messages (said)
+                     (false (if together
+                                (tuatara.defaults::save-buffers-together buffers)
+                                (tuatara.defaults::save-buffer-with-care (first buffers))))
+                     (tuatara.io:check-file (first buffers))
+                     (tuatara.defaults::say-disk-state (first buffers))
+                     (tuatara.defaults::react-to-disk (list (first buffers)))))
+                 (true (search names (first said)) "~s" said)
+                 (true (search "revert-buffer] reads it again" (first said)) "~s" said)
+                 (is eq always (and (search "written all the time" (first said)) t) "~s" said)))
+             (forget-file-buffers))))
+
+(define-test (visiting-and-saving nothing-is-asked-as-the-editor-ends)
+  ;; ended with no one to ask: a file changed on disk is left alone, saved alone or with another, and nothing is asked
+  (dolist (together '(nil t))
+    (with-test-directory (dir)
+      (let* ((paths (loop for name in '("a.txt" "b.txt") collect (put-file (merge-pathnames name dir) "one")))
+             (buffers (mapcar #'tuatara.io:visit-file paths)) (asked 0))
+        (dolist (buffer buffers) (tuatara.buffer:buffer-insert buffer 0 "mine "))
+        (put-file (first paths) "by another program")
+        (with-functions-replaced ((tuatara.defaults::yes-or-no-p* (lambda (&rest arguments)
+                                                                    (declare (ignore arguments))
+                                                                    (incf asked))))
+          (let ((tuatara.command:*ending-under-way* t))
+            (false (if together
+                       (tuatara.defaults::save-buffers-together buffers)
+                       (tuatara.defaults::save-buffer-with-care (first buffers))))))
+        (is = 0 asked)
+        (is string= "by another program" (file-text (first paths)))
+        (is string= "one" (file-text (second paths)))
+        (true (every #'tuatara.buffer:buffer-modified-p buffers)))
+      (forget-file-buffers))))
+
+(define-test (visiting-and-saving nothing-is-asked-of-files-saved-together-as-the-editor-ends)
+  ;; one of two saved together changes on disk once both were looked at, as the editor ends with no one to ask: the
+  ;; question that comes then is not asked either, and neither is written
+  (with-test-directory (dir)
+    (let* ((paths (loop for name in '("a.txt" "b.txt") collect (put-file (merge-pathnames name dir) "one")))
+           (buffers (mapcar #'tuatara.io:visit-file paths)) (asked 0))
+      (dolist (buffer buffers) (tuatara.buffer:buffer-insert buffer 0 "mine "))
+      (with-functions-replaced ((tuatara.defaults::before-save-answer
+                                 (lambda (buffer)
+                                   (declare (ignore buffer))
+                                   (put-file (second paths) "by another program")
+                                   nil))
+                                (tuatara.defaults::yes-or-no-p* (lambda (&rest arguments)
+                                                                  (declare (ignore arguments))
+                                                                  (incf asked))))
+        (let ((tuatara.command:*ending-under-way* t))
+          (false (tuatara.defaults::save-buffers-together buffers))))
+      (is = 0 asked)
+      (is string= "one" (file-text (first paths)))
+      (is string= "by another program" (file-text (second paths)))
+      (true (every #'tuatara.buffer:buffer-modified-p buffers)))
+    (forget-file-buffers)))
+
+(define-test (visiting-and-saving a-file-changed-after-the-yes-is-not-written-over)
+  ;; written once more after the last question, as the writing begins: the save fails and says so, the other text stays
+  (with-test-directory (dir)
+    (let* ((path (put-file (namestring (merge-pathnames "a.txt" dir)) "one"))
+           (buffer (tuatara.io:visit-file path)) (asked 0))
+      (tuatara.buffer:buffer-insert buffer 0 "mine ")
+      (put-file path "other")
+      (with-functions-replaced ((tuatara.defaults::yes-or-no-p* (lambda (&rest arguments)
+                                                                  (declare (ignore arguments))
+                                                                  (incf asked))))
+        (call-with-writes-met (lambda ()
+                                (tuatara.defaults::save-buffer-with-care buffer)
+                                (tuatara.runtime:wait-until (lambda ()
+                                                              (tuatara.runtime:take-in-jobs)
+                                                              (null (tuatara.io:saves-running)))
+                                                            10))
+                              (lambda (name) (declare (ignore name)) (put-file path "the other's last"))))
+      (is = 1 asked)
+      (is string= "the other's last" (alexandria:read-file-into-string path))
+      (true (tuatara.buffer:buffer-modified-p buffer))
+      (true (search "changed on disk" (last-message)) "~a" (last-message)))
+    (forget-file-buffers)))

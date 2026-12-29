@@ -178,7 +178,7 @@ deleted."
                    (loop while (and found (> (first (first found)) begin)) do (pop found))
                    ;; made by a writer and not as it was made: changed by hand, headings left in it or not
                    (if (and (cl-ppcre:scan *dblock-made-scanner* text :start begin :end content)
-                            (find-if-not #'org-space-p text :start content :end s))
+                            (find-if-not #'blank-char-p text :start content :end s))
                        (push (list begin content s name params) unended)
                        (push (list begin content s name params) found)))))))
       (give-up (length text)))
@@ -764,10 +764,9 @@ block it does not know."
                 ((cl-ppcre:scan "^\\d{4}$" word) (year-range (parse-integer word)))
                 ((cl-ppcre:scan "^\\d{4}-\\d{2}$" word)
                  (month-range (parse-integer word :end 4) (parse-integer word :start 5)))
-                ((eql (nth-value 3 (written-date-at word 0 (length word) :iso)) (length word))
-                 (multiple-value-bind (y m d)
-                     (written-date-at word 0 (length word) :iso)
-                   (day-range (day-number y m d))))
+                ((setf n (multiple-value-bind (y m d end) (written-date-at word 0 (length word) :iso)
+                           (and (eql end (length word)) (day-number y m d))))
+                 (day-range n))
                 ((cl-ppcre:scan "^\\d{4}-w\\d{2}$" word)
                  (week-range (iso-week-monday (parse-integer word :end 4) (parse-integer word :start 6))))
                 (t (values nil nil nil))))))))
@@ -776,8 +775,7 @@ block it does not know."
   "MINUTES as a clock table writes a time by default: 1:05, and a day or more
 with its days, 1d 4:30."
   (multiple-value-bind (days rest) (floor minutes 1440)
-    (multiple-value-bind (h m) (floor rest 60)
-      (if (plusp days) (format nil "~dd ~d:~2,'0d" days h m) (format nil "~d:~2,'0d" h m)))))
+    (format nil "~:[~dd ~;~*~]~a" (zerop days) days (string-left-trim " " (org-duration-text rest)))))
 
 (define-record (clocktable-entry (:conc-name clocktable-entry-))
   "A headline of a clock table: its LEVEL, TITLE (as written), MINUTES (its
@@ -1254,52 +1252,6 @@ wide as its widest cell."
                      model (org-runnable-formulas (org-table-formula-texts (subseq tblfm (1+ (position #\: tblfm))))))
         (org-formula-error (e) (message "The clock table's formulas: ~a" (org-formula-error-text e)))))
     (format nil "~a~@[~a~%~]" (values (org-table-render model)) tblfm)))
-
-(defun org-path-beside-p (path directory &optional agenda)
-  "True when the file at PATH (native) stands in DIRECTORY or under it, every
-link and .. in either followed (TUATARA.IO:REALLY-WITHIN-P), or is one of AGENDA, the
-agenda's files: what a file may have the editor read when it names a file."
-  (or (member path agenda :test #'equal)
-      (and directory (tuatara.io:really-within-p path directory))))
-
-(defparameter *org-default-archive* "%s_archive::"
-  "Where the archived entries of a note with no #+ARCHIVE: are looked for: %s
-stands for the file's name.")
-
-(defun org-archive-files-of (path text &optional (agenda (org-agenda-file-paths)))
-  "The archive files of the Org file at PATH (native; TEXT its text): the file
-its #+ARCHIVE: setting names before the ::, %s standing for the file's name,
-NAME_archive beside it without one, and the files its :ARCHIVE: properties name.
-Of those, the regular files that exist, standing in the file's directory or under
-it or among AGENDA's files, since a file must not have the editor read
-elsewhere."
-  (let* ((directory (tuatara.io:parent-path path))
-         (name (tuatara.io:native-file-name path))
-         (locations (cons (or (org-file-keyword text "ARCHIVE") *org-default-archive*)
-                          (let ((found '()))
-                            (cl-ppcre:do-register-groups (value)
-                                ("(?im)^[ \\t]*:ARCHIVE:[ \\t]+(\\S(?:.*\\S)?)[ \\t]*$" text)
-                              (push value found))
-                            (nreverse found))))
-         (files '()))
-    (dolist (location locations (nreverse files))
-      (let ((separator (search "::" location)))
-        (when separator
-          (let ((pattern (string-trim '(#\Space #\Tab) (subseq location 0 separator))))
-            (when (plusp (length pattern))
-              (let ((file (ignoring-errors-reported ("finding the file ~a" pattern)
-                            (tuatara.io:native
-                             (tuatara.io:expand-path (cl-ppcre:regex-replace-all "%s" pattern
-                                                                                 (lambda (&rest r)
-                                                                                   (declare (ignore r))
-                                                                                   name)
-                                                                                 :simple-calls t)
-                                                     :directory (or directory (tuatara.io:default-directory)))))))
-                (when (and file
-                           (not (member file files :test #'equal))
-                           (eq :regular (tuatara.io:path-kind file))
-                           (org-path-beside-p file directory agenda))
-                  (push file files))))))))))
 
 (defun clocktable-scope-files (scope buffer)
   "The files a clock table's SCOPE names, as native paths: the agenda's for

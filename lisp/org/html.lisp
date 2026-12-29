@@ -57,19 +57,9 @@ reference, the last first.")
   "The ORG-HTML of the document being written as HTML.")
 
 (defun org-html-text (string newlines)
-  "STRING, plain text of the note, as HTML: escaped, its --, --- and ... made
-dashes and an ellipsis, and its \\- a place to break a word, unless #+OPTIONS: -:nil;
-each line break a <br> with NEWLINES."
-  (let ((text (xml-escape (if (org-export-option "-")
-                              (cl-ppcre:regex-replace-all
-                               "---?|\\.\\.\\.|\\\\-" string
-                               (lambda (match)
-                                 (cond ((string= match "---") "—")
-                                       ((string= match "--") "–")
-                                       ((string= match "...") "…")
-                                       (t (string (code-char #xAD)))))
-                               :simple-calls t)
-                              string))))
+  "STRING, plain text of the note, as HTML: escaped, its special strings as the
+characters they stand for (ORG-SPECIAL-STRINGS); each line break a <br> with NEWLINES."
+  (let ((text (xml-escape (org-special-strings string))))
     (if newlines
         (cl-ppcre:regex-replace-all "\\n" text "<br>
 ")
@@ -106,7 +96,7 @@ none. With AS-WRITTEN, WORDS themselves when they are an id as they are (no
 blank, nothing HTML would have to write otherwise), numbered only when given
 before."
   (let* ((slug (if (and as-written (plusp (length words))
-                        (notany (lambda (c) (or (find c *blank-characters*) (find c "\"'<>&"))) words))
+                        (notany (lambda (c) (or (blank-char-p c) (find c "\"'<>&"))) words))
                    words
                    (remove-if-not (lambda (c) (or (alphanumericp c) (char= c #\-))) (title-slug words))))
          (base (if (zerop (length slug)) "place" slug))
@@ -494,8 +484,8 @@ title a link shows (ORG-HTML-LINKED-TITLE)."
                 (or (org-export-footnote-text node #'org-html-objects-text
                                               (lambda (found) (with-output-to-string (s) (org-html-elements found s)))
                                               "")
-                    "")
-                known entry)))
+                    ""))
+          (setf known entry)))
       (format out "<sup><a href=\"#fn-~d\">~d</a></sup>" (first known) (first known)))))
 
 (defun org-html-footnotes-section (out)

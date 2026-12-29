@@ -16,10 +16,12 @@ are installed.")
     (true (search (format nil "\\usepackage{polyglossia}~%\\setmainlanguage{swedish}") latex))
     ;; after fontspec, which polyglossia needs
     (true (< (search "\\usepackage{fontspec}" latex) (search "\\usepackage{polyglossia}" latex))))
-  (is string= "british" (third (tuatara.defaults::export-language "en-GB")))
-  (is string= "brazil" (third (tuatara.defaults::export-language "pt_BR")))
-  ;; a country with no row of its own: the language's
-  (is string= "swedish" (third (tuatara.defaults::export-language "sv-FI")))
+  (flet ((polyglossia (code)
+           (tuatara.defaults::export-language-fact (tuatara.defaults::export-language code) :polyglossia)))
+    (is string= "british" (polyglossia "en-GB"))
+    (is string= "brazil" (polyglossia "pt_BR"))
+    ;; a country with no row of its own: the language's
+    (is string= "swedish" (polyglossia "sv-FI")))
   (false (tuatara.defaults::export-language "xx"))
   (let ((latex (org-latex-of (format nil "#+language: sv~%Text.~%") :enhanced t)))
     (true (search "\\setmainlanguage{swedish}" latex))))
@@ -106,7 +108,7 @@ and no other. Returns the directory of its engine's name beside it."
         (true (search "sv" (subseq words (search "patterns missing for" words)))))
       ;; no kpsewhich to ask: nothing is said
       (delete-file (merge-pathnames "kpsewhich" dir))
-      (let ((tuatara.export::*tex-live-directories* '()))
+      (without-tex-live
         (false (tuatara.export::latex-language-patterns-note "xelatex" "sv"))))))
 
 (defun real-latex-log (dir latex name)

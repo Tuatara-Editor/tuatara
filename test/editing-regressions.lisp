@@ -372,10 +372,10 @@ work done once instead of again on each call.")
                                                 :times 100)))
         (true (< made 200000) "~:d octets in 100 calls" made)))))
 
-;; every data file a source file reads while it is compiled (#.(data-file-text NAME)) is a static file it
-;; depends on, so that changing the data file compiles the source file again
+;; every data file a source file reads as Tuatara is built ((data-file-text NAME)) is a static file it depends on, so
+;; that changing the data file builds what is read from it again
 (define-test (editing-regressions data-read-when-compiled-rebuilds)
-  (let ((scanner (cl-ppcre:create-scanner "#\\.\\(data-file-text \"([^\"]+)\"\\)"))
+  (let ((scanner (cl-ppcre:create-scanner "\\(data-file-text \"([^\"]+)\"\\)"))
         (checked 0))
     (labels ((walk (component)
                (typecase component
@@ -390,7 +390,7 @@ work done once instead of again on each call.")
                                        (and (typep found 'asdf:static-file)
                                             (string= name (file-namestring (asdf:component-pathname found))))))
                                    (asdf:component-sideway-dependencies component))
-                          "~a reads ~a when it is compiled but does not depend on it"
+                          "~a reads ~a as it is built but does not depend on it"
                           (asdf:component-name component) name))))))
       (dolist (name (asdf:registered-systems))
         (when (and (uiop:string-prefix-p "tuatara" name) (not (search "test" name)))

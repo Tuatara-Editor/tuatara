@@ -1,5 +1,6 @@
 # tools/grammars-inside.sh --- Fetch, check and compile the grammars, inside the toolbox.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
+# shellcheck shell=bash source-path=SCRIPTDIR/..
 # Run by tools/grammars.sh, inside the toolbox when there is one, as
 # tools/grammars-inside.sh ROOT OUT SOURCES RECORD. It does what that script
 # says, in the tree ROOT, into OUT, from the checkouts in SOURCES. RECORD is
@@ -8,13 +9,6 @@ set -euo pipefail
 root="$1"; out="$2"; sources="$3"; record="$4"
 . "$root/tools/grammar-build.sh"
 cli="$root/build/tools/tree-sitter"
-get_cli() {  # download the tree-sitter program from $1 unless it is there, checked against SHA-256 $2
-  if [ ! -x "$cli" ] || [ "$(cat "$cli.sha256" 2>/dev/null)" != "$2" ]; then
-    checked_download "$1" "$cli.gz" "$2" || exit 1
-    gunzip -f "$cli.gz"; chmod +x "$cli"
-    echo "$2" > "$cli.sha256"
-  fi
-}
 # the tree-sitter program of this machine's processor, as its release names it
 case "$(uname -m)" in
   x86_64) cli_processor=x64 ;;
@@ -25,7 +19,8 @@ esac
 while IFS=$'\t' read -r name url commit licence subpath; do
   echo "  $name ($licence) at ${commit:0:12}" >&2
   case "$name" in
-    tree-sitter-cli) [ "${url##*-linux-}" != "$cli_processor.gz" ] || get_cli "$url" "${commit#sha256:}" ;;
+    tree-sitter-cli) [ "${url##*-linux-}" != "$cli_processor.gz" ] ||
+                       checked_cli "$url" "${commit#sha256:}" "$cli" || exit 1 ;;
     *) fetch_commit "$sources/$name" "$url" "$commit" "$(grammar_mirror "$url")" || exit 1 ;;
   esac
 done < <(grammar_manifest)

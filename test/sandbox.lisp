@@ -315,6 +315,27 @@ as text, how it went, and what it said on its error output."
       (setf tuatara.io::**shut-in** nil
             tuatara.io::**landlock** landlock))))
 
+(define-test (sandbox shut-in-with-links-unavailable)
+  ;; a program to be given symbolic links is not started in a process shut in already, which cannot make them:
+  ;; that is said, rather than the program run without them
+  (unwind-protect
+       (progn
+         (sb-int:encapsulate 'tuatara.io::sandbox-run-status 'ready
+                             (lambda (original landlock) (declare (ignore original landlock)) (values :ready nil nil)))
+         (sb-int:encapsulate 'tuatara.io::sandbox-run-given 'given
+                             (lambda (original &rest arguments)
+                               (declare (ignore original arguments))
+                               (values #() :done "")))
+         (setf tuatara.io::**shut-in** t)
+         (multiple-value-bind (output outcome said) (tuatara.io:sandbox-run "true" '() :links '(("/tmp/a" . "b")))
+           (declare (ignore output))
+           (is eq :unavailable outcome)
+           (true (search "symbolic links" said) "~a" said))
+         (is eq :done (nth-value 1 (tuatara.io:sandbox-run "true" '()))))
+    (setf tuatara.io::**shut-in** nil)
+    (sb-int:unencapsulate 'tuatara.io::sandbox-run-status 'ready)
+    (sb-int:unencapsulate 'tuatara.io::sandbox-run-given 'given)))
+
 ;;; Copies of large files made on the drive
 
 (defun plain-evidence-text (lines)
@@ -1058,10 +1079,10 @@ list, the command run in them included, has TEXT."
     ;; a run given other seconds than the setting's says those, and names no setting
     (is string= "magick was stopped after 3 seconds"
         (tuatara.command:sandbox-outcome-words :timeout "" :label "magick" :seconds 3)))
-  ;; an archive's password tried for the hour it is given, named by the program's own name
-  (let ((tuatara-user:*archive-seconds* 86400))
-    (is string= "tar was stopped after 3600 seconds"
-        (tuatara.defaults::archive-failure-words :tar nil :timeout "" "pw" tuatara.defaults::*archive-test-seconds*)))
+  ;; an archive's program has the archives' own time, and is named by its own name
+  (let ((tuatara-user:*archive-seconds* 3600))
+    (is string= "tar was stopped after 3600 seconds (*archive-seconds*)"
+        (tuatara.defaults::archive-failure-words :tar nil :timeout "" "pw")))
   (is string= "pdftotext failed: Syntax Error: no xref"
       (tuatara.command:sandbox-outcome-words :failed (format nil "Syntax Error: no xref~%more~%") :label "pdftotext"))
   (is string= "the program failed" (tuatara.command:sandbox-outcome-words :failed ""))
@@ -1377,7 +1398,20 @@ echo made > made.txt; cat ~a/l.txt; echo; echo new > ~a/n.txt && cat ~a/n.txt; c
       (is string= (concatenate 'string outside "/new/file")
           (tuatara.io::real-path-so-far (concatenate 'string safe "/link/new/file")))
       (is string= (concatenate 'string outside "/file")
-          (tuatara.io::real-path-so-far (concatenate 'string safe "/new/../link/file"))))))
+          (tuatara.io::real-path-so-far (concatenate 'string safe "/new/../link/file")))
+      ;; links to what is not there yet, one by way of another, from the root and from beside them
+      (flet ((link (target name) (sb-posix:symlink target (concatenate 'string safe "/" name))))
+        (link (concatenate 'string outside "/later") "whole")
+        (link "../outside/later/on" "beside")
+        (link "whole/deeper" "two")
+        (link "new/file" "inside")
+        (link "round" "round"))
+      (loop for (name real) in '(("whole" "outside/later") ("whole/x" "outside/later/x") ("beside/x" "outside/later/on/x")
+                                 ("two/x" "outside/later/deeper/x") ("new/../two/x" "outside/later/deeper/x")
+                                 ("inside" "safe/new/file") ("inside/x" "safe/new/file/x") ("round" "safe/round"))
+            for path = (concatenate 'string safe "/" name)
+            do (is string= (concatenate 'string top "/" real) (tuatara.io::real-path-so-far path))
+               (is eq (uiop:string-prefix-p "safe/" real) (tuatara.io:really-within-p path safe) "~a" name)))))
 
 (define-test (sandbox program-not-started-reported)
   ;; a program that cannot be started gives no output and no success, and debug mode keeps why

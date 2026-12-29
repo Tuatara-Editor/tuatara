@@ -102,7 +102,7 @@ buffer made for it), or NIL.")
   (top 0 :documentation "The row of cells of the page shown at the window's top, or :BOTTOM for the page's last rows.")
   (left 0 :documentation "The column of cells of the page shown at the window's left.")
   (images '() :documentation "The pages drawn for PDF-VIEW, each a PDF-PAGE-PICTURE, the last drawn first.")
-  (job nil :documentation "The pages of PDF-VIEW being drawn, a list of jobs.")
+  (jobs nil :documentation "The pages of PDF-VIEW being drawn, a list of jobs.")
   (text-job nil :documentation "The job taking out the text of PDF-VIEW, or NIL.")
   (stopped nil
            :documentation "The (PAGE WIDTH) shown when the drawing was stopped, not drawn again until another is wanted,
@@ -320,11 +320,9 @@ killed.")
   :doing (pdf-view-task-words job)
   :description (pdf-view-task-words job)
   :verb (pdf-view-task-words job)
-  :left-words "nothing done")
-
-(defmethod tuatara.runtime:job-at-exit ((job pdf-view-task))
-  "Stop work that only shows something without asking; ask before stopping any other."
-  (if (pdf-view-task-quiet job) :quiet :stop))
+  :left-words "nothing done"
+  ;; work that only shows something is stopped without asking
+  :at-exit (if (pdf-view-task-quiet job) :quiet :stop))
 
 (defmethod tuatara.runtime:job-take-in ((job pdf-view-task))
   "Hand the task's result to its FINISH; say how it ended when it did not end done."
@@ -369,7 +367,7 @@ A file put in place of VIEW's since its visit judged it is refused
   "Start drawing PAGE of VIEW WIDTH pixels wide."
   (let ((job (make-pdf-view-job page width))
         (colours (and *pdf-view-dark-pages* (dark-colours))))
-    (push job (pdf-view-job view))
+    (push job (pdf-view-jobs view))
     (pdf-view-start view job
                     (lambda (fd)
                       (let ((image (decode-pdf-page fd page width -1 :cancel (pdf-view-job-cancel job))))
@@ -654,7 +652,7 @@ Nothing is made to ask it."
                (setf (svref seen i) value same nil))
              (incf i)))
       (note (pdf-view-page view)) (note width) (note (pdf-view-top view)) (note (pdf-view-left view))
-      (note (pdf-view-images view)) (note (pdf-view-job view)) (note (pdf-view-text-job view))
+      (note (pdf-view-images view)) (note (pdf-view-jobs view)) (note (pdf-view-text-job view))
       (note (pdf-view-info view)) (note (pdf-view-stopped view)) (note (pdf-view-marked view)) (note window)
       (note (and window (tuatara.display:window-height window))) (note tuatara.display:*face-generation*)
       (note *pdf-view-dark-pages*))
@@ -670,18 +668,18 @@ its page."
          (widths (mapcar (lambda (page) (cons page (pdf-view-width buffer page))) wanted))
          (width (cdr (first widths))))
     ;; pages no longer wanted, or drawn for a width no longer asked, are not worth finishing
-    (dolist (job (pdf-view-job view))
+    (dolist (job (pdf-view-jobs view))
       (unless (and (member (pdf-view-job-page job) wanted)
                    (or (null width) (eql (cdr (assoc (pdf-view-job-page job) widths)) (pdf-view-job-width job))))
         (setf (car (pdf-view-job-cancel job)) t
-              (pdf-view-job view) (remove job (pdf-view-job view)))))
+              (pdf-view-jobs view) (remove job (pdf-view-jobs view)))))
     ;; the page shown first, then those ahead, as wide as the window and zoom ask now, some at once
     (when (and width (or (null (pdf-view-text-job view)) (plusp (length (pdf-view-info view))))
                (not (equal (pdf-view-stopped view) (list (pdf-view-page view) width))))
       (loop for (page . width) in widths
-            do (when (and (< (length (pdf-view-job view)) *pdf-view-drawing-at-once*)
+            do (when (and (< (length (pdf-view-jobs view)) *pdf-view-drawing-at-once*)
                           (not (pdf-view-drawn-as view page width))
-                          (not (find page (pdf-view-job view) :key #'pdf-view-job-page)))
+                          (not (find page (pdf-view-jobs view) :key #'pdf-view-job-page)))
                  (pdf-view-start-page view page width))))
     (pdf-view-let-go view widths)
     (pdf-view-show buffer)))
@@ -716,16 +714,16 @@ question is about is left as it is until the question is answered
                (setf (pdf-view-info view) (pdf-view-job-info text)
                      (pdf-view-pages view) (whole-number (info-field (pdf-view-info view) "Pages")))))
            ;; the pages drawn, taken in
-           (when (some #'pdf-view-job-done (pdf-view-job view))
-             (dolist (job (reverse (pdf-view-job view)))
+           (when (some #'pdf-view-job-done (pdf-view-jobs view))
+             (dolist (job (reverse (pdf-view-jobs view)))
                (when (published (pdf-view-job-done job))
-                 (setf (pdf-view-job view) (remove job (pdf-view-job view)))
+                 (setf (pdf-view-jobs view) (remove job (pdf-view-jobs view)))
                  (pdf-view-take-in-page view job))))
            (unless (or (null (buffer-window buffer)) (pdf-view-seen-p buffer view (pdf-view-width buffer)))
              (pdf-view-draw buffer view))
            (unless (pdf-view-saved view)
              (pdf-view-keep-place view))
-           (when (or (pdf-view-job view) (pdf-view-text-job view))
+           (when (or (pdf-view-jobs view) (pdf-view-text-job view))
              (setf working t))
            (let ((mark (pdf-view-marked view)))
              (when (and mark (pdf-mark-until mark))
@@ -803,9 +801,9 @@ never the page shown as it is drawn now, nor more than 64 kept."
 (defun pdf-view-cancel-jobs (view &key text)
   "Stop the pages VIEW is drawing, forgetting them, and with TEXT the taking
 out of its text too."
-  (dolist (job (pdf-view-job view))
+  (dolist (job (pdf-view-jobs view))
     (setf (car (pdf-view-job-cancel job)) t))
-  (setf (pdf-view-job view) '())
+  (setf (pdf-view-jobs view) '())
   (let ((job (and text (pdf-view-text-job view))))
     (when job (setf (car (pdf-view-job-cancel job)) t))))
 
@@ -826,7 +824,7 @@ again (\\[revert-buffer]); its text being taken out is a decoding job, which
 STOP-DECODING stops."
   (let* ((buffer (current-buffer))
          (view (pdf-view-of buffer)))
-    (when (and view (or (pdf-view-job view) (pdf-view-text-job view)))
+    (when (and view (or (pdf-view-jobs view) (pdf-view-text-job view)))
       (pdf-view-cancel-jobs view)
       (setf (pdf-view-stopped view) (list (pdf-view-page view) (pdf-view-width buffer))))))
 
@@ -944,7 +942,7 @@ new picture comes."
 (defun pdf-view-text-p (buffer)
   "True when BUFFER, a PDF's view, shows its text: turned to it, or pictures not shown."
   (or (tuatara.buffer:buffer-local buffer :image-hidden)
-      (not (tuatara.frontend:frontend-images-p (editor-frontend *editor*)))))
+      (not (pictures-shown-p))))
 
 (defun pdf-view-page-at (view end)
   "The page of VIEW's PDF whose text holds the line ending at octet END: one
@@ -1205,7 +1203,7 @@ note, and back with the same key; one from outside, opened safely, to the text o
   (let* ((buffer (current-buffer)) (view (pdf-view-of buffer)))
     (cond ((null view))
           ((pdf-view-reading view) (funcall (pdf-view-reading view) buffer))
-          ((not (tuatara.frontend:frontend-images-p (editor-frontend *editor*)))
+          ((not (pictures-shown-p))
            (message "Pages are not shown here: the text it is"))
           (t (let ((page (pdf-view-page-now buffer))
                    (text (not (tuatara.buffer:buffer-local buffer :image-hidden))))
@@ -1497,6 +1495,12 @@ otherwise than the files are."
                   collect (list number (format nil "~{~a~^ ~}" (reverse parts))))
             (and count (> numbered count)))))
 
+(defun pdf-detach-program ()
+  "The program that lists and takes out the files embedded in a PDF, the :DETACH
+of the decoder in use; refused when the decoder has none."
+  (or (getf (find-pdf-decoder) :detach)
+      (refuse "The PDF decoder set has no program for embedded files (its :detach)")))
+
 (define-pdf-view-command pdf-view-attachments nil
   "List the files embedded in the PDF, in a buffer beside it, as its program
 reads them in the sandbox; there,
@@ -1504,12 +1508,13 @@ reads them in the sandbox; there,
 document shown as a PDF made of it (an Office document's pages), say that
 what it holds is named in what it says of itself (\\[pdf-view-facts]): the
 PDF made of it holds none of its files."
-  (let ((path (pdf-view-path view))
-        (detach (getf (find-pdf-decoder) :detach)))
-    (when (pdf-view-maker view)
-      (message "~a is shown as a PDF made of it, which holds none of its files: \\<pdf-view-mode>\\[pdf-view-facts] ~
-                names what it holds" (tuatara.io:native-file-name path))
-      (return-from pdf-view-attachments nil))
+  (let* ((path (pdf-view-path view))
+         (detach (if (pdf-view-maker view)
+                     (progn (message "~a is shown as a PDF made of it, which holds none of its files: ~
+                                      \\<pdf-view-mode>\\[pdf-view-facts] names what it holds"
+                                     (tuatara.io:native-file-name path))
+                            (return-from pdf-view-attachments nil))
+                     (pdf-detach-program))))
     (pdf-view-task view buffer (format nil "Reading the files embedded in ~a" (tuatara.io:native-file-name path))
                    (lambda (fd)
                      (multiple-value-bind (output outcome said)
@@ -1566,7 +1571,7 @@ search filters, the file on the line among those they leave."
       (destructuring-bind (number name) entry
         (let ((suggested (attachment-file-name name (format nil "attachment-~d" number)))
               (shown (escape-controls name))
-              (detach (getf (find-pdf-decoder) :detach)))
+              (detach (pdf-detach-program)))
           ;; where to offer it is found away from the editor's thread: a drive may not answer
           (copy-out-directory-later
            (pdf-view-path view)
@@ -1587,7 +1592,7 @@ search filters, the file on the line among those they leave."
                           (or remote
                               (not (tuatara.io:path-stamp target))
                               (yes-or-no-p* (format nil "Replace ~a?" (tuatara.io:native-file-name target))
-                                            :details (format nil "~a exists." target))))
+                                            :details (list (format nil "~a exists." target)))))
                  (pdf-view-task view list (format nil "Taking ~a out" shown)
                                 (lambda (fd)
                                   (multiple-value-bind (output outcome said)

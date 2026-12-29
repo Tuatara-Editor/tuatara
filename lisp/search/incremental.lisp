@@ -336,7 +336,7 @@ a match running more than some 4 KB past the rows' stretch."
     (or (search-line-problem line)
         (and (getf (search-state-preset state) :selected-scope)
              (plusp (length (search-line-flags line)))
-             "no flags here")
+             "no flags here: \\/ for a slash")
         (and (plusp (length (search-line-pattern line)))
              (multiple-value-bind (matcher problem) (search-matcher state)
                (and (null matcher) problem))))))
@@ -1642,8 +1642,8 @@ regex-search-forward.
 (define-command literal-search-forward (:cursors :once)
   "Search forward as you type for literal text: keys and the cursors let go as
 in regex-search-forward, nothing typed special. The key again goes to the next
-match, as \\<search>\\[search-repeat-forward] does, in any search, which stays of its kind.
-\\[query-replace] replaces literal text."
+match, as \\<search>\\[search-repeat-forward] does, in any search, which stays of
+its kind. \\[query-replace] replaces literal text."
   (search-start t nil))
 
 (define-command literal-search-backward (:cursors :once)

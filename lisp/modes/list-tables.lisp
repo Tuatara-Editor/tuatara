@@ -7,12 +7,14 @@
 
 (defun column-text (text width &key right (elide t))
   "TEXT in a column WIDTH columns wide: padded with spaces after it, or before
-it when RIGHT; when it is wider, cut, with ... for its last three, or left
-whole unless ELIDE."
+it when RIGHT; when it is wider, cut, with ... for its last three, or, with
+ELIDE :MIDDLE, in place of its middle (paths told apart by their ends), or left
+whole with ELIDE NIL."
   (let ((columns (text-columns text)))
     (cond ((and (> columns width) (not elide)) text)
           ((> columns width)
-           (let ((cut (values (tuatara.display:fit-columns text '() width :ellipsis "..."))))
+           (let ((cut (values (tuatara.display:fit-columns text '() width :ellipsis "..."
+                                                                         :middle (eq elide :middle)))))
              (concatenate 'string cut (spaces (- width (text-columns cut))))))
           (right (concatenate 'string (spaces (- width columns)) text))
           (t (concatenate 'string text (spaces (- width columns)))))))
@@ -77,9 +79,7 @@ are set in that many columns, as ROWS are by their maker (SET-IN-PIECES)."
   (keep-table-list list columns texts first margin)
   (apply #'render-pieces list (table-list-pieces columns rows :before before :after after :margin margin)
          :first-line (table-list-first-line before first-line)
-         (loop for (name value) on options by #'cddr
-               unless (member name '(:before :after :first-line :margin))
-                 append (list name value))))
+         (alexandria:remove-from-plist options :before :after :first-line :margin)))
 
 ;;; Large tables, made a piece at a time
 
@@ -401,10 +401,8 @@ is called once the whole table is in place, at once for a smaller one."
                            (and member (funcall marked-by member (third entry)))))
                        (lambda (entry) (funcall marked-by entry nil))))
          (rest (list* :mark-key mark-key
-                      (loop for (name value) on options by #'cddr
-                            unless (member name '(:marked-by :sections :section-title :section-face :section-note
-                                                  :section-detail :keep-marks :drawn))
-                              append (list name value))))
+                      (alexandria:remove-from-plist options :marked-by :sections :section-title :section-face
+                                                    :section-note :section-detail :keep-marks :drawn)))
          (row-cells (lambda (item section)
                       (funcall cells item (entry-mark list (funcall marked-by item section)) section)))
          (parts (list :section-title section-title :section-face section-face :section-note section-note
@@ -558,9 +556,9 @@ LAST for a last column with no width, and a space between each two."
 titles of COLUMNS and dashes under them, both in :header-line. Each column is
 \(TITLE &key WIDTH RIGHT ELIDE SHADE): TITLE heads it; its cells are WIDTH
 columns wide (the last may have no width, taking the rest of the line), RIGHT
-set to the right, cut with ... unless ELIDE is NIL; with SHADE a cell's face
-covers the spaces either side of it too (TABLE-ROW-PIECES). One space between
-columns."
+set to the right, cut with ... as ELIDE says (COLUMN-TEXT: at the end unless
+given, in the middle, or not at all); with SHADE a cell's face covers the spaces
+either side of it too (TABLE-ROW-PIECES). One space between columns."
   (let ((title (format nil "~{~a~^ ~}"
                        (mapcar (lambda (column) (list-table-column-text column (first column))) columns))))
     (list (cons title :header-line) (string #\Newline)

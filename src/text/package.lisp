@@ -10,7 +10,8 @@ batches, versions and anchors.")
   (:export #:escape-sequence-end #:sgr-parameters #:sgr-changes #:c1-control-p #:xml-entity #:xml-tag-end
    #:xml-section-end #:xml-declaration-end #:map-xml-pieces
    #:html-fetches
-   #:xml-text-value #:xml-name #:xml-attribute #:xml-children #:xml-child #:xml-root #:xml-local-name #:xml-unprefixed
+   #:xml-text-value #:xml-name #:xml-attribute #:xml-flag-p #:xml-children #:xml-child #:xml-root #:xml-local-name
+   #:xml-unprefixed
    #:xml-local-children #:xml-find-all #:xml-outermost #:xml-all-text
    #:xml-first-text #:xml-parse #:*xml-deepest* #:*xml-most-elements* #:xml-escape
    #:xml-elements #:xml-element #:xml-top-elements #:xml-element-inner #:xml-element-inside #:xml-replace-elements
@@ -20,12 +21,12 @@ batches, versions and anchors.")
    #:base64-string
    #:octets-ascii #:octets-search #:octets-find #:needle-at-p #:scan-chunk #:scan-chunk-backward
    #:+near-octets+
-   #:command-words #:shell-quoted #:software-version-numbers #:software-version-at-least-p #:search-count #:spaces
+   #:command-words #:shell-quoted #:software-version-numbers #:software-version-at-least-p #:count-substring #:spaces
    #:octets-words #:free-numbered-name
    #:utf-16-text #:utf-16-octets #:octets-text #:make-octet-counter #:fold-content-line #:content-text-escaped
    #:content-parameter-text
    #:parse-decimal #:ascii-digit-p #:whole-number #:split-words #:number-formatter
-   #:merge-ranges #:ranges-octets #:ranges-meet-p
+   #:merge-ranges #:ranges-octets #:ranges-meet-p #:ranges-overlap-p
    #:*blank-characters* #:blank-char-p #:apostrophe-p #:string-at-p #:unescape-with #:lowercase-hex-p #:+fnv-offset+
    #:+fnv-prime+ #:octets-hash #:rope-hash
    #:string-hash #:nul-fields
@@ -79,7 +80,7 @@ batches, versions and anchors.")
    #:batch-taken-back #:batch-first-place #:batch-last-place
    #:text-before-batch #:text-after-batch #:batch-octets
    #:swap #:swap-p #:make-swap #:swap-before #:swap-after #:swap-forward #:swap-backward #:swap-shape
-   #:map-position #:map-forward #:version-batches #:batch-rope-before #:changed-stretches
+   #:map-position #:map-forward #:version-batches #:unchanged-before #:batch-rope-before #:changed-stretches
    #:carried-tally #:carried-tally-p #:carry-tally #:carried-lost-p
    #:carried-line-number #:carried-line-start #:carried-counted-lines
    #:*carried-count-octets*
@@ -96,6 +97,6 @@ batches, versions and anchors.")
    ;; octets and lines of plain strings
    #:octets-latin-1 #:word-char-p #:word-goes-on-p #:combining-mark-p #:letter-or-mark-p #:name-char-p
    #:charset-encoding #:charset-text
-   #:octets-hex #:*hex-pairs*
+   #:octets-hex #:*hex-pairs* #:short-sha256 #:sha3-256
    #:escaped-codes-decoded #:string-line-start #:ends-with-newline-p #:ensure-final-newline #:text-lines
    #:string-line-end #:one-line #:natural-string-lessp))

@@ -769,8 +769,6 @@ citecolor=black, pdftitle={{{{pdftitle}}}}, pdfauthor={{{{pdfauthor}}}}}~%")
           (format s "~:[~*~;\\begin{multicols}{~d}~%~]{{{body}}}~%~:[~;\\end{multicols}~%~]\\end{document}~%"
                   (> columns 1) columns (> columns 1)))))))
 
-;;; The note
-
 ;;; Later sections: pages turned sideways and columns, kept as the note's page settings
 
 (defun docx-import-page (section)

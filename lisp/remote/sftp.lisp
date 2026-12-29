@@ -506,7 +506,7 @@ SFTP-REFUSAL, not signalled."
                                                (format nil "the server gave status ~d" code))
                                            ;; the server's words where ours say less than it may
                                            (and (plusp (length words)) (not (member code '(2 3 8)))
-                                                (tuatara.display:shorten-string words 200)))
+                                                (tuatara.display:shorten-told words 200)))
                                      :code code)))
                        (if refusals (values :refused refusal id) (error refusal))))))
               (values kind said id)))))))
@@ -702,7 +702,7 @@ as the file it was to replace with a dot before it and random letters after."
     (dolist (temporary (remove-duplicates (append (shiftf (sftp-link-left link) '()) kept) :test #'string=))
       (handling-errors-reported ("taking away ~a, left by a write" (remote-name host temporary))
           (progn (when (and (left-temporary-p temporary)
-                            (eq :file (remote-kind (sftp-attributes link temporary :follow nil))))
+                            (eq :regular (remote-kind (sftp-attributes link temporary :follow nil))))
                    (sftp-done link :remove (list temporary) temporary "remove"))
                  (push temporary settled))
         (sftp-refusal () nil)))
@@ -829,11 +829,13 @@ signalled."
                             real))))))
 
 (defun remote-kind (attributes)
-  "The kind of file ATTRIBUTES give: :DIRECTORY, :FILE, :LINK or :OTHER; NIL when they do not say."
+  "The kind of file ATTRIBUTES give, one of those TUATARA.IO:STAMP-KIND tells a
+file here by: :REGULAR, :DIRECTORY, :SYMLINK, or :OTHER for any other; NIL when
+they do not say."
   (let ((permissions (getf attributes :permissions)))
     (and permissions
-         (case (logand permissions #o170000)
-           (#o040000 :directory) (#o100000 :file) (#o120000 :link) (t :other)))))
+         (let ((kind (tuatara.io:mode-kind permissions)))
+           (if (member kind '(:directory :regular :symlink)) kind :other)))))
 
 (defun sftp-each-name (link handle directory operation function)
   "Call FUNCTION with each entry (NAME . ATTRIBUTES) LINK's server lists of
@@ -1015,7 +1017,7 @@ copy here, also when the file system holding it has no room for what is
 still to come (REMOTE-CHECK-ROOM)."
   (let* ((size (sftp-size-to-read link path attributes most))
          (arrival (or arrival (make-arrival size :in-order t))))
-    (unless (eq (remote-kind attributes) :file) (sftp-fail link "read" path "it is not a file"))
+    (unless (eq (remote-kind attributes) :regular) (sftp-fail link "read" path "it is not a file"))
     (unless (= size (arrival-size arrival))
       (sftp-fail link "read" path "it changed on the server as it was being read"))
     (setf (arrival-end arrival) size)

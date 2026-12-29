@@ -220,9 +220,10 @@ export carry your other files into what it makes."
 is writing may take files from: anywhere for a trusted document; for an
 untrusted one, its directory or a directory in it, or your note templates'
 directory (NOTE-TEMPLATES-DIRECTORY, where the pictures of a template made from
-a Word document are), links followed (EXPORT-DIRECTORY-P)."
+a Word document are), links followed (EXPORT-DIRECTORY-P). With no document
+being exported nothing says it is trusted, and it counts as untrusted."
   (export-directory-p path (and *org-export* (org-export-directory *org-export*)) (list (note-templates-directory))
-                      (and *org-export* (org-export-untrusted-p))))
+                      (or (null *org-export*) (org-export-untrusted-p))))
 
 (defun org-export-file-allowed-p (path)
   "True when exporting the document *ORG-EXPORT* is writing may take in the
@@ -381,7 +382,7 @@ the UNREAD of *ORG-EXPORT*."
 keyword: each KEY:VALUE as (KEY . VALUE), in order; a value in brackets,
 d:(not \"LOGBOOK\"), kept whole."
   (let ((n (length line)) (pairs '()))
-    (flet ((word-end (from) (or (position-if #'org-space-p line :start from) n))
+    (flet ((word-end (from) (or (position-if #'blank-char-p line :start from) n))
            (list-end (from)
              ;; just past the ) of the list whose ( is at FROM, texts in " " passed over; NIL for none
              (loop with quoted = nil
@@ -392,7 +393,7 @@ d:(not \"LOGBOOK\"), kept whole."
                             ((char= c #\() (return nil))
                             ((char= c #\)) (return (1+ i)))))))
       (loop with p = 0
-            for start = (position-if-not #'org-space-p line :start p)
+            for start = (position-if-not #'blank-char-p line :start p)
             while start
             do (let* ((end (word-end start))
                       (colon (position #\: line :start start :end end))
@@ -517,20 +518,19 @@ would have made it longer than *ORG-MACRO-LIMIT* characters. In the
 enhanced export redact and protect are always Tuatara's own
 \(ORG-EXPORT-REDACTION); elsewhere a call of them with no #+MACRO: line for it
 is an error, never its text printed."
-  (let ((room (if *org-export* (org-export-macro-room *org-export*) *org-macro-limit*)))
+  (let ((room (org-export-macro-room *org-export*)))
     (unless (minusp room)
       (let ((value (%org-export-macro-text node room))
             (growth (- (org-node-begin node) (org-node-written-end node))))
         (when (stringp value) (incf growth (length value)))
         (cond ((null value) nil)
               ((or (eq value :too-long) (> growth room))
-               (when *org-export*
-                 (setf (org-export-macro-room *org-export*) -1)
-                 (export-note "Macro calls would make the note longer than ~:d characters, ~
+               (setf (org-export-macro-room *org-export*) -1)
+               (export-note "Macro calls would make the note longer than ~:d characters, ~
 so those past that are left as written"
-                              *org-macro-limit*))
+                            *org-macro-limit*)
                nil)
-              (t (when *org-export* (decf (org-export-macro-room *org-export*) growth))
+              (t (decf (org-export-macro-room *org-export*) growth)
                  value))))))
 
 (defparameter *org-standard-macros*
@@ -557,7 +557,7 @@ its arguments in."
             ((string= key "modification-time")
              (let ((stamp (and (org-export-file *org-export*) (tuatara.io:path-stamp (org-export-file *org-export*)))))
                (format-time (or (first args) "%Y-%m-%d")
-                            (if stamp (mtime-universal-time (tuatara.io:stamp-mtime stamp)) (org-now)))))
+                            (if stamp (stamp-modified-time stamp) (org-now)))))
             ((string= key "n")
              (let* ((name (or (first args) ""))
                     (counters (org-export-macro-counters *org-export*)))
@@ -1011,21 +1011,38 @@ is not among them: a link to it is written as its words."
                                                                     (concatenate 'string "#" path) path))
                    thereis (found kind value)))))))
 
+(defun org-special-strings (string)
+  "STRING with Org's special strings as the characters they stand for: --- a
+long dash, -- a short one, ... an ellipsis, \\- a place to break a word; STRING
+as it is with #+OPTIONS: -:nil."
+  (if (org-export-option "-")
+      (cl-ppcre:regex-replace-all "---?|\\.\\.\\.|\\\\-" string
+                                  (lambda (match)
+                                    (string (code-char (cond ((string= match "---") #x2014)
+                                                             ((string= match "--") #x2013)
+                                                             ((string= match "...") #x2026)
+                                                             (t #xAD)))))
+                                  :simple-calls t)
+      string))
+
 (defun org-export-link-kind (node picture-p)
   "What the link NODE leads to, as every export reads it, as two values: its
-kind and what writing it needs. :PICTURE, when PICTURE-P, a function of the
-link, says it is a picture the export shows; :ADDRESS and the address of the
-web, mail or news (ORG-LINK-ADDRESS); :FILE and the file's name as written;
-:HEADING or :TARGET and the heading or the element it leads to in the
-document (ORG-EXPORT-LINK-TARGET); :PLAIN and the words it shows when it has
-no description, the identifier of a note for denote:ID, else its target as
-written. A link to a heading, id or target the document does not have is
-:PLAIN, the words of its target without the * of a heading's, and said after
-the export (EXPORT-NOTE)."
-  (let ((type (org-property node :type))
-        (path (org-property node :path)))
+kind and what writing it needs.
+- :PICTURE and nothing: PICTURE-P, a function of the link, says it is a
+  picture the export shows.
+- :ADDRESS and the address of the web, mail or news (ORG-LINK-ADDRESS).
+- :FILE and the file's name as written.
+- :HEADING or :TARGET and the heading or the element it leads to in the
+  document (ORG-EXPORT-LINK-TARGET).
+- :PLAIN and the words it shows when it has no description: the identifier of
+  a note for denote:ID, else its target as written. So is a link to a heading,
+  id or target the document does not have, the * of a heading's left out, and
+  that is said after the export (EXPORT-NOTE)."
+  (let* ((type (org-property node :type))
+         (path (org-property node :path))
+         (address (org-link-address type path)))
     (cond ((funcall picture-p node) :picture)
-          ((org-link-address type path) (values :address (org-link-address type path)))
+          (address (values :address address))
           ((string= type "file") (values :file path))
           (t (let ((target (org-export-link-target node)))
                (cond ((null target)
@@ -1869,6 +1886,21 @@ number below 100, or NIL for all."
             (let ((depth (second words)))
               (whole-number depth :digits-only t :most-digits 2)))))
 
+(defparameter *org-latex-image-types* '("png" "jpg" "jpeg" "gif" "pdf" "eps" "tif" "tiff" "bmp")
+  "The kinds of file, by their names' endings, a link to which is shown as a picture.")
+
+(defparameter *org-latex-enhanced-image-types* '("svg" "webp" "heic" "heif" "avif" "ico")
+  "The kinds of file, by their names' endings, a link to which is shown as a
+picture in the enhanced export too, made into PNG (LATEX-PICTURE).")
+
+(defun org-latex-image-link-p (node)
+  "True when NODE is a link to a picture the PDF export shows as the picture
+\(ORG-IMAGE-LINK-P), of the types the enhanced export takes when it is the
+one running."
+  (org-image-link-p node (if (org-export-enhanced *org-export*)
+                             (append *org-latex-image-types* *org-latex-enhanced-image-types*)
+                             *org-latex-image-types*)))
+
 (defun org-export-picture-alone-p (paragraph &optional (picture-p #'org-latex-image-link-p))
   "True when PARAGRAPH holds a picture alone, a link to one with nothing else
 but white space around it; PICTURE-P says which links are pictures, those a
@@ -1939,6 +1971,35 @@ a link its description, markup without its marks."
   "About how many characters TEXT, a table cell as written, prints as
 \(ORG-EXPORT-VISIBLE-TEXT)."
   (length (org-export-visible-text text)))
+
+(defparameter *latex-code-break-after* "-/._:=,;|)@"
+  "The characters after which code in a line of text may go on to the next line
+in the enhanced export, when a letter, a digit, \\, ( or [ follows and three
+characters at least stay on each side, so that a key such as C-x is kept whole.
+A number such as 10.25 and a repeat such as {1,2} are kept whole too.")
+
+(defparameter *latex-code-run-limit* 16
+  "The most characters of code in a line of text the enhanced export keeps
+together where nothing else lets it go on to the next line: a long digest,
+hexadecimal number or address goes on after that many, so that no table
+column is made as wide as the longest of them.")
+
+(defun latex-code-break-p (string i &optional (run 0) start end)
+  "True when the code STRING may go on to the next line after its character
+at I: after one of *LATEX-CODE-BREAK-AFTER*, or anywhere once RUN, the
+characters since the last place it could, reaches *LATEX-CODE-RUN-LIMIT*;
+three characters at least kept on each side. START and END, where the word
+I is in begins and ends, are looked for when not given."
+  (let ((c (char string i))
+        (next (and (< (1+ i) (length string)) (char string (1+ i))))
+        (blank (lambda (c) (member c '(#\Space #\Tab #\Newline)))))
+    (and next (not (funcall blank next)) (not (funcall blank c))
+         (or (and (find c *latex-code-break-after*) (or (alphanumericp next) (find next "\\(["))
+                  (not (and (digit-char-p next) (plusp i) (digit-char-p (char string (1- i))))))
+             (>= run *latex-code-run-limit*))
+         (let ((start (or start (let ((b (position-if blank string :end i :from-end t))) (if b (1+ b) 0))))
+               (end (or end (position-if blank string :start i) (length string))))
+           (and (>= (- (1+ i) start) 3) (>= (- end (1+ i)) 3))))))
 
 (defun org-export-longest-piece (text)
   "How many characters the longest part of TEXT, a table cell as written, is

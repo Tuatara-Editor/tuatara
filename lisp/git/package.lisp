@@ -37,7 +37,8 @@
                 #:special-mode #:ssh-window-askpass #:ssh-asking-script-path #:ssh-error-path
                 #:ssh-log-arguments #:ssh-log-lines #:ssh-refusal-words #:ssh-said-words #:ssh-written #:system-ssh
                 #:table-list-rows #:text-columns
-                #:trash-changed #:*trust-changed-functions* #:trusted-project-key #:trusted-project-key-current-p
+                #:trash-changed #:trash-path-untrusted #:*trust-changed-functions* #:trusted-project-key
+                #:trusted-project-key-current-p
                 #:view-made-text #:visit-entry #:visit-path)
   (:documentation "Git from the editor. Every git command is run, never
 through a shell nor on the editor's thread, with what keeps a repository not
@@ -47,6 +48,6 @@ and rimu's git column and its lists of a directory as a commit left it. Other
 parts of the editor run git through what is exported here.")
   (:export #:install-git #:forget-old-git-shadows-later
            ;; running git, for the change gutter, rimu, trust and packages
-           #:run-git #:run-git-program #:*git-safety* #:*git-ssh-directory* #:git-network-environment
+           #:run-git #:run-git-program #:*git-ssh-directory* #:git-network-environment
            #:git-failure-words #:git-hash-p #:git-address-p
            #:repository-top #:git-stamps #:*git-look-seconds* #:git-blob-octets #:git-object-name))

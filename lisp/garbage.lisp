@@ -128,7 +128,7 @@ about, or a key waits to be answered, look again when that time is up."
   (declare (ignore editor))
   (when (and *idle-collection-seconds*
              (>= (consed-since-gc) (floor (nursery-fitting *nursery-octets* (sb-ext:dynamic-space-size)) 2)))
-    (let ((idle (/ (- (get-internal-real-time) tuatara.command:*last-input-time*) internal-time-units-per-second)))
+    (let ((idle (tuatara.command:seconds-idle)))
       (cond ((key-waiting-p) *idle-collection-seconds*)
             ((>= idle *idle-collection-seconds*) (sb-ext:gc) nil)
             (t (- *idle-collection-seconds* idle))))))

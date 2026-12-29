@@ -291,8 +291,8 @@ it stays on one line of the note and holds no markup of its own (ORG-SAFE-LINE).
 term of the note (ORG-SAFE-TERM)."
   (org-safe-term (office-value text)))
 
-(defun office-described (&rest words)
-  "WORDS, what a file says a picture or a shape shows (its title, its
+(defun office-described (words)
+  "WORDS, a list of what a file says a picture or a shape shows (its title, its
 description), each a string or NIL, as one: each once, one after another; NIL
 when they say nothing."
   (let ((said (remove-duplicates (remove-if #'blank-text-p (remove nil words)) :test #'equal :from-end t)))
@@ -610,10 +610,6 @@ has the same look, else that one is written first."
                (setf (marked-runs-look runs) look
                      (marked-runs-text runs) (list text))))))
 
-(defun xml-flag-p (node name)
-  "True when the attribute NAME of the element NODE is 1, true or on."
-  (and (member (xml-attribute node name) '("1" "true" "on") :test #'equal) t))
-
 (defun office-part-words (target)
   "The words of the chart or diagram part TARGET of the file being read (a
 diagram's text, a chart's titles, series names and labels), each paragraph
@@ -670,41 +666,6 @@ many more it has, as OFFICE-PART-WORDS gives them; NIL when it is neither."
 (defun xml-number (element attribute)
   "ELEMENT's ATTRIBUTE as an integer, or NIL."
   (and element (foreign-whole-number (xml-attribute element attribute))))
-
-(defun metadata-line (text)
-  "TEXT, words of a file (its name, a value in it), as a line of a note shows
-them: each character that hides, or turns text round, as its code
-\(ESCAPE-CONTROLS), and none read as markup (ORG-SAFE-LINE). All words of a file
-go into the notes on it through here."
-  (org-safe-line (escape-controls text)))
-
-(defun metadata-value (text)
-  "TEXT, a value a file holds, as the note shows it: its first
-*METADATA-VALUE-MOST* characters, on one line, each that hides or turns text
-round shown as its code and kept from being read as markup (METADATA-LINE), and
-how many characters it has when they are more. It is cut first, so that a long
-value is never escaped whole and the cut never falls within what keeps a
-character from markup."
-  (let ((text (string-trim '(#\Space #\Tab #\Nul) (or text "")))
-        (most *metadata-value-most*))
-    (flet ((shown (text)
-             ;; line ends become a space, which is how a value of several lines is shown
-             (metadata-line (if (find-if (lambda (c) (member c '(#\Return #\Newline #\Tab))) text)
-                                (cl-ppcre:regex-replace-all "[\\r\\n\\t]+" text " ")
-                                text))))
-      (if (> (length text) most)
-          (format nil "~a... (~:d characters)" (shown (subseq text 0 most)) (length text))
-          (shown text)))))
-
-(defun metadata-lines (fields out)
-  "Write to OUT a line - LABEL :: VALUE for each of FIELDS, each (LABEL .
-VALUE), both as METADATA-VALUE shows them; those with no value left out.
-Two colons or more in a label, which a file names itself, are written as
-one, so that the line's first :: always ends its label, for Org and for a
-program reading the note."
-  (loop for (label . value) in fields
-        when (plusp (length value))
-        do (format out "- ~a :: ~a~%" (org-safe-term (metadata-value label) :escaped t) (metadata-value value))))
 
 (defun office-parts-of-one-name ()
   "What the note says of the parts of the file being read whose names another part
@@ -870,9 +831,8 @@ METADATA-LINES: Category, Language, whatever it names; at most
          (more (- (length others) *office-most-listed*)))
     (append (loop for child in others
                   repeat *office-most-listed*
-                  collect (cons (string-capitalize (substitute #\Space #\- (cl-ppcre:regex-replace-all
-                                                                            "(?<=[a-z])(?=[A-Z])" (xml-local-name child) " "))
-                                                   :end 1)
+                  for words = (cl-ppcre:regex-replace-all "(?<=[a-z])(?=[A-Z])" (xml-local-name child) " ")
+                  collect (cons (string-capitalize (substitute #\Space #\- words) :end 1)
                                 (string-trim " " (xml-all-text child))))
             (and (plusp more) (list (cons "More facts" (format nil "~:d (*office-most-listed*)" more)))))))
 

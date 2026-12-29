@@ -7,6 +7,16 @@
 
 (in-package #:tuatara.defaults)
 
+(defmacro undone-said ((&optional control &rest arguments) &body body)
+  "Do BODY, which asks, and return what it returns; when a question of it is given
+up with \\`C-g', return NIL, and say CONTROL with ARGUMENTS, as MESSAGE does, of
+what that leaves undone in place of Quit. With no CONTROL nothing is said: what
+called tells it, as it does for an answer of no."
+  `(handler-case (progn ,@body)
+     (tuatara.runtime:quit ()
+       ,@(when control `((message ,control ,@arguments)))
+       nil)))
+
 (defparameter *history-kept* 200
   "How many of the newest entries a history kept while the editor runs holds:
 the commands run by name, the patterns typed, the places definitions were

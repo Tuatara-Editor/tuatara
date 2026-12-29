@@ -311,7 +311,7 @@ for the whole record; and what WORDS, a function of the field, names it by
 \(\"$2\"), NIL for the whole record. An error for no such field."
   (let* ((candidates (cons (make-candidate "whole record" :annotation "the line as it is")
                            (loop for (name field sample) in offered
-                                 for shown = (and sample (tuatara.display:shorten-string sample 40 :one-line t))
+                                 for shown = (and sample (tuatara.display:shorten-told sample 40))
                                  ;; chosen, the field itself: two columns may have one name
                                  collect (if name
                                              (make-candidate name :value field :annotation

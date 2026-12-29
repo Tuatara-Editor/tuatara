@@ -78,7 +78,8 @@ JOB-CHECK-STOP between pieces of the work ends it, nothing shown.")
 (define-record (rimu-preview-job (:constructor make-rimu-preview-job (entry directory)) (:copier nil))
   "The start of the file ENTRY of DIRECTORY read on THREAD for the preview.
 OCTETS and the file's SIZE are set once done. KIND is what the octets tell of
-it (TUATARA.IO:OCTETS-KIND, as (WORDS KEYWORD)). For a PDF its TEXT is set
+it (TUATARA.IO:OCTETS-KIND, as (WORDS KEYWORD)), OFFICE the format of an
+Office document (OFFICE-PREVIEW-FORMAT), NIL for any other. For a PDF its TEXT is set
 when it could be taken out, and for an image its IMAGE, with NOTES for the
 line over it (DECODE-PDF, DECODE-IMAGE). Instead, REASON says why it could not
 be read. DONE is true then. READ-HERE is true when its TEXT was read by
@@ -90,6 +91,7 @@ car turns true."
   (octets nil :documentation "The start of the file that RIMU-PREVIEW-JOB read, once it is done.")
   (size nil :documentation "The size of the file of RIMU-PREVIEW-JOB, once it is done.")
   (kind nil :documentation "What the octets tell of the file, as (WORDS KEYWORD) from TUATARA.IO:OCTETS-KIND.")
+  (office nil :documentation "The format of an Office document (OFFICE-PREVIEW-FORMAT), else NIL.")
   (text nil :documentation "The text taken out of a PDF, when it could be taken out.")
   (image nil :documentation "The image of a picture file, when it was drawn.")
   (notes nil :documentation "The notes for the line over the image of RIMU-PREVIEW-JOB.")
@@ -291,10 +293,14 @@ is taken away."
 (defun rimu-preview-show (state buffer own entry)
   "Show BUFFER, the preview of ENTRY, in the preview STATE's window, as
 SIDE-PREVIEW-SHOW does; one made for it has ENTRY's directory as its directory,
-where finding a file starts."
+where finding a file starts, and knows the file it shows (BUFFER-SUMMED-FILE)."
   (let ((directory (cdr (rimu-preview-wanted state))))
     (when (and own directory (not (rimu-list-p buffer)))
-      (setf (buffer-given-directory buffer) (tuatara.io:parent-path (rimu-path directory entry)))))
+      (let ((path (rimu-path directory entry)) (list (tuatara.display:window-buffer (rimu-preview-list-window state))))
+        (setf (buffer-given-directory buffer) (tuatara.io:parent-path path)
+              ;; a file on another machine is named; one as a commit left it is no file on the disk
+              (tuatara.buffer:buffer-local buffer :text-of-file)
+              (and (or (remote-name-p path) (null (rimu-entry-source list entry))) path)))))
   (setf (rimu-preview-buffer-entry state) (and (side-preview-show state buffer own) entry)))
 
 (defun rimu-display-show (buffer)
@@ -352,7 +358,8 @@ document's page alone, and no package's text."
          (office (office-preview-format (second kind) (tuatara.io:listed-name (rimu-preview-job-entry job)))))
     (setf (rimu-preview-job-octets job) octets
           (rimu-preview-job-size job) size
-          (rimu-preview-job-kind job) kind)
+          (rimu-preview-job-kind job) kind
+          (rimu-preview-job-office job) office)
     (flet ((shown (text notes image)
              (setf (rimu-preview-job-text job) text
                    (rimu-preview-job-image job) image
@@ -507,7 +514,7 @@ unless it would be visited safely or the list is opened safely."
                    (octets (rimu-preview-job-octets job))
                    (cut (and (null text) (< (length octets) (rimu-preview-job-size job))))
                    (path (rimu-path (rimu-preview-job-directory job) entry))
-                   (office (office-preview-format (second (rimu-preview-job-kind job)) (tuatara.io:listed-name entry)))
+                   (office (rimu-preview-job-office job))
                    (safe (tuatara.io:safe-visit-p (tuatara.display:window-buffer (rimu-preview-list-window state))))
                    (buffer (tuatara.buffer:make-buffer
                             (tuatara.buffer:unique-buffer-name

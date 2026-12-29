@@ -162,17 +162,18 @@ in, apart from what git says (CALL-WITH-SSH-DIRECTORY), or NIL when git is run
 without a server.")
 
 (defun git-failure-words (command text)
-  "Why git COMMAND failed, in one line: git and COMMAND, then the first line
-of TEXT, what it printed, that begins with git's fatal or error, else its
-last line, else \"it failed\". When ssh would not reach the server
+  "Why git COMMAND failed, in one line: git and COMMAND, then the first line of
+TEXT, what it printed, that begins with git's fatal or error, else its last
+line, else \"it failed\". When ssh would not reach the server
 \(*GIT-SSH-DIRECTORY*), the line says why in plain words (SSH-REFUSAL-WORDS): a
 key it does not know yet, a revoked one, or a changed one, which may be an
-attack; of several servers, the first refused so counts. When the
-server refused every ssh key, it says so and how to give ssh yours. Anything
-else ssh wrote follows git's line, said to be, or to quote, what may be the
-server's (SSH-SAID-WORDS)."
+attack; of several servers, the first refused so counts. When the server
+refused every ssh key, it says so and how to give ssh yours; when the address
+begins with http:// it says that https is to be given. Anything else ssh wrote
+follows git's line, said to be, or to quote, what may be the server's
+\(SSH-SAID-WORDS)."
   (let ((lines (remove-if (lambda (line) (zerop (length (string-trim '(#\Space #\Tab #\Return) line))))
-                          (uiop:split-string text :separator '(#\Newline)))))
+                          (uiop:split-string (tuatara.runtime:secrets-hidden text) :separator '(#\Newline)))))
     (let ((written (and *git-ssh-directory* (ssh-written *git-ssh-directory*))))
       (format nil "git ~a: ~a" command
               (or (ssh-refusal-words written :script (and *git-ssh-directory*
@@ -189,7 +190,9 @@ server's (SSH-SAID-WORDS)."
                                        lines)
                               (car (last lines))
                               "it failed")
-                          (ssh-said-words written)))))))
+                          (if (search "transport 'http' not allowed" text)
+                              "http is never used, as anyone on the way can read and change it: give its https address"
+                              (ssh-said-words written))))))))
 
 (defun git-job-try (job top arguments &key errors environment input)
   "On JOB's thread (with JOB NIL, the thread calling it, never the
@@ -1606,10 +1609,11 @@ the hunks whose @@ lines alone are selected); else the hunk on point's line.
 NIL when no hunk is chosen."
   (let* ((buffer (current-buffer))
          (selected (git-lines-selected-p buffer))
-         (entries (remove :hunk (if selected (git-entries-selected buffer) (list (list-entry-at buffer)))
-                          :key #'first :test-not #'eq))
+         (entries (remove-if-not (lambda (kind) (eq kind :hunk))
+                                 (if selected (git-entries-selected buffer) (list (list-entry-at buffer)))
+                                 :key #'first))
          (section (second (first entries)))
-         (entries (remove section entries :key #'second :test-not #'eq))
+         (entries (remove-if-not (lambda (in) (eq in section)) entries :key #'second))
          (lines (and selected (remove 0 entries :key #'fifth)))
          (whole (null lines))
          (chosen '()))
@@ -1819,7 +1823,7 @@ and those left as they are, each (PATH WHY)."
       (dolist (path paths)
         (cond ((not (gethash path untracked)) (push (list path "git tracks it now, or it is gone") left))
               ((not (git-file-inside-p top path real-top)) (push (list path "it is reached through a link") left))
-              (t (handler-case (progn (tuatara.io:trash-path (concatenate 'string top path)) (push path moved))
+              (t (handler-case (progn (trash-path-untrusted (concatenate 'string top path)) (push path moved))
                    (tuatara.io:file-system-error (e) (push (list path (princ-to-string e)) left))))))
       (values (nreverse moved) (nreverse left)))))
 
@@ -1834,7 +1838,7 @@ both its names. A submodule is left as it is. It gives the paths whose changes
 were undone, those moved to the trash, and those left as they are, each (PATH
 WHY)."
   (lambda (job)
-    (let* ((submodules (remove "submodule" files :key #'second :test-not #'string=))
+    (let* ((submodules (remove-if-not (lambda (kind) (string= kind "submodule")) files :key #'second))
            (files (remove "submodule" files :key #'second :test #'string=))
            (new '()) (changed '())
            ;; the names files had before, put back with them and not counted as files of their own
@@ -1874,6 +1878,10 @@ file left as it is and why (LEFT, each (PATH WHY))."
           (concatenate 'string (string-upcase (subseq words 0 1)) (subseq words 1)))
         "Nothing reversed")))
 
+(alexandria:define-constant +no-copy-kept+ '(("It cannot be undone: git kept no copy of them." . :warning))
+  :test #'equal
+  :documentation "What the details of a question before changes are thrown away say, a warning always in view.")
+
 (define-command git-reverse (:cursors :once)
   "Reverse the changes of the file on the line of the status (on a
 section's title, of all its files), after asking, which says it cannot be
@@ -1893,7 +1901,7 @@ lines."
           ((yes-or-no-p* (format nil "Reverse ~a~:[~;, staged and in the file~]?"
                                  (git-hunks-words chosen section)
                                  (eq section :staged))
-                         :details "It cannot be undone: git kept no copy of them.")
+                         :details +no-copy-kept+)
            (git-apply-hunks chosen section (if (eq section :staged) :reverse-staged :reverse)
                             "Reversing changes" "Reversed ~a")))))
 
@@ -1911,10 +1919,12 @@ files of the section whose title it is, after asking, as \\[git-reverse] does."
                                    trash (rest files) (length files) (first (first files))
                                    (and (not trash) (eq section :staged)))
                            :details (cond (trash nil)
-                                          ((zerop new) "It cannot be undone: git kept no copy of them.")
-                                          (t (format nil "~d of them ~:*~[~;is~:;are~] new and moved to the trash. ~
-                                                          The rest cannot be undone: git kept no copy of them."
-                                                     new)))))
+                                          ((zerop new) +no-copy-kept+)
+                                          (t (list (format nil "~d of them ~:*~[~;is~:;are~] new and moved to ~
+                                                                the trash."
+                                                           new)
+                                                   '("The rest cannot be undone: git kept no copy of them."
+                                                     . :warning))))))
            (let ((top (git-here)))
              (start-git-job "Reversing changes" (git-reverse-work top files section (git-unborn-here-p))
                             (lambda (changed moved left)

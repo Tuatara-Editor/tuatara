@@ -1502,10 +1502,9 @@ motion or selection they are on, or in a mark run, the run's."
   (let* ((split (live-cursors))
          (keys *this-command-keys*)
          (run (and (split-running split) (lookup-key *mark-run-keymap* keys)))
-         (command (if (member run *cursor-run-replayed-commands*) run (lookup-key *tuatara-normal-keymap* keys))))
-    (unless (and command (member command (if (eq command run)
-                                             *cursor-run-replayed-commands*
-                                             *cursor-replayed-commands*)))
+         (in-run (and (member run *cursor-run-replayed-commands*) t))
+         (command (if in-run run (lookup-key *tuatara-normal-keymap* keys))))
+    (unless (and command (member command (if in-run *cursor-run-replayed-commands* *cursor-replayed-commands*)))
       (refuse "~a is not run at every cursor" (tuatara.frontend:key-sequence-description keys)))
     (run-at-cursors split command (prefix-given))))
 
@@ -1984,7 +1983,7 @@ again a step taken back; the cursors as they are now become the step the
 other way."
   (let ((b (split-buffer split)))
     (if (null (if back (split-history split) (split-redo split)))
-        (message (if back "No earlier step in this run" "No later step in this run"))
+        (refuse (if back "No earlier step in this run" "No later step in this run"))
         (let ((now (map 'list (lambda (place) (cursor-state b place)) (split-places split))))
           (if back
               (progn (push now (split-redo split))
@@ -2116,21 +2115,25 @@ now, each delimiter of *PAIR-DELIMITERS* wrapping where its key is free."
   (setf *cursor-keymap* (make-keymap :name "cursors")
         *cursor-run-keymap* (make-keymap :name "cursors' mark run" :parent *cursor-keymap*))
   (define-key *cursor-keymap* "=" 'align-cursors)
-  (flet ((bind (map keys command)
+  (labels ((bind (map keys command)
            ;; the first binding a map is given for a key stays; the run's keys
            ;; shadow the cursors' own, the run map's parent
            (unless (lookup-key map (tuatara.frontend:parse-key-sequence keys) :parents nil)
-             (define-key map keys command))))
-    (dolist (command *cursor-replayed-commands*)
-      (dolist (keys (short-keys-of command *tuatara-normal-keymap*))
-        (bind *cursor-keymap* keys 'cursors-replay)))
-    (loop for (command . verb) in *cursor-verbs*
-          do (dolist (keys (short-keys-of command *tuatara-normal-keymap*))
-               (bind *cursor-keymap* keys verb)))
-    (loop for (command . verb) in *cursor-global-verbs*
-          do (dolist (keys (where-is command (list *global-keymap*)))
+             (define-key map keys command)))
+           (bind-short (map command answer)
+             ;; ANSWER on each short key NORMAL state has for COMMAND
+             (dolist (keys (short-keys-of command *tuatara-normal-keymap*))
+               (bind map keys answer)))
+           (bind-global (map command answer)
+             (dolist (keys (where-is command (list *global-keymap*)))
                (when (= 1 (length (tuatara.frontend:parse-key-sequence keys)))
-                 (bind *cursor-keymap* keys verb))))
+                 (bind map keys answer)))))
+    (dolist (command *cursor-replayed-commands*)
+      (bind-short *cursor-keymap* command 'cursors-replay))
+    (loop for (command . verb) in *cursor-verbs*
+          do (bind-short *cursor-keymap* command verb))
+    (loop for (command . verb) in *cursor-global-verbs*
+          do (bind-global *cursor-keymap* command verb))
     (define-key *cursor-keymap* "DEL" 'drop-last-cursor)
     (define-key *cursor-keymap* "C-g" 'cursors-quit)
     ;; each delimiter wraps the selections, where the key is free
@@ -2141,12 +2144,9 @@ now, each delimiter of *PAIR-DELIMITERS* wrapping where its key is free."
                                                 *virtual-cursor-motions*)))
       (let ((answer (past-limit-answer command)))
         (when answer
-          (dolist (keys (short-keys-of command *tuatara-normal-keymap*))
-            (bind *virtual-cursor-keymap* keys answer)))))
+          (bind-short *virtual-cursor-keymap* command answer))))
     (loop for (command) in *cursor-global-verbs*
-          do (dolist (keys (where-is command (list *global-keymap*)))
-               (when (= 1 (length (tuatara.frontend:parse-key-sequence keys)))
-                 (bind *virtual-cursor-keymap* keys (past-limit-answer command)))))
+          do (bind-global *virtual-cursor-keymap* command (past-limit-answer command)))
     (define-key *virtual-cursor-keymap* "C-g" 'cursors-quit)
     (loop for (keys command) in *mark-run-bindings*
           do (bind *cursor-run-keymap* keys

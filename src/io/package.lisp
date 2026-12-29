@@ -22,13 +22,15 @@ file system offers them. It also copies, moves, deletes and wipes files and dire
 keeps the trash, and runs programs, shut in a sandbox when they read files from
 elsewhere.")
   (:export
-   #:buffer-file-stamp #:note-file-renamed #:buffer-plaintext-p
+   #:sandbox-outcome-words
+   #:buffer-file-stamp #:note-file-renamed #:buffer-plaintext-p #:keep-text-as
    ;; errors
    #:file-system-error #:file-system-error-operation #:file-system-error-path #:file-system-error-reason
    #:file-system-error-errno #:file-changed-on-disk #:file-changed-on-disk-path
    ;; what the system says about files
    #:errno-missing-p #:drive-refuses-p
-   #:stamp #:stamp-p #:path-stamp #:path-size #:fd-stamp #:stamp-kind #:make-stamp #:same-content-p #:stamp-dev
+   #:stamp #:stamp-p #:path-stamp #:path-size #:fd-stamp #:mode-kind #:stamp-kind #:make-stamp #:same-content-p
+   #:stamp-dev
    #:stamp-ino #:stamp-size #:stamp-mtime #:stamp-nlink #:stamp-mode #:stamp-uid #:stamp-gid #:stamp-ctime #:fd-holes-p
    #:standard-own-directories
    #:now-nanoseconds #:same-stamped-file-p #:same-state-p #:stamp-stands-p #:symlink-target
@@ -76,6 +78,7 @@ elsewhere.")
    #:*compound-file-signature* #:kind-name-disagrees-p #:name-kinds #:sandbox-status #:sandbox-status-now
    #:sandbox-run-status #:landlock-status-now #:sandbox-run #:sandbox-start #:end-sandbox #:*sandbox-carried-settings*
    #:total-memory-for #:end-sandboxes #:sandbox-memory-scope-p #:shown-place-p #:place-unshown-why #:place-unshown-words
+   #:*private-keys-shown*
    #:real-place #:sealed-copy #:sealed-copy-intact-p #:close-sealed-copy #:sandbox-input-refusal #:memory-file
    #:call-with-memory-file #:sealed-file-size #:sandbox-run-on-file #:sandbox-find-program #:system-program
    #:sandbox-filtered-p #:bwrap-version-at-least-p #:mark-shut-in #:*sandbox-path* #:*sandbox-file-limit*
@@ -84,17 +87,18 @@ elsewhere.")
    #:program-environment #:*own-variables*
    #:program-variable #:own-directory #:variable-listed-p #:listed-environment #:host-program-environment
    #:start-program #:in-starter #:holding-starter #:call-with-program #:done-with-program #:end-unwanted-program
+   #:end-programs-in-time
    #:user-shell #:session-command #:session-leader #:session-processes #:signal-session #:process-unreaped-p
    #:wait-for-program #:filter-through-program #:*program-said-limit* #:setpriv-command #:terminal-p #:desktop-p
    #:askpass-program #:*askpass-programs* #:*restricted-variables* #:restricted-environment #:rename-path
-   #:make-directory #:path-join #:parent-path #:copy-path-tree #:delete-tree #:move-path #:trash-path
-   #:put-back-from-trash #:walk-directory
+   #:make-directory #:path-join #:parent-path #:copy-path-tree #:unfinished-copy-name-p #:delete-tree #:move-path
+   #:finish-moves #:begun-move-p #:trash-path #:trash-place #:put-back-from-trash #:walk-directory
    #:tree-size #:remove-special-entries #:trash-for #:home-trash #:scratch-directory #:buffer-scratch-directory
    #:kind-words #:size-words #:open-scratch-file #:open-unnamed-file #:name-unnamed-file #:cache-directory
    #:chosen-directory #:directory-in-memory-p #:*directories-in-memory*
    #:directories-in-memory-words #:memory-directory #:data-home #:config-home #:cache-home
    #:former-directories #:download-directory #:known-download-directory
-   #:path-xattr-p #:path-xattr-value #:set-path-xattr
+   #:path-xattr-p #:path-xattr-value #:set-path-xattr #:remove-path-xattr
    #:read-line-bounded
    #:read-stream-octets #:flush-fd #:cut-short-writes #:session-log #:stderr-to-session-log
    #:open-held-session-log #:held-session-log-text
@@ -122,16 +126,19 @@ elsewhere.")
    #:open-for-reading #:open-for-writing #:open-file-text #:visit-file #:buffer-for-file
    #:forgetting-visit-unless-done #:copy-descriptor-to-scratch
    #:copy-descriptor #:scratch-file-text #:safe-visit-p #:end-safe-visit #:safe-visit-reason #:safe-visit-kind
-   #:host-visit-safely-reason #:host-check-visiting #:binary-head-p #:+binary-sample+ #:file-head #:call-with-file-heads #:open-examined
+   #:host-visit-safely-reason #:host-check-visiting #:binary-head-p #:+binary-sample+ #:file-head #:call-with-file-heads
+   #:open-examined
    #:buffer-arriving-p #:refuse-arriving-file #:note-disk-status #:index-job-of #:index-job-status #:index-progress
    #:start-indexing #:finish-indexing #:stop-indexing #:counted-line-number #:buffer-known-line-number
    #:buffer-known-line-position #:counted-line-start #:counted-lines #:file-isolation #:file-status #:finish-snapshots
    #:snapshots #:check-file #:file-disk-state #:finish-leases #:leases-moving-p #:take-file-looks #:directory-class
    #:watch-files #:call-on-watcher #:watch-directories #:take-directory-news #:*poll-interval* #:*settle-time*
    #:*burst-time*
-   #:*settle-limit* #:saving-p #:append-from-disk #:resolve-links #:write-text-file #:save-buffer-file #:start-save
-   #:start-saves #:write-text-files #:new-copy-refusal #:new-text-left #:save-job-mates
+   #:*settle-limit* #:saving-p #:append-from-disk #:resolve-links #:write-text-file #:start-save
+   #:changed-under-save #:start-saves #:write-text-files #:new-copy-refusal #:new-text-left #:save-job-mates
+   #:save-job-reason
    #:finish-saves #:saves-running #:save-of #:changes-unsaved-p #:save-progress #:save-job #:save-job-p
    #:save-job-buffer #:save-job-status #:save-job-error #:save-job-path #:save-job-target #:save-job-total
    #:save-job-started #:save-job-thread #:await-save #:revert-buffer-file #:read-file-again #:take-file-read-again
+   #:call-as-unasked-reading
    #:discard-opened-file))

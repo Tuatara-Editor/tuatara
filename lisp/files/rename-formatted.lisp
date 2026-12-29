@@ -18,7 +18,7 @@
   "The universal time the file at PATH was last changed."
   (let ((stamp (tuatara.io:path-stamp path)))
     (if stamp
-        (mtime-universal-time (tuatara.io:stamp-mtime stamp))
+        (stamp-modified-time stamp)
         (get-universal-time))))
 
 (defun formatted-rename-target (path title keywords &optional taken)
@@ -63,7 +63,7 @@ is."
     (flet ((anew (text) (%text-with-header text type title keywords identifier time with-identifier)))
       (let ((new (cond ((null (search tuatara.buffer:+crlf+ text)) (anew text))
                        ;; every line ending in CR LF, or none: else which a new line takes is not known
-                       ((/= (count #\Newline text) (search-count tuatara.buffer:+crlf+ text)) nil)
+                       ((/= (count #\Newline text) (count-substring tuatara.buffer:+crlf+ text)) nil)
                        (t (crlf-newlines (anew (lf-newlines text)))))))
         (and new (concatenate 'string mark new))))))
 
@@ -193,26 +193,28 @@ its lines end two ways."
 that is not text, so that writing TEXT back changes nothing else."
   (equalp (tuatara.text:string-octets text) octets))
 
-(defun rename-file-formatted (path title keywords &optional taken)
+(defun rename-file-formatted (path title keywords &optional (target (multiple-value-list
+                                                                     (formatted-rename-target path title keywords))))
   "Give the file at PATH the formatted name TITLE and KEYWORDS make, its header
 written and saved when its kind has one; the buffers visiting it follow.
 Returns the new path, as a second value a sentence of what was not done, and
 as a third, when the identifier its header gave is another file's in its
 directory, words saying so: its name and header then get a new one.
-TAKEN is as FORMATTED-RENAME-TARGET takes it. A file a buffer visits safely
+TARGET is what FORMATTED-RENAME-TARGET gives, in a list. A file a buffer visits safely
 is refused, left as it is."
   (let ((safe (buffer-visiting path)))
     (when (and safe (tuatara.io:safe-visit-p safe))
       (refuse "~a is visited safely in ~a: not renamed"
               (tuatara.io:native-file-name path) (tuatara.buffer:buffer-name safe))))
-  (multiple-value-bind (name identifier given-up) (formatted-rename-target path title keywords taken)
+  (destructuring-bind (name identifier given-up) target
     ;; renamed first: a header that cannot be written then leaves the name given and says so
     (let ((to (tuatara.io:path-join (tuatara.io:parent-path path) name)))
       (unless (string= (tuatara.io:native path) to)
         (rename-path-following (tuatara.io:native path) to :tell nil))
       (let ((note (handling-errors-reported ("writing the header of ~a" to)
                       (write-formatted-header to title keywords identifier given-up)
-                    (error (e) (format nil "its header was not written: ~a" e)))))
+                    (error (e) (format nil "its header was not written: ~a"
+                                       (tuatara.runtime:failure-words e :said t))))))
         (values to note
                 (and given-up
                      (format nil "its header's identifier ~a is another file's there, so it is ~a"
@@ -249,21 +251,42 @@ extension."
   "Give each of PATHS a formatted name (RENAME-FILE-FORMATTED), its title and
 keywords the two values TITLE-AND-KEYWORDS, a function of the path, gives;
 say how many were renamed and what was not done, and have the lists showing
-them read again, those renamed before it was given up too (\\[keyboard-quit]
-at a question). Each directory is read once for the identifiers taken there."
-  (let ((done 0) (notes '()) (last nil) (taken (make-hash-table :test 'equal)))
+them read again. They are renamed once all the questions are answered, or those
+answered before it was given up (\\[keyboard-quit] at one). Each directory is
+read once for the identifiers taken there."
+  (let ((done 0) (notes '()) (last nil) (taken (make-hash-table :test 'equal)) (answered '()))
     (unwind-protect
          (dolist (path paths)
-           (multiple-value-bind (title keywords) (funcall title-and-keywords path)
-             (handling-errors-reported ("renaming ~a" path)
-                 (multiple-value-bind (to note identifier) (rename-file-formatted path title keywords taken)
-                   (incf done)
-                   (setf last (tuatara.io:native-file-name to))
-                   (push note notes)
-                   ;; the file is named before it when the message does not name it already
-                   (when identifier
-                     (push (format nil "~@[~a: ~]~a" (and (rest paths) last) identifier) notes)))
-               (error (e) (push (format nil "~a: ~a" (tuatara.io:native-file-name path) e) notes)))))
+           (push (cons path (multiple-value-list (funcall title-and-keywords path))) answered))
+      (flet ((attempt (path function)
+               (handling-errors-reported ("renaming ~a" path)
+                   (funcall function)
+                 (error (e)
+                   (push (format nil "~a: ~a" (tuatara.io:native-file-name path)
+                                 (tuatara.runtime:failure-words e :said t))
+                         notes)
+                   nil))))
+        (let ((targets (loop for (path title keywords) in (reverse answered)
+                             for target = (attempt path (lambda ()
+                                                          (multiple-value-list
+                                                           (formatted-rename-target path title keywords taken))))
+                             when target collect (list path title keywords target))))
+          (call-with-outside-names
+           (loop for (path nil nil (name)) in targets
+                 collect (cons (tuatara.io:native path) (tuatara.io:path-join (tuatara.io:parent-path path) name)))
+           (lambda ()
+             (loop for (path title keywords target) in targets
+                   do (attempt path
+                               (lambda ()
+                                 (multiple-value-bind (to note identifier)
+                                     (rename-file-formatted path title keywords target)
+                                   (incf done)
+                                   (setf last (tuatara.io:native-file-name to))
+                                   (push note notes)
+                                   ;; the file is named before it when the message does not name it already
+                                   (when identifier
+                                     (push (format nil "~@[~a: ~]~a" (and (rest paths) last) identifier)
+                                           notes))))))))))
       (message "~:[~d file~:p renamed~*~;Renamed to ~*~a~]~@[; ~{~a~^; ~}~]"
                (= done 1) done last (reverse (remove nil notes)))
       (paths-changed (mapcar #'tuatara.io:native paths)))))
@@ -282,7 +305,7 @@ buffers visiting a file follow it."
     (if (null paths)
         (message "No file to rename here")
         ;; the names' keywords are looked for once, for all the questions
-        (let ((listing (multiple-value-list (list-formatted-keywords))))
+        (let ((listing (list-formatted-keywords)))
           (unwind-protect
                (rename-paths-formatted
                 paths
@@ -293,7 +316,7 @@ buffers visiting a file follow it."
                          (keywords (read-keywords (format nil "Keywords of ~a: " name) listing
                                                   (and kept (format nil "Nothing typed keeps ~{~a~^, ~}." kept)))))
                     (values title (or keywords kept)))))
-            (when (second listing) (stop-gathering (second listing))))))))
+            (stop-gathering (second listing)))))))
 
 (define-command rename-formatted-keywords (:cursors :once)
   "Give files formatted names with other keywords, their titles kept, asked

@@ -11,7 +11,7 @@
 ;;;; is found as it was read; a file with other names (hard links), or whose
 ;;;; owner a new file cannot be given, is written over in place instead. Nothing
 ;;;; runs on such a copy that would read what is around it here: no language
-;;;; server, git, auto-saved copy or build; the settings a file names for
+;;;; server, git or build; the settings a file names for
 ;;;; itself, and the shared program parsing trusted text, only for the servers
 ;;;; on the trusted list (M-x server-manager). A file of evidence
 ;;;; (*EVIDENCE-DIRECTORIES* naming /ssh:HOST:/directory/, HOST any name ssh
@@ -182,6 +182,22 @@ entry of the cache holding the copy (MAKE-CACHE-ENTRY), or NIL."
   (let ((remote (buffer-remote buffer)))
     (and remote (remote-name (remote-file-host remote) (remote-file-path remote)))))
 
+(defun remote-file-there (buffer)
+  "How the file on another machine BUFFER visits a copy of was as last read or written
+there, a list of its size and its time by the clock there, -1 and -1 when it was not
+there; NIL when the server does not give both, and for a file here."
+  (let* ((remote (buffer-remote buffer)) (attributes (and remote (remote-file-attributes remote))))
+    (cond (attributes (let ((size (getf attributes :size)) (time (getf attributes :mtime)))
+                        ;; 0 is what a server that keeps no times gives
+                        (and size time (plusp time) (list size time))))
+          (remote (list -1 -1)))))
+
+(defun remote-file-time (buffer)
+  "When the file on another machine BUFFER visits a copy of last changed, as last read or
+written there, a universal time; NIL when it was not there or for a file here."
+  (let* ((remote (buffer-remote buffer)) (mtime (and remote (getf (remote-file-attributes remote) :mtime))))
+    (and mtime (mtime-universal-time (* mtime 1000000000)))))
+
 (defun buffer-visited-name (buffer)
   "The name of the file BUFFER visits as you would give it: /ssh:HOST:/path for
 a copy of a file on another machine (BUFFER-REMOTE-NAME), else its native name;
@@ -246,7 +262,8 @@ then be told whether the place is evidence."
   (handler-case (list path (remote-place-real-path host path))
     (tuatara.io:file-system-error (condition)
       (when (remote-machine-entries host)
-        (refuse "it could not be told whether ~a is evidence: ~a" (remote-name host path) condition))
+        (refuse "it could not be told whether ~a is evidence: ~a" (remote-name host path)
+                (tuatara.runtime:failure-words condition :said t)))
       (list path))))
 
 (defun remote-evidence-entries (host)
@@ -401,46 +418,59 @@ copy here or remembers it."
 
 ;;; Reading
 
-(define-record (remote-read-job (:include tuatara.runtime:job)
+(define-record (remote-job (:include tuatara.runtime:job) (:constructor nil) (:copier nil))
+  "A file on another machine being read for a buffer, a job: what
+REMOTE-READ-JOB, which reads it from the start, and REMOTE-REST-JOB, which
+reads what is still to come, both have. REMOTE is the REMOTE-FILE as asked for
+\(its path as typed); SAFE is true for a safe visit; PATH is where it is there,
+links followed; DIRECTORY, the private directory of its copy here, and COPY, the
+copy's path. ARRIVAL, an ARRIVAL, and FD, the open copy, are for a file read in
+two parts."
+  (remote nil :documentation "The REMOTE-FILE a REMOTE-JOB reads, as asked for.")
+  (safe nil :documentation "True when a REMOTE-JOB is a safe visit.")
+  (path nil :documentation "The path of the file on the other machine, links followed.")
+  (directory nil :documentation "The private directory of the copy of the file here.")
+  (copy nil :documentation "The path of the copy here.")
+  (arrival nil :documentation "The ARRIVAL for a file read in two parts (REMOTE-EARLY-P).")
+  (fd nil :documentation "The open copy (a file descriptor, FD) of a file read in two parts."))
+
+(define-record (remote-read-job (:include remote-job)
                                 (:constructor make-remote-read-job (buffer remote safe &optional (role :visit)))
                                 (:copier nil))
-  "A file on another machine being read for BUFFER, a job. REMOTE is the
-REMOTE-FILE as asked for (its path as typed); SAFE is true for a safe visit;
-ROLE is what the job reads it for:
+  "A file on another machine being read for BUFFER from its start, a
+REMOTE-JOB. ROLE is what it is read for:
 - :VISIT, the first read of a file visited, the whole of it, or only as far
   as opening it needs (REMOTE-EARLY-P), the copy then left open for the rest;
 - :AGAIN, a read anew for a buffer visiting it (REMOTE-READ-WHOLE), its copy
   taking the old one's place;
-- :REST, the rest of a file whose buffer has opened with its first part;
-- :WAITING, the rest of a file whose buffer only says how much has come, the
-  copy opened once all of it is here (REMOTE-WAITS-P);
-- :RESUME, the parts of a buffer's file that never arrived, once what is here
-  is found to be what is there (REMOTE-RESUME);
 - :COPY, the whole of a file for a command that reads it without visiting it
   (REMOTE-WHOLE-COPY).
-Then PATH, where it is there, links followed; DIRECTORY, the private
-directory of its copy here, and COPY, the copy's path; KIND, :FILE, :NEW for a
-file not there yet, or :DIRECTORY. ARRIVAL, an ARRIVAL, and FD, the open copy,
-for a file read in two parts. GOT, the ARRIVAL of whatever it reads, saying
-what came should it end early. KEPT, a KEPT-REMOTE-COPY when a copy kept in
-the cache from an earlier read is used, whole or to go on with, else NIL.
-CHANGED, true once a job reading the rest found the file there changed since
-its first part was read."
-  (remote nil :documentation "The REMOTE-FILE REMOTE-READ-JOB reads, as asked for.")
-  (safe nil :documentation "True when REMOTE-READ-JOB is a safe visit.")
-  (role :visit :documentation "What REMOTE-READ-JOB reads the file for: :VISIT, :AGAIN, :REST, :WAITING, :RESUME
-or :COPY.")
-  (path nil :documentation "The path of the file on the other machine, links followed.")
-  (directory nil :documentation "The private directory of the copy of the file here.")
-  (copy nil :documentation "The path of the copy here.")
+KIND is :FILE, :NEW for a file not there yet, or :DIRECTORY. GOT is the ARRIVAL
+of what it reads, saying what came should it end early. KEPT is a
+KEPT-REMOTE-COPY when a copy kept in the cache from an earlier read is used,
+whole or to go on with, else NIL."
+  (role :visit :documentation "What REMOTE-READ-JOB reads the file for: :VISIT, :AGAIN or :COPY.")
   (kind nil :documentation "The kind of the file: :FILE, :NEW for a file not there yet, or :DIRECTORY.")
-  (arrival nil :documentation "The ARRIVAL for a file read in two parts (REMOTE-EARLY-P).")
-  (fd nil :documentation "The open copy (a file descriptor, FD) of a file read in two parts.")
-  (got nil :documentation "The ARRIVAL of whatever REMOTE-READ-JOB reads, or NIL.")
+  (got nil :documentation "The ARRIVAL of what REMOTE-READ-JOB reads, or NIL.")
   (kept nil :documentation "The KEPT-REMOTE-COPY REMOTE-READ-JOB uses, or NIL.")
-  (changed nil :documentation "True once REMOTE-READ-JOB found the file there changed since it was read.")
   (replacement nil :documentation "The buffer that took the place of the one saying the file was being read, once one
 did: the file's own, or a list of the directory."))
+
+(define-record (remote-rest-job (:include remote-job)
+                                (:constructor make-remote-rest-job
+                                    (buffer remote role arrival &key safe path copy directory fd first))
+                                (:copier nil))
+  "The rest of a file on another machine being read for BUFFER into the copy
+its first part is in, a REMOTE-JOB. ROLE is what it is read for:
+- :REST, a file whose buffer has opened with its first part;
+- :WAITING, one whose buffer only says how much has come, the copy opened once
+  all of it is here (REMOTE-WAITS-P), as FIRST, the REMOTE-READ-JOB that read
+  the first part, would have opened it;
+- :RESUME, the parts of a buffer's file that never arrived, once what is here
+  is found to be what is there (REMOTE-RESUME)."
+  (role :rest :documentation "What REMOTE-REST-JOB reads the rest for: :REST, :WAITING or :RESUME.")
+  (first nil :documentation "The REMOTE-READ-JOB that read the first part, for a buffer that waits for all of it.")
+  (changed nil :documentation "True once REMOTE-REST-JOB found the file there changed since it was read."))
 
 (define-record (kept-remote-copy (:constructor make-kept-remote-copy (directory copy arrived noted compared))
                                  (:copier nil))
@@ -455,14 +485,9 @@ found to hold what the file there holds (REMOTE-COPY-COMPARED)."
   (noted nil :read-only t :documentation "When KEPT-REMOTE-COPY was noted, in universal time.")
   (compared nil :read-only t :documentation ":SUM, or words saying how much of KEPT-REMOTE-COPY was compared."))
 
-(defun remote-rest-job-p (job)
-  "True when JOB, a REMOTE-READ-JOB, reads the rest of a file whose buffer has
-opened, or says how much has come: of ROLE :REST, :WAITING or :RESUME."
-  (and (member (remote-read-job-role job) '(:rest :waiting :resume)) t))
-
-(tuatara.runtime:define-job-words remote-read-job
+(tuatara.runtime:define-job-words remote-job
     :doing "Reading"
-    :description (let ((remote (remote-read-job-remote job)))
+    :description (let ((remote (remote-job-remote job)))
                    (format nil "Reading ~:[~;the rest of ~]~a" (remote-rest-job-p job)
                            (remote-name (remote-file-host remote) (remote-file-path remote))))
     :verb "read it"
@@ -484,7 +509,7 @@ file, after each lot of it has come; NIL for none. Tests use it to hold a
 transfer at a known point.")
 
 (defun read-remote-rest (job)
-  "The work of JOB, a REMOTE-READ-JOB for the REST of a file that has opened:
+  "The work of JOB, a REMOTE-REST-JOB for the rest of a file that has opened:
 read until all of it has arrived, a window's wanted piece first (ARRIVAL),
 each lot then no longer read as missing in its buffer's text
 \(TUATARA.TEXT:MAPPING-HOLES), unless the buffer is WAITING, and the copy then
@@ -492,13 +517,13 @@ noted in the cache as whole (NOTE-REMOTE-COPY). Refused when the file
 there is not the one whose first part opened, before (JOB then CHANGED) or
 after it is read, or ended sooner than it said, or room here runs short
 \(REMOTE-CHECK-ROOM)."
-  (let* ((remote (remote-read-job-remote job))
+  (let* ((remote (remote-rest-job-remote job))
          (host (remote-file-host remote))
-         (path (remote-read-job-path job))
-         (arrival (remote-read-job-arrival job))
+         (path (remote-rest-job-path job))
+         (arrival (remote-rest-job-arrival job))
          (then (remote-file-attributes remote))
          (wake (tuatara.runtime:job-wake job))
-         (mapping (and (not (eq (remote-read-job-role job) :waiting))
+         (mapping (and (not (eq (remote-rest-job-role job) :waiting))
                        (tuatara.buffer:buffer-mapping (tuatara.runtime:job-buffer job))))
          (lots 0))
     (flet ((check-unchanged (&key torn)
@@ -506,24 +531,24 @@ after it is read, or ended sooner than it said, or room here runs short
                (unless (and now (eql (getf now :size) (getf then :size)) (eql (getf now :mtime) (getf then :mtime)))
                  (if (and torn mapping)
                      (setf (tuatara.text:mapping-torn mapping) t)
-                     (setf (remote-read-job-changed job) t))
+                     (setf (remote-rest-job-changed job) t))
                  (refuse "~a changed on the server as it was being read" (remote-name host path))))))
       (check-unchanged)
       ;; going on with a file that stopped arriving: what is here must still be what is there
-      (when (and (eq (remote-read-job-role job) :resume)
-                 (not (remote-copy-matches-safely-p host path (remote-read-job-copy job) (arrival-arrived arrival))))
-        (setf (remote-read-job-changed job) t)
+      (when (and (eq (remote-rest-job-role job) :resume)
+                 (not (remote-copy-matches-safely-p host path (remote-rest-job-copy job) (arrival-arrived arrival))))
+        (setf (remote-rest-job-changed job) t)
         (refuse "~a changed on the server since it was read" (remote-name host path)))
       (remote-writing-copy
-       (remote-read-job-directory job)
+       (remote-rest-job-directory job)
        (lambda ()
-         (remote-download host path (remote-read-job-fd job)
-                          :arrival arrival :room (remote-read-job-copy job)
+         (remote-download host path (remote-rest-job-fd job)
+                          :arrival arrival :room (remote-rest-job-copy job)
                           :on-piece (lambda ()
                                       (when mapping
                                         (setf (tuatara.text:mapping-holes mapping) (arrival-holes arrival)))
                                       (when (zerop (mod (incf lots) 256))
-                                        (remote-check-room (remote-read-job-copy job)
+                                        (remote-check-room (remote-rest-job-copy job)
                                                            (tuatara.text:ranges-octets (arrival-holes arrival))))
                                       (let ((wanted (arrival-wanted arrival)))
                                         (when (and wanted (null (arrival-absent arrival (car wanted) (cdr wanted) nil)))
@@ -594,6 +619,13 @@ device, inode, size, time and change time, which no program can set back
                                                                (getf known :copy-size) (getf known :copy-mtime)
                                                                0 0 0 0 (getf known :copy-ctime))))))
 
+(defun remote-copy-file-name (path)
+  "The name the copy here of the file at PATH on another machine has: its own
+there, so that programs and modes tell its kind by it, with a _ before one that
+Tuatara keeps for a file of its own beside the copy (*OWN-ENTRY-NAMES*)."
+  (let ((name (tuatara.io:native-file-name path)))
+    (if (member name *own-entry-names* :test #'string=) (concatenate 'string "_" name) name)))
+
 (defun remote-copy-origin (path)
   "The name of the file on another machine, /ssh:HOST:/path, of which PATH, a
 native name, is the copy Tuatara read whole, kept for you alone in the cache
@@ -611,7 +643,7 @@ and the cache's entry holding it, two values; NIL when PATH is no such copy.
 Complexity: O(the entries of the cache), kept in memory."
   (let ((entry (cache-entry-at (tuatara.io:parent-path path))))
     (and entry (string= "remote" (cache-entry-kind entry))
-         (string= (tuatara.io:native-file-name path) (tuatara.io:native-file-name (cache-entry-key entry)))
+         (string= (tuatara.io:native-file-name path) (remote-copy-file-name (cache-entry-key entry)))
          (values (cache-entry-key entry) entry))))
 
 (defun note-remote-copy (job arrived)
@@ -619,9 +651,9 @@ Complexity: O(the entries of the cache), kept in memory."
 stretches here, with the file's size and time there, so that it is used again
 when the file there is unchanged (REMOTE-KEPT-COPY); for a job reading it again,
 whose copy takes the old one's place later, nothing."
-  (let ((directory (remote-read-job-directory job)) (copy (remote-read-job-copy job)))
-    (when (and directory copy (not (eq (remote-read-job-role job) :again)))
-      (note-cache-entry directory :facts (remote-copy-facts (remote-file-attributes (remote-read-job-remote job))
+  (let ((directory (remote-job-directory job)) (copy (remote-job-copy job)))
+    (when (and directory copy (not (and (remote-read-job-p job) (eq (remote-read-job-role job) :again))))
+      (note-cache-entry directory :facts (remote-copy-facts (remote-file-attributes (remote-job-remote job))
                                                             copy arrived)))))
 
 (defconstant +remote-sample-ends+ (* 1024 1024)
@@ -709,13 +741,13 @@ file is then read afresh. For work in the background."
 
 (defun remote-copy-being-written-p (directory)
   "True when a session is writing the kept copy in DIRECTORY (REMOTE-WRITING-COPY)."
-  (tuatara.io:lock-file-held-p (tuatara.io:path-join directory "writing.lock")))
+  (tuatara.io:lock-file-held-p (tuatara.io:path-join directory +writing-lock+)))
 
 (defun remote-writing-copy (directory function)
   "Call FUNCTION, of no arguments, holding the lock that says the copy in
 DIRECTORY, an entry of the cache, is being written, which no other session's
 reuse of it waits on (REMOTE-KEPT-COPY); refused when another holds it."
-  (let ((fd (tuatara.io:open-lock-file (tuatara.io:path-join directory "writing.lock"))))
+  (let ((fd (tuatara.io:open-lock-file (tuatara.io:path-join directory +writing-lock+))))
     (unless fd
       (refuse "another session is writing ~a" directory))
     (unwind-protect (funcall function)
@@ -750,7 +782,7 @@ has changed since."
         (refuse "Not read from ~a unasked, as this list is opened safely: RET opens it" host))
       (unwind-protect
            (let ((known (read-remote-copy-facts facts))
-                 (copy (tuatara.io:path-join directory (tuatara.io:native-file-name real))))
+                 (copy (tuatara.io:path-join directory (remote-copy-file-name real))))
              (unless (and known (eq :all (getf known :arrived))
                           (not (remote-copy-being-written-p directory))
                           (remote-copy-intact-p copy known))
@@ -772,7 +804,7 @@ it holds differs from the file there where they are compared
     (multiple-value-bind (directory facts) (find-cache-entry "remote" key :user buffer)
       (when directory
         (let ((known (read-remote-copy-facts facts))
-              (copy (tuatara.io:path-join directory (tuatara.io:native-file-name path)))
+              (copy (tuatara.io:path-join directory (remote-copy-file-name path)))
               (compared nil))
           ;; let go of the entry unless it is used, however the comparing ends
           (unwind-protect
@@ -806,10 +838,11 @@ file, a link to one too."
     (setf (remote-read-job-path job) path
           (remote-read-job-kind job) (case (remote-kind attributes)
                                        ((nil) (if attributes :file :new))
-                                       ((:file :directory) (remote-kind attributes))
+                                       (:regular :file)
+                                       (:directory :directory)
                                        (t (refuse "~a is not a file" (remote-name host path)))))
     ;; a copy is of the entry listed, never of what a link put in its place leads to
-    (when (and copy (or (null own) (not (member (remote-kind own) '(nil :file)))))
+    (when (and copy (or (null own) (not (member (remote-kind own) '(nil :regular)))))
       (refuse "~a is not a plain file" (remote-name host asked)))
     (when (and (eq :new (remote-read-job-kind job)) (zerop (length (tuatara.io:native-file-name path))))
       (refuse "~a names no file" (remote-name host path)))
@@ -855,7 +888,7 @@ for the rest (JOB's ARRIVAL and FD). Its attributes as it was read are noted."
             (values (tuatara.io:open-for-writing (kept-remote-copy-copy kept)) (kept-remote-copy-copy kept))
             (tuatara.io:create-free-file
              directory
-             (lambda (n) (format nil "~a~:[.~d~;~*~]" (tuatara.io:native-file-name path) (= n 1) n))))
+             (lambda (n) (format nil "~a~:[.~d~;~*~]" (remote-copy-file-name path) (= n 1) n))))
       (setf (remote-read-job-copy job) copy
             (arrival-arrived arrival) (if kept (kept-remote-copy-arrived kept) '())
             (remote-read-job-got job) arrival)
@@ -956,7 +989,7 @@ visited the file already."
                        (buffer-given-directory buffer) (remote-parent-directory-name host path))
                  (values (begin buffer) nil)))
               ((and safe (tuatara.buffer:buffer-local existing :remote-reading)
-                    (notany (lambda (job) (and (remote-read-job-p job) (remote-read-job-safe job)))
+                    (notany (lambda (job) (and (remote-job-p job) (remote-job-safe job)))
                             (tuatara.runtime:jobs-of existing)))
                (set-made-text existing (remote-reading-text (remote-name host path)))
                (values (begin existing) t))
@@ -972,7 +1005,7 @@ for a safe one, BUFFER saying meanwhile that it is being read, and return the
 job. One reading it for BUFFER already is stopped, and what it read is never
 shown (REMOTE-READ-SUPERSEDED-P)."
   (dolist (job (tuatara.runtime:jobs-of buffer))
-    (when (remote-read-job-p job) (tuatara.runtime:job-stop job)))
+    (when (remote-job-p job) (tuatara.runtime:job-stop job)))
   (setf (remote-file-trusted remote) (remote-trusted-p (remote-file-host remote))
         (tuatara.buffer:buffer-local buffer :remote-reading) remote)
   (let ((job (make-remote-read-job buffer remote safe)))
@@ -984,18 +1017,27 @@ shown (REMOTE-READ-SUPERSEDED-P)."
 another read of it, begun after (START-REMOTE-VISIT)."
   (let* ((buffer (tuatara.runtime:job-buffer job))
          (reading (and (live-buffer-p buffer) (tuatara.buffer:buffer-local buffer :remote-reading))))
-    (and reading (not (eq reading (remote-read-job-remote job))))))
+    (and reading (not (eq reading (remote-job-remote job))))))
+
+(defun remote-job-name (job)
+  "The name of the file JOB, a REMOTE-JOB, reads, /ssh:HOST:/path, its links followed once they are known."
+  (let ((remote (remote-job-remote job)))
+    (remote-name (remote-file-host remote) (or (remote-job-path job) (remote-file-path remote)))))
 
 (defmethod tuatara.runtime:job-take-in ((job remote-read-job))
   "Show what JOB read in its buffer, or why it could not be read; nothing when
 another read of the file took its place there."
-  (let* ((buffer (and (not (remote-read-superseded-p job)) (tuatara.runtime:job-buffer job)))
-         (remote (remote-read-job-remote job))
-         (name (remote-name (remote-file-host remote) (or (remote-read-job-path job) (remote-file-path remote)))))
-    (case (remote-read-job-role job)
-      (:waiting (remote-arrived-in buffer job name))
-      ((:rest :resume) (remote-rest-in buffer job name))
-      (t (remote-visit-read-in buffer job name)))))
+  (remote-visit-read-in (and (not (remote-read-superseded-p job)) (tuatara.runtime:job-buffer job))
+                        job (remote-job-name job)))
+
+(defmethod tuatara.runtime:job-take-in ((job remote-rest-job))
+  "Have the buffer of JOB show the rest of its file, or open the file once all
+of it is here, or say why it stopped arriving; nothing when another read of the
+file took its place there."
+  (let ((buffer (and (not (remote-read-superseded-p job)) (tuatara.runtime:job-buffer job))))
+    (if (eq (remote-rest-job-role job) :waiting)
+        (remote-arrived-in buffer job (remote-job-name job))
+        (remote-rest-in buffer job (remote-job-name job)))))
 
 (defun remote-visit-read-in (buffer job name)
   "Show what JOB, reading NAME for a visit or anew for BUFFER, read in BUFFER,
@@ -1049,7 +1091,8 @@ directory is listed with rimu in its place, and those functions are not called,
 for they put point at a place in a file. A copy whose rest is still to come
 is read into by a job of the buffer's own, started once the buffer has its name
 \(REMOTE-REST-BEGIN); one that waits for all of it (REMOTE-WAITS-P) leaves
-PLACEHOLDER saying how much has come (REMOTE-WAIT-FOR-ARRIVAL)."
+PLACEHOLDER saying how much has come (REMOTE-WAIT-FOR-ARRIVAL). Changes auto-saved
+that never got to the file there are told of (AUTO-SAVE-VISITED)."
   (let* ((remote (remote-read-job-remote job))
          (host (remote-file-host remote))
          (path (remote-read-job-path job))
@@ -1077,8 +1120,9 @@ PLACEHOLDER saying how much has come (REMOTE-WAIT-FOR-ARRIVAL)."
              (tuatara.buffer:kill-buffer placeholder)
              (unless other
                (setf (tuatara.buffer:buffer-name buffer) (tuatara.buffer:unique-buffer-name name))
-               (when (remote-read-job-arrival job)
-                 (remote-rest-begin buffer job)))
+               (if (remote-read-job-arrival job)
+                   (remote-rest-begin buffer job)
+                   (auto-save-visited buffer)))
              (dolist (function when-read)
                (funcall function buffer))
              (when (and other (remote-read-job-safe job)) (say-not-opened-safely buffer)))))))
@@ -1107,7 +1151,7 @@ holds (REMOTE-COPY-COMPARED)."
          (directory (or (remote-read-job-directory job)
                         (make-cache-entry "remote" (remote-name host path) (remote-name host path)
                                           :user (tuatara.runtime:job-buffer job))))
-         (copy (or (remote-read-job-copy job) (tuatara.io:path-join directory (tuatara.io:native-file-name path))))
+         (copy (or (remote-read-job-copy job) (tuatara.io:path-join directory (remote-copy-file-name path))))
          (final (make-remote-file host path))
          (safe (or (remote-read-job-safe job) (remote-file-evidence remote)))
          (arrival (remote-read-job-arrival job))
@@ -1163,25 +1207,15 @@ holds (REMOTE-COPY-COMPARED)."
 
 (defun close-remote-copy (job)
   "Close the open copy JOB holds for a file read in two parts, when it has one."
-  (let ((fd (remote-read-job-fd job)))
+  (let ((fd (remote-job-fd job)))
     (when fd
-      (setf (remote-read-job-fd job) nil)
+      (setf (remote-job-fd job) nil)
       (sb-posix:close fd))))
 
-(defun start-remote-rest (buffer remote role arrival &key safe path copy directory fd)
-  "Start the job of BUFFER reading the rest of REMOTE's file, at PATH there,
-into COPY, its copy here, open as FD, in the entry of the cache DIRECTORY, as
-ARRIVAL has it: ROLE :REST, :WAITING or :RESUME, as REMOTE-READ-JOB tells them;
-SAFE, true for a safe visit. Returns the job."
-  (let ((rest (make-remote-read-job buffer remote safe role)))
-    (setf (remote-read-job-path rest) path
-          (remote-read-job-copy rest) copy
-          (remote-read-job-directory rest) directory
-          (remote-read-job-arrival rest) arrival
-          (remote-read-job-got rest) arrival
-          (remote-read-job-fd rest) fd)
-    (tuatara.runtime:start-job-thread rest #'read-remote-rest :name "tuatara remote read")
-    rest))
+(defun start-remote-rest (job)
+  "Start JOB, a REMOTE-REST-JOB holding its copy open, and return it."
+  (tuatara.runtime:start-job-thread job #'read-remote-rest :name "tuatara remote read")
+  job)
 
 (defun hand-on-remote-rest (buffer job role)
   "Start the job of BUFFER reading, of ROLE :REST or :WAITING, the rest of the
@@ -1190,9 +1224,11 @@ no longer (START-REMOTE-REST). Returns the new job."
   (let ((arrival (remote-read-job-arrival job))
         (fd (shiftf (remote-read-job-fd job) nil)))
     (setf (arrival-opening arrival) nil)
-    (start-remote-rest buffer (remote-read-job-remote job) role arrival
-                       :safe (remote-read-job-safe job) :path (remote-read-job-path job)
-                       :copy (remote-read-job-copy job) :directory (remote-read-job-directory job) :fd fd)))
+    (start-remote-rest
+     (make-remote-rest-job buffer (remote-read-job-remote job) role arrival
+                           :safe (remote-read-job-safe job) :path (remote-read-job-path job)
+                           :copy (remote-read-job-copy job) :directory (remote-read-job-directory job) :fd fd
+                           :first (and (eq role :waiting) job)))))
 
 (defun remote-rest-begin (buffer job)
   "BUFFER has opened with the first part of JOB's file: keep it read-only and
@@ -1225,8 +1261,7 @@ show it in part; a text file opens at once, its lines filling in as they come."
 (defun remote-arriving-job (buffer)
   "The running job reading the rest of a file for BUFFER, its copy or the
 buffer saying how much of it has come, or NIL."
-  (find-if (lambda (job) (and (remote-read-job-p job) (remote-rest-job-p job)))
-           (jobs-of buffer :running t)))
+  (find-if #'remote-rest-job-p (jobs-of buffer :running t)))
 
 (defun arrival-amount-words (arrival)
   "How much of ARRIVAL's file is here, in words: 1.2 GB of 21.3 GB."
@@ -1240,8 +1275,8 @@ and how much of it is here; NIL when none is."
   (let ((job (remote-arriving-job buffer)))
     (when job
       (format nil "~a is still arriving: ~a here"
-              (remote-name (remote-file-host (remote-read-job-remote job)) (remote-read-job-path job))
-              (arrival-amount-words (remote-read-job-arrival job))))))
+              (remote-name (remote-file-host (remote-rest-job-remote job)) (remote-rest-job-path job))
+              (arrival-amount-words (remote-rest-job-arrival job))))))
 
 (defun remote-missing-words (buffer)
   "Words saying that part of the file BUFFER shows, or waits for, is not here:
@@ -1262,9 +1297,9 @@ saying how much has come."
   (format nil "~a is still arriving from ~a: ~a here.~%~%~
                It opens here by itself once all of it has come. Killing this buffer stops~%~
                it; what came is kept, and visiting the file again goes on from there.~%"
-          (tuatara.io:native-file-name (remote-read-job-path job))
-          (remote-file-host (remote-read-job-remote job))
-          (arrival-amount-words (remote-read-job-arrival job))))
+          (tuatara.io:native-file-name (remote-rest-job-path job))
+          (remote-file-host (remote-rest-job-remote job))
+          (arrival-amount-words (remote-rest-job-arrival job))))
 
 (defun remote-wait-for-arrival (placeholder job)
   "Have PLACEHOLDER, the buffer that said JOB's file was being read, say how
@@ -1285,16 +1320,18 @@ to go on from (NOTE-REMOTE-COPY), and PLACEHOLDER says so, visiting the file
 again going on with it."
   (close-remote-copy job)
   (let ((done (eq (tuatara.runtime:job-status job) :done))
-        (arrival (remote-read-job-arrival job)))
+        (arrival (remote-rest-job-arrival job)))
     (unless done
       (note-remote-copy job (arrival-arrived arrival)))
     (when (live-buffer-p placeholder)
       (cond (done
-             (setf (remote-read-job-arrival job) nil)
-             (remote-copy-in placeholder job))
+             ;; as the job that read the first part would have opened it, had all of it come then
+             (let ((first (remote-rest-job-first job)))
+               (setf (remote-read-job-arrival first) nil)
+               (remote-copy-in placeholder first)))
             (t
              (setf (tuatara.buffer:buffer-local placeholder :remote-reading) nil)
-             (stop-using-cache-directory (remote-read-job-directory job) placeholder)
+             (stop-using-cache-directory (remote-rest-job-directory job) placeholder)
              (set-made-text placeholder
                             (format nil "~a stopped arriving: ~a.~%~%~a came, and is kept: visiting the ~
                                          file again goes on from there.~%"
@@ -1335,22 +1372,24 @@ was arriving, shows as its mode has it, and watch its copy from now on."
 (defun remote-rest-in (buffer job name)
   "The job JOB reading the rest of NAME, the file BUFFER shows, has ended.
 Once all has come the buffer becomes as a file read whole, its lines counted
-next; else it stays, saying what has arrived, marked incomplete and never
-written there until read again, what came noted in the cache to go on from
-\(NOTE-REMOTE-COPY). A job going on with it that found the file changed there
-has it read again whole (REMOTE-READ-WHOLE)."
+next and changes auto-saved for it told of (AUTO-SAVE-VISITED); else it stays,
+saying what has arrived, marked incomplete and never written there until read
+again, what came noted in the cache to go on from (NOTE-REMOTE-COPY). A job
+going on with it that found the file changed there has it read again whole
+\(REMOTE-READ-WHOLE)."
   (close-remote-copy job)
   (unless (eq (tuatara.runtime:job-status job) :done)
-    (note-remote-copy job (arrival-arrived (remote-read-job-arrival job))))
+    (note-remote-copy job (arrival-arrived (remote-rest-job-arrival job))))
   (when (live-buffer-p buffer)
-    (cond ((and (eq (remote-read-job-role job) :resume) (remote-read-job-changed job))
+    (cond ((and (eq (remote-rest-job-role job) :resume) (remote-rest-job-changed job))
            (message "~a changed on the server since it was read: reading it again whole" name)
            (remote-read-whole buffer))
           ((eq (tuatara.runtime:job-status job) :done)
            (setf (tuatara.text:mapping-holes (tuatara.buffer:buffer-mapping buffer)) '())
            (remote-arrival-over buffer)
            (parse-afresh buffer)
-           (message "All of ~a has arrived" name))
+           (message "All of ~a has arrived" name)
+           (auto-save-visited buffer))
           (t (message "~a stopped arriving: ~a; what came shows, and it is not saved until read again ~
                        (\\[revert-buffer])"
                       name (tuatara.runtime:job-ending-words job))))
@@ -1365,13 +1404,13 @@ soon while any is arriving."
   (declare (ignore editor))
   (let ((arriving nil))
     (dolist (job tuatara.runtime:*jobs*)
-      (when (and (remote-read-job-p job) (remote-rest-job-p job) (tuatara.runtime:job-running-p job))
+      (when (and (remote-rest-job-p job) (tuatara.runtime:job-running-p job))
         (let* ((buffer (tuatara.runtime:job-buffer job))
-               (arrival (remote-read-job-arrival job))
+               (arrival (remote-rest-job-arrival job))
                (windows (and (live-buffer-p buffer) (buffer-windows buffer)))
                (arrived (arrival-arrived arrival)))
           (setf arriving t)
-          (when (and windows (eq (remote-read-job-role job) :waiting))
+          (when (and windows (eq (remote-rest-job-role job) :waiting))
             ;; the words made only when a piece came (a new ARRIVED), drawn when the figures they show changed
             (unless (eq arrived (tuatara.buffer:buffer-local buffer :arrived-seen))
               (setf (tuatara.buffer:buffer-local buffer :arrived-seen) arrived)
@@ -1415,7 +1454,7 @@ REMOTE is its REMOTE-FILE. COPY is the copy's path here. CONTENT is the content
 number of the text saved in it. ATTRIBUTES and SUM are the file's there once
 written. IN-PLACE is why it was written in place, in words, or NIL when it was
 replaced (REMOTE-UPLOAD). WHOLE is true to write it over a file there left
-partly written, whatever it is now. PARTLY is true once the job left the file
+partly written, whatever it is now. SAVED is the STAMP of COPY as saved. PARTLY is true once the job left the file
 there partly written."
   (remote nil :documentation "The REMOTE-FILE REMOTE-WRITE-JOB sends.")
   (copy nil :documentation "The path of the copy here that REMOTE-WRITE-JOB sends.")
@@ -1425,6 +1464,7 @@ there partly written."
   (in-place nil
             :documentation "Why the file was written in place, in words, or NIL when it was replaced (REMOTE-UPLOAD).")
   (whole nil :documentation "True when the file is written over one there left partly written, whatever it is now.")
+  (saved nil :documentation "The STAMP of the copy here as it was saved, before it was sent.")
   (partly nil :documentation "True once REMOTE-WRITE-JOB left the file there partly written."))
 
 (tuatara.runtime:define-job-words remote-write-job
@@ -1432,7 +1472,30 @@ there partly written."
     :description (format nil "Sending ~a" (remote-name (remote-file-host (remote-write-job-remote job))
                                                        (remote-file-path (remote-write-job-remote job))))
     :verb "send it"
-    :left-words "the file there as it was")
+    :left-words "the file there as it was"
+    :at-exit :wait)
+
+(defun being-sent-p (buffer)
+  "True while the text BUFFER saved is on its way to the file on another machine it
+visits a copy of, not known yet to be there."
+  (and (buffer-remote buffer) (find-if #'remote-write-job-p (jobs-of buffer)) t))
+
+(defun saved-not-sent (buffers)
+  "Those of BUFFERS whose file is on another machine and whose text was saved to the
+copy of it here, but was not sent there and is not on its way: what follows a save
+was broken off before the sending began, as by a function of *AFTER-SAVE-FUNCTIONS*
+that asks something."
+  (remove-if-not (lambda (buffer)
+                   (let ((remote (buffer-remote buffer)))
+                     (and remote (not (text-only-here-p buffer))
+                          (not (eql (remote-file-sent remote) (tuatara.buffer:buffer-saved-number buffer))))))
+                 buffers))
+
+(defun text-awaits-sending-p (buffer)
+  "True when BUFFER's text was saved but not sent to the other machine its file is on,
+nor is on its way there (SAVED-NOT-SENT); not for a file new there with nothing in it."
+  (and (saved-not-sent (list buffer))
+       (or (remote-file-sent (buffer-remote buffer)) (plusp (tuatara.buffer:buffer-size buffer)))))
 
 (defun remote-changed-words (remote attributes)
   "Why the file of REMOTE, whose attributes there are now ATTRIBUTES (NIL:
@@ -1517,8 +1580,10 @@ sent there already."
   "After-save function: send the copy BUFFER visits of a file on another
 machine there, in the background, the copy noted in the cache as no longer as
 read until it is; a buffer saved as a file here visits it from then on, the
-file there left. When the last save left the file there partly written, it is
-written over whole only after a yes."
+file there left. Its text is auto-saved until it is there, however often it was
+before: the copy is to hold the text that is not there yet. When the
+last save left the file there partly written, it is written over whole only after
+a yes; given up, as when the editor ends with no one to ask, it is a no."
   (let ((remote (buffer-remote buffer)))
     (when remote
       (if (not (equal (tuatara.io:parent-path (tuatara.buffer:buffer-file buffer))
@@ -1530,23 +1595,31 @@ written over whole only after a yes."
             (stop-using-cache-directory (remote-file-directory remote) buffer))
           (let ((job (make-remote-write-job buffer remote (tuatara.io:native (tuatara.buffer:buffer-file buffer))
                                             (tuatara.buffer:buffer-saved-number buffer))))
+            (setf (remote-write-job-saved job) (tuatara.io:buffer-file-stamp buffer))
             (cond ((not (remote-file-partly remote)))
-                  ((yes-or-no-p* (format nil "Write this text over ~a?" (buffer-remote-name buffer))
-                                 :details (format nil "The last save left ~a partly written: this text goes over ~
-                                                       it, whatever it holds now."
-                                                  (buffer-remote-name buffer)))
+                  ((handler-case
+                       (yes-or-no-p* (format nil "Write this text over ~a?" (buffer-remote-name buffer))
+                                     :details (list (format nil "The last save left ~a partly written: this text goes ~
+                                                                 over it, whatever it holds now."
+                                                            (buffer-remote-name buffer))))
+                     (quit () nil))
                    (setf (remote-write-job-whole job) t))
                   (t (tuatara.buffer:buffer-mark-saved buffer (or (remote-file-sent remote) -1))
                      (message "~a is not written there: it is still partly written" (buffer-remote-name buffer))
+                     (save-given-up buffer)
                      (return-from remote-after-save nil)))
             (note-cache-entry (remote-file-directory remote) :facts "")
             (tuatara.runtime:start-job-thread job #'send-remote-copy :name "tuatara remote write")
+            (when (auto-save-wanted-p buffer)
+              (ignoring-errors-reported ("auto-saving ~a" (buffer-remote-name buffer)) (start-auto-save buffer)))
             (take-in-soon job *save-wait* (format nil "Sending ~a" (buffer-remote-name buffer))))))))
 
 (defmethod tuatara.runtime:job-take-in ((job remote-write-job))
-  "Say how sending JOB's copy went; when it failed, its buffer shows as not
-saved again, while it holds the text that was to be sent, and says so when
-it left the file there partly written. Either way the sizes rimu kept of the
+  "Say how sending JOB's copy went. Once it is there, the auto-saved copy of the
+text goes (DELETE-AUTO-SAVE), and those written before it was saved are no longer offered
+\(PASS-COPIES-OVER). When it failed, its buffer shows as not saved again, while it holds the
+text that was to be sent, the save is given up (SAVE-GIVEN-UP), and it is said
+when it left the file there partly written. Either way the sizes rimu kept of the
 directories above the file there are forgotten (RIMU-FORGET-SIZES), as one
 counted while the copy was sent may be of the file before."
   (let* ((buffer (tuatara.runtime:job-buffer job))
@@ -1564,6 +1637,9 @@ counted while the copy was sent may be of the file before."
              (note-cache-entry (remote-file-directory remote)
                                :facts (remote-copy-facts (remote-write-job-attributes job)
                                                          (remote-write-job-copy job) :all)))
+           (pass-copies-over buffer (remote-write-job-saved job))
+           (unless (and (live-buffer-p buffer) (text-only-here-p buffer))
+             (delete-auto-save buffer))
            (message "Wrote ~a~@[ in place: ~a~]" name (remote-write-job-in-place job)))
           (t
            (when (remote-write-job-partly job)
@@ -1573,7 +1649,8 @@ counted while the copy was sent may be of the file before."
              (tuatara.buffer:buffer-mark-saved buffer (or (remote-file-sent remote) -1)))
            (message "~a is not written there: ~a~:[~;; the file there is now partly written~]; ~
                      \\[save-buffer] tries again"
-                    name (tuatara.runtime:job-ending-words job) (remote-write-job-partly job))))))
+                    name (tuatara.runtime:job-ending-words job) (remote-write-job-partly job))
+           (when (live-buffer-p buffer) (save-given-up buffer))))))
 
 ;;; Reading again
 
@@ -1595,9 +1672,10 @@ of that never arrived, into that copy, when the file there is as it was; when
 it has changed since, it is read again whole (REMOTE-REST-IN)."
   (let ((remote (buffer-remote buffer))
         (copy (tuatara.io:native (tuatara.buffer:buffer-file buffer))))
-    (start-remote-rest buffer remote :resume (remote-file-arrival remote)
-                       :safe (tuatara.io:safe-visit-p buffer) :path (remote-file-path remote) :copy copy
-                       :directory (remote-file-directory remote) :fd (tuatara.io:open-for-writing copy))
+    (start-remote-rest
+     (make-remote-rest-job buffer remote :resume (remote-file-arrival remote)
+                           :safe (tuatara.io:safe-visit-p buffer) :path (remote-file-path remote) :copy copy
+                           :directory (remote-file-directory remote) :fd (tuatara.io:open-for-writing copy)))
     (message "Going on reading ~a from where it stopped" (buffer-remote-name buffer))))
 
 (defun remote-read-whole (buffer)

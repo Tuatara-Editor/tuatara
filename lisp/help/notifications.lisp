@@ -25,8 +25,9 @@ and the words, as notify-send takes them.
 what a note or a package tells is cut there, on one line.")
 
 (defun notification-text (text)
-  "TEXT as a notification keeps it: on one line, cut at *NOTIFICATION-COLUMNS*."
-  (tuatara.display:shorten-string (or text "") *notification-columns* :one-line t))
+  "TEXT as a notification keeps it: on one line, cut at *NOTIFICATION-COLUMNS*,
+a text held by a variable marked secret left out (TUATARA.DISPLAY:SHORTEN-TOLD)."
+  (tuatara.display:shorten-told (or text "") *notification-columns*))
 
 (defun notify-arguments (title words)
   "The arguments *NOTIFY-PROGRAM* is given to show TITLE and WORDS: its name

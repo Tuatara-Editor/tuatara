@@ -63,6 +63,64 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
                  (is eq indented (tuatara.defaults::org-indented-p buffer) "~s" text))
             (tuatara.buffer:kill-buffer buffer)))))))
 
+(define-test (org-internals startup-folds-without-a-parse)
+  ;; a file that opens folded is folded by its headlines' lines, not by a parse of all of it; each fold is where the
+  ;; parse has the headline's text
+  (flet ((folds (buffer)
+           (let ((version (tuatara.buffer:buffer-version buffer)))
+             (sort (loop for (from . to) in (tuatara.buffer:buffer-local buffer :folds)
+                         collect (list (tuatara.text:anchor-position from version) (tuatara.text:anchor-position to version)))
+                   #'< :key #'first)))
+         (parsed (buffer contents-p)
+           (let* ((parse (tuatara.defaults::org-parse-now buffer)) (tree (tuatara.defaults::org-parse-tree parse))
+                  (text (tuatara.defaults::org-parse-text parse)))
+             (loop for headline in (if contents-p
+                                       (tuatara.defaults::org-headlines tree)
+                                       (tuatara.defaults::org-child-headlines tree))
+                   for range = (if contents-p
+                                   (tuatara.defaults::org-section-range headline text)
+                                   (tuatara.defaults::org-fold-range headline text))
+                   when range collect (list (tuatara.defaults::org-parse-octet parse (car range))
+                                            (tuatara.defaults::org-parse-octet parse (cdr range)))))))
+    (dolist (text (list "* A~%one~%~%  ~%** B~%* C~%" "** A~%a~%*** B~%b~%** C~%* D~%d~%** E~%e" "~%above~%* A" ""
+                        (substitute #\Page #\^ "* A~%one~%^~%  ^ ~%* B~%^~%** C~%x^~%^")
+                        "* A~%#+begin_src c~%*b~%#+end_src~%*** Å~%åäö~%~%** C~%:LOGBOOK:~%:END:~%~%~%"))
+      (loop for (contents-p crlf-p) in '((nil nil) (t nil) (nil t) (t t))
+            for lines = (format nil "#+STARTUP: ~:[overview~;content~]~%~?" contents-p text '())
+            for buffer = (org-internals-buffer (if crlf-p (cl-ppcre:regex-replace-all "\\n" lines (format nil "~c~%" #\Return)) lines))
+            do (when crlf-p (setf (tuatara.buffer:buffer-line-ending buffer) :crlf))
+               (unwind-protect
+                    (let ((tuatara.defaults::*org-fold-metadata* nil))
+                      (is = 0 (nth-value 1 (counting-calls (tuatara.defaults::org-parse-now)
+                                             (tuatara.modes:set-major-mode buffer 'tuatara.defaults::org-mode))))
+                      (is equal (parsed buffer contents-p) (folds buffer) "~s ~a ~a" text contents-p crlf-p))
+                 (tuatara.buffer:kill-buffer buffer))))))
+
+(define-test (org-internals items-set-in-and-out-in-step-with-the-list)
+  ;; an item leaving a list under a headline that counts, all but its first set in, and every sub-item of one set out:
+  ;; work that grows with the list, not with its square
+  (labels ((shifting (text by moves-p)
+             ;; a function working out the edits of moving the items MOVES-P is true of, given with the item above each
+             (let* ((headline (first (tuatara.defaults::org-headlines (tuatara.defaults::org-parse text))))
+                    (targets (make-hash-table :test 'eq))
+                    (entries (tuatara.defaults::org-list-entries (tuatara.defaults::org-child-items headline))))
+               (loop for (item . parent) in entries
+                     for n from 0
+                     when (funcall moves-p n parent) do (setf (gethash item targets) t))
+               (lambda () (true (consp (tuatara.defaults::org-list-shift-edits text entries targets by))))))
+           (flat (n)
+             (shifting (format nil "* H [/]~%~{- [ ] item ~d~%~}" (loop for i below n collect i)) 1
+                       (lambda (n parent) (declare (ignore parent)) (= n 1))))
+           (all-but-first (n)
+             (shifting (format nil "* H [/]~%~{- [ ] item ~d~%~}" (loop for i below n collect i)) 1
+                       (lambda (n parent) (declare (ignore parent)) (plusp n))))
+           (pairs (n)
+             (shifting (format nil "* H [/]~%~{- [ ] item ~d~%  - [X] under~%~}" (loop for i below n collect i)) -1
+                       (lambda (n parent) (declare (ignore n)) parent))))
+    (dolist (work (list #'flat #'all-but-first #'pairs))
+      (multiple-value-bind (in-step-p seconds) (time-in-step-p work 4000)
+        (true in-step-p "~a: ~a" work seconds)))))
+
 (defparameter *org-internals-clock-lines*
   ;; each line, then what Org 9.7.11 makes of it (batch Emacs, org-element and org-clock-sum):
   ;; a clock or not, its status, duration and timestamp, and the minutes the clock table counts
@@ -738,7 +796,7 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
     (flet ((after (edit)
              (let ((b (tuatara.buffer:make-buffer (format nil "org line ends ~a" ending))))
                (unwind-protect
-                    (progn (setf (tuatara.buffer:buffer-local b :line-ending) ending)
+                    (progn (setf (tuatara.buffer:buffer-line-ending b) ending)
                            (funcall edit b)
                            (tuatara.buffer:buffer-string b))
                  (tuatara.buffer:kill-buffer b))))
@@ -904,7 +962,7 @@ out), a CLOCK: line, where a logged line goes, and clocking in from any key.")
   ;; a parse turns its characters into the buffer's octets and back, the carriage returns before
   ;; newlines it left out and characters of several octets counted in; after an edit, the text then
   (let ((buffer (org-internals-buffer (format nil "* Tēnā koe~c~%- [ ] kai~c~%* Two~c~%" #\Return #\Return #\Return))))
-    (setf (tuatara.buffer:buffer-local buffer :line-ending) :crlf)
+    (setf (tuatara.buffer:buffer-line-ending buffer) :crlf)
     (unwind-protect
          (let* ((parse (tuatara.defaults::org-parse-now buffer))
                 (text (tuatara.defaults::org-parse-text parse))

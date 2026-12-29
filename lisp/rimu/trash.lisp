@@ -128,9 +128,10 @@ be read.")
   "What is in the trashes (TRASH-DIRECTORIES), a list of TRASHED, the last to
 go there first; those whose .trashinfo is missing, cannot be read or says no
 place, at the end, with no path (TRASHED-PATH). It reads the disk, so it is a
-job's work (RIMU-TRASH-READ). A .trashinfo is read as any file is read safely (TUATARA.IO:FILE-TEXT): only a regular
-file, a link followed, never a named pipe or a device, at most
-*TRASH-INFO-LIMIT* octets, its access time kept where the system allows."
+job's work (RIMU-TRASH-READ). A .trashinfo is read as any file is read safely
+\(TUATARA.IO:FILE-TEXT): only a regular file, a link followed, never a named
+pipe or a device, at most *TRASH-INFO-LIMIT* octets, its access time kept where
+the system allows."
   (let ((things '()))
     (loop for (trash . top) in (trash-directories)
           for noted = (make-hash-table :test 'equal)
@@ -323,6 +324,12 @@ empties the trash."
       (setf (gethash (trashed-key thing) table) thing))
     (remove nil (mapcar (lambda (key) (gethash key table)) keys))))
 
+(defmethod mode-chosen-files ((mode rimu-trash-mode) list)
+  "The things marked in the list of the trash, or the one on the line, where they lie
+in it."
+  (or (mapcar #'trashed-files-path (trash-things-of list (list-acted-on list)))
+      (refuse "Nothing in the trash on this line")))
+
 (defun trash-restore-refusal (thing)
   "Why THING is not put back where its .trashinfo says it was, in a few words,
 or NIL when it may be, or when that cannot be read, so that where to is asked for:
@@ -362,7 +369,7 @@ given then standing for its name there; NIL when none is given."
                              :initial (abbreviated-path target) :writing t))
           (t target))))
 
-(defun trash-restore-question (things refused)
+(defun trash-ask-restore (things refused)
   "Ask whether to put THINGS back, answered by one key (Y-OR-N-P*), true for
 yes. Its details say where they go and REFUSED, each (THING . WHY), those
 left in the trash (TRASH-RESTORE-REFUSAL), their paths' control and invisible
@@ -377,9 +384,9 @@ characters written out (ESCAPE-CONTROLS)."
     (ask-list-question (y-or-n-p*)
       (list-question "Put back" "thing" things
                      :name-of (lambda (thing)
-                                (escape-controls (if (trashed-path thing)
-                                                     (abbreviated-path (trashed-path thing))
-                                                     (trashed-name thing))))
+                                (if (trashed-path thing)
+                                    (abbreviated-path (trashed-path thing))
+                                    (trashed-name thing)))
                      :details (format nil "Put back to:~%~{  ~a~%~}~@[~%Left in the trash:~%~{  ~a~%~}~]"
                                       directories (and refused (trash-refused-words refused)))))))
 
@@ -404,7 +411,7 @@ the trash, and why said; LIST read again after."
            (message "Not put back: ~a" +trash-unsound-words+))
           ((null things)
            (message "Not put back: ~{~a~^; ~}" (trash-refused-words refused)))
-          ((trash-restore-question things refused)
+          ((trash-ask-restore things refused)
            (let* ((infos (make-hash-table :test 'equal))
                   (pairs (loop for thing in things
                                for target = (trash-restore-target thing)
@@ -442,17 +449,17 @@ background (TRASH-DELETE-THINGS); they cannot be put back."
            (message "Not deleted: ~a" +trash-unsound-words+))
           ((ask-list-question (yes-or-no-p* :end " for good?")
              (list-question "Delete" "thing" things
-                            :name-of (lambda (thing) (escape-controls (trashed-shown-name thing)))
-                            :details (format nil "~@[~a~%~]~a" (trash-unread-words things) +cannot-be-put-back+)))
+                            :name-of #'trashed-shown-name
+                            :details (details-lines (trash-unread-words things) +cannot-be-put-back+)))
            (trash-delete-things things list)))))
 
 (define-command rimu-trash-restore (:cursors :once)
   "Put the marked things (>), or with none marked the one on the current line,
-back where they were, after asking, where they go said; another name asked
-for when one's is taken, or when its .trashinfo cannot be read, the directories
-above it made again when they are gone. One whose .trashinfo gives no whole path, climbs with .., or, in a
-drive's trash, leads out of the drive, is left in the trash, and why said.
-Lists of their directories show them."
+back where they were, after asking, where they go said; another name asked for
+when one's is taken, or when its .trashinfo cannot be read, the directories
+above it made again when they are gone. One whose .trashinfo gives no whole
+path, climbs with .., or, in a drive's trash, leads out of the drive, is left
+in the trash, and why said. Lists of their directories show them."
   (act-on-list (current-buffer) #'trash-restore-marked "thing"))
 
 (defmethod list-entry-noun ((mode rimu-trash-mode))
@@ -490,7 +497,7 @@ to have links in it, or not to be yours, stays, and that is said."
                                             (format nil "~d thing~:p left as ~:*~[~;it is~:;they are~]: ~a"
                                                     left +trash-unsound-words+)))
                 (yes-or-no-p* "Really empty the trash for good?"
-                              :details (format nil "~@[~a~%~]~a" (trash-unread-words things) +cannot-be-put-back+)))
+                              :details (details-lines (trash-unread-words things) +cannot-be-put-back+)))
            (trash-delete-things things list)))))
 
 (defun install-rimu-trash ()

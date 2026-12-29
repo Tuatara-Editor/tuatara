@@ -374,6 +374,7 @@ In the window and in a terminal alike:
 | libnotify                      | notifications on the desktop                                         |
 | xdg-utils                      | a file opened in the desktop's own program, a link in the browser    |
 | XeLaTeX or LuaLaTeX            | Org documents exported to PDF                                        |
+| biber, BibTeX and MakeIndex    | the bibliography and the index of those PDFs                         |
 | a language's server and formatter | completion, errors and layout for that language; =M-x self-check= names the one each language looks for |
 
 In the window, Tuatara takes the desktop's monospaced font (=*gui-font*= sets
@@ -420,6 +421,8 @@ sudo dnf install texlive-xetex 'tex(amsmath.sty)' 'tex(amssymb.sty)' 'tex(bookta
   'tex(geometry.sty)' 'tex(graphicx.sty)' 'tex(hyperref.sty)' 'tex(lastpage.sty)' 'tex(longtable.sty)' \
   'tex(multicol.sty)' 'tex(rotating.sty)' 'tex(titlesec.sty)' 'tex(ulem.sty)' 'tex(wrapfig.sty)' \
   'tex(xcolor.sty)' 'tex(xltabular.sty)'
+# The bibliography and index of those PDFs
+sudo dnf install biber texlive-biblatex texlive-bibtex texlive-makeindex
 # Packages: their programs fetched, caldav's requests (curl) and its password (the keyring)
 sudo dnf install curl libsecret
 # Package kitty: the kitty terminal
@@ -449,6 +452,8 @@ sudo apt install xdg-utils wl-clipboard xclip
 sudo apt install libreoffice-writer libreoffice-calc libreoffice-impress
 # Org documents exported to PDF
 sudo apt install texlive-xetex texlive-latex-extra texlive-plain-generic
+# The bibliography of those PDFs
+sudo apt install biber texlive-bibtex-extra
 # Packages: their programs fetched, caldav's requests (curl) and its password (the keyring)
 sudo apt install curl libsecret-tools
 # Package kitty: the kitty terminal
@@ -479,6 +484,8 @@ sudo pacman -S --needed xdg-utils wl-clipboard xclip
 sudo pacman -S --needed libreoffice-fresh
 # Org documents exported to PDF
 sudo pacman -S --needed texlive-xetex texlive-latexextra texlive-plaingeneric
+# The bibliography of those PDFs
+sudo pacman -S --needed biber texlive-bibtexextra
 # Packages: their programs fetched, caldav's requests (curl) and its password (the keyring)
 sudo pacman -S --needed curl libsecret
 # Package kitty: the kitty terminal
@@ -509,7 +516,7 @@ keys, faces and themes.
 
 * Status
 
-Version 0.90.79, a pre-release: in daily use by its author, its parts tested
+Version 0.90.80, a pre-release: in daily use by its author, its parts tested
 (=tools/test.sh=, about 600,000 checks), its interfaces still changing until
 1.0.0, the first stable release.
 

@@ -280,11 +280,11 @@ it for a file or an option."
       (cl-ppcre:scan-to-strings (format nil "^\\s*(?:([^\\s/()]+)\\((~a)\\)|(~a)\\s+([^\\s/()]+)|([^\\s/()]+))\\s*$"
                                         *man-section-pattern* *man-section-pattern*)
                                 asked)
-    (unless all (refuse "~a is not the name of a manual page" (tuatara.display:shorten-string asked 40)))
+    (unless all (refuse "~a is not the name of a manual page" (tuatara.display:shorten-told asked 40)))
     (let ((name (or (aref groups 0) (aref groups 3) (aref groups 4)))
           (section (or (aref groups 1) (aref groups 2))))
       (when (char= (char name 0) #\-)
-        (refuse "~a is not the name of a manual page" (tuatara.display:shorten-string asked 40)))
+        (refuse "~a is not the name of a manual page" (tuatara.display:shorten-told asked 40)))
       (append (list "--") (and section (list section)) (list name)))))
 
 (defun man-buffer-name (asked file)

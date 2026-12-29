@@ -243,12 +243,17 @@ fails as it is stopped, as a display already gone may."))
   (when (eq (faltering-fails f) :stop) (error "The display has gone")))
 
 (define-test (frames frontend-stopped-when-its-frame-cannot-open)
-  ;; a frontend started for a frame that then fails to open is not left running
+  ;; a frontend started for a frame that then fails to open is not left running, and what was typed there is dropped
   (with-frames (editor (first)) '((0 "C-n"))
     (let ((f (make-instance 'faltering-fake-frontend :fails :size)))
       (fail (tuatara.command::add-frame editor f))
       (true (faltering-stop-asked f))
-      (is equal (list first) (tuatara.command::editor-frames editor)))))
+      (is equal (list first) (tuatara.command::editor-frames editor))
+      (false (tuatara.command::take-to-its-frame
+              editor (tuatara.frontend:make-event :key :key (tuatara.frontend:make-key #\x)
+                                                       :frame (tuatara.frontend:frontend-frame f))
+              :between-commands))
+      (is eq first (tuatara.command::editor-frame editor)))))
 
 (define-test (frames every-frontend-stopped-when-one-fails)
   ;; as the editor ends, a frontend failing to stop leaves the others still to be stopped
@@ -975,6 +980,30 @@ second frame waiting its turn on it."
         (is = 2 (length counts))
         (is = (first counts) (second counts) "~s" counts)))))
 
+(define-test (frames others-painted-when-background-work-wakes)
+  ;; work done on another thread that has something to show (a text in another language coloured) wakes the editor:
+  ;; a frame not worked in is painted again, once, though no buffer it shows changed
+  (let ((tuatara.command::*frame-at-least-every* 0) (counts '()))
+    (flet ((note-paints (editor)
+             (push (tuatara.frontend.fake:fake-frames
+                    (tuatara.command::frame-frontend (second (tuatara.command:editor-frames editor))))
+                   counts)))
+      (with-frames (editor (first second))
+          (list '(1 "C-x b k i w i C-j")
+                '(0 "i")
+                (list 0 (lambda ()
+                          (push #'note-paints
+                                (tuatara.command:editor-post-command-functions tuatara.command:*editor*))))
+                '(0 "a")
+                (list 0 (lambda ()
+                          (sb-thread:join-thread
+                           (sb-thread:make-thread (lambda ()
+                                                    (tuatara.runtime:host-wake tuatara.runtime:*host*))))))
+                '(0 "b c"))
+        (destructuring-bind (after-c after-b after-a) counts
+          (is = (1+ after-a) after-b "~s" counts)
+          (is = after-b after-c "~s" counts))))))
+
 (define-test (frames others-painted-when-a-setting-changes)
   ;; a setting changed by a command, however it sets it, paints a frame not worked in again,
   ;; though no buffer it shows changed
@@ -1301,7 +1330,7 @@ second frame waiting its turn on it."
 (define-test (frames file-change-put-off-while-a-question-is-about-it)
   ;; a file followed that grows on disk while a question in a frame is about its buffer takes in
   ;; what was added only once the question is answered, and then all of it
-  (with-slow-polling
+  (with-changes-noticed
     (with-test-directory (dir)
       (let ((path (put-file (merge-pathnames "lines.txt" dir) (format nil "l1~%")))
             (during nil))
@@ -1490,3 +1519,233 @@ worked in; return the notes, each a list of the step and what is wrong."
              (list answer deferred))))
     (is equal '("tui" (:said)) (ended (tuatara.frontend:make-event :said :text "Kia ora") "t u i RET"))
     (is equal '(:given-up (:detached)) (ended (tuatara.frontend:make-event :detached) "RET"))))
+
+(defvar *resting-until* nil
+  "While CALL-WITH-EDITOR-AT-REST runs, the internal real time until which the
+editor waits for what wakes it, no key typed.")
+
+(defmethod tuatara.frontend:frontend-read-event-timeout :around ((f tuatara.frontend.fake:fake-frontend) seconds)
+  "While *RESTING-UNTIL* is ahead, wait for a wake as a terminal does, giving
+a :TICK event for it or once SECONDS have gone; else as a fake frontend does."
+  (let ((left (and *resting-until* (tuatara.runtime:seconds-left *resting-until*))))
+    (if (and left (plusp left) (null (tuatara.frontend.fake::fake-events f)))
+        (let ((wake (tuatara.frontend.fake::fake-wake f)))
+          (when (sb-thread:wait-on-semaphore wake :timeout (if seconds (min seconds left) left))
+            (loop while (sb-thread:try-semaphore wake)))
+          (tuatara.frontend:make-event :tick))
+        (call-next-method))))
+
+(defun paintings (editor)
+  "How often each frame of EDITOR was painted, a list."
+  (mapcar (lambda (frame) (tuatara.frontend.fake:fake-frames (tuatara.command::frame-frontend frame)))
+          (tuatara.command:editor-frames editor)))
+
+(define-test (frames many-on-one-file-come-to-rest)
+  ;; six frames far apart in one file whose colours are all worked out in the background and are more than are kept
+  ;; of a buffer (*OWN-COLOURS-MOST*): once each has its own, nothing is worked out or painted while nothing is typed
+  (let ((frames 6) (jobs 0) (text (deep-rows-text 200 1500)) (seen '()) (named '()))
+    (with-test-directory (directory)
+      (let ((path (put-file (merge-pathnames "deep.py" directory) text)))
+        (sb-int:encapsulate 'tuatara.syntax::start-injected-parse 'counted
+                            (lambda (function &rest arguments) (incf jobs) (apply function arguments)))
+        (sb-int:encapsulate 'tuatara.runtime:host-wake 'noted
+                            (lambda (function host &optional (buffers t) ranges)
+                              (when ranges (push ranges named))
+                              (funcall function host buffers ranges)))
+        (unwind-protect
+             (let ((tuatara.syntax::*own-colours-most* 1000))
+               (run-frames
+                (list (list 0 (lambda ()
+                                (let* ((editor tuatara.command:*editor*)
+                                       (buffer (tuatara.command:host-visit-file tuatara.runtime:*host*
+                                                                                (namestring path)))
+                                       (last (1- (tuatara.buffer:buffer-size buffer))))
+                                  (loop for frame in (tuatara.command:editor-frames editor)
+                                        for place from 200 by (* 4 tuatara.syntax::*later-colours-stretch*)
+                                        for window = (tuatara.command::frame-window frame)
+                                        do (setf (tuatara.display:window-buffer window) buffer
+                                                 (tuatara.display:window-point window) (min last place)))
+                                  (setf *resting-until* (tuatara.runtime:deadline-in 600))
+                                  ;; at rest once a second goes by with no work begun
+                                  (sb-thread:make-thread
+                                   (lambda ()
+                                     (flet ((now () (cons jobs (paintings editor))))
+                                       (loop with began = (monotonic-seconds)
+                                             with before = nil
+                                             for now = (now)
+                                             do (push now seen)
+                                             until (or (and (> jobs 0) (equal now before))
+                                                       (> (- (monotonic-seconds) began) (* 30 (machine-slowdown))))
+                                             do (setf before now)
+                                                (sleep 2)))
+                                     (setf *resting-until* 0)
+                                     (tuatara.frontend:frontend-wake (tuatara.command:editor-frontend editor))))))))
+                :count frames :width 80 :height 20))
+          (setf *resting-until* nil)
+          (sb-int:unencapsulate 'tuatara.runtime:host-wake 'noted)
+          (sb-int:unencapsulate 'tuatara.syntax::start-injected-parse 'counted))))
+    ;; each wake for colours names the octets they are of
+    (true named)
+    (true (loop for ranges in named
+                always (loop for (start . end) in ranges always (< -1 start end (length text)))) "~s" named)
+    (is equal (second seen) (first seen) "work begun and paintings, the latest first: ~s" seen)
+    ;; no stretch worked out twice
+    (true (<= 1 jobs (* 2 frames)) "~d jobs" jobs)))
+
+(define-test (frames others-left-alone-by-keys-in-another-buffer)
+  ;; keys typed in a file that is coloured, each followed by a parse in the background: a frame showing another
+  ;; buffer is not painted for them, one showing the same buffer is
+  (let ((tuatara.command::*frame-at-least-every* 0) (counts '()) (parses 0))
+    (with-test-directory (directory)
+      (let ((path (put-file (merge-pathnames "typed.py" directory) (format nil "def f(x):~%    return x~%"))))
+        (sb-int:encapsulate 'tuatara.syntax::run-parse-job 'counted
+                            (lambda (function &rest arguments)
+                              (multiple-value-prog1 (apply function arguments) (incf parses))))
+        (unwind-protect
+             (flet ((settle ()
+                      ;; the wake of the parse the key before asked for has come
+                      (let* ((syntax (tuatara.syntax:buffer-syntax (tuatara.command:current-buffer)))
+                             (tuatara.syntax:*syntax-wait* 60))
+                        (tuatara.syntax:syntax-ready-tree syntax)
+                        (loop repeat 200 until tuatara.command::**work-to-show** do (sleep 0.01))))
+                    (note () (push (paintings tuatara.command:*editor*) counts)))
+               (run-frames
+                (append (list '(2 "C-x b k i w i C-j")
+                              (list 0 (lambda ()
+                                        (let ((buffer (tuatara.command:host-visit-file tuatara.runtime:*host*
+                                                                                       (namestring path))))
+                                          (dolist (frame (tuatara.command:editor-frames tuatara.command:*editor*))
+                                            (let ((window (tuatara.command::frame-window frame)))
+                                              (unless (equal "kiwi" (tuatara.buffer:buffer-name
+                                                                     (tuatara.display:window-buffer window)))
+                                                (setf (tuatara.display:window-buffer window) buffer)))))))
+                              '(0 "i") (list 0 #'settle) '(0 "a") (list 0 #'settle) '(0 "a") (list 0 #'note))
+                        (loop repeat 5 append (list '(0 "a") (list 0 #'settle)))
+                        (list (list 0 #'note)))
+                :count 3))
+          (sb-int:unencapsulate 'tuatara.syntax::run-parse-job 'counted))))
+    (true (>= parses 5) "~d parses" parses)
+    (destructuring-bind (after before) counts
+      ;; the frames are listed as they were made
+      (destructuring-bind (typed same other) (mapcar #'- after before)
+        (true (plusp typed))
+        (true (plusp same) "~s" counts)
+        (is = 0 other "~s" counts)))))
+
+(defun wake-from-a-thread (&rest arguments)
+  "Wake the editor running (HOST-WAKE, given ARGUMENTS after the host) from
+another thread, as work in the background does."
+  (sb-thread:join-thread (sb-thread:make-thread
+                          (lambda () (apply #'tuatara.runtime:host-wake tuatara.runtime:*host* arguments)))))
+
+(define-test (frames work-shown-where-it-was-done)
+  ;; what other threads did is painted in the frames that show the octets worked on; when they are shown nowhere, in
+  ;; one frame of the buffer that is on its display; and in every frame only when it may show in any buffer
+  (let ((found '()))
+    (flet ((look (&rest arguments)
+             ;; the numbers of the frames to be painted again
+             (let ((editor tuatara.command:*editor*))
+               (tuatara.command::redisplay editor)
+               (dolist (frame (tuatara.command:editor-frames editor)) (tuatara.command::note-frame-painted frame))
+               (apply #'wake-from-a-thread arguments)
+               (push (list (and (tuatara.command::show-work-done editor) t)
+                           (loop for frame in (tuatara.command:editor-frames editor)
+                                 for i from 0
+                                 when (tuatara.command::frame-shown-changed-p frame) collect i))
+                     found))))
+      (run-frames
+       (list (list 0 (lambda ()
+                       (let* ((editor tuatara.command:*editor*)
+                              (long (tuatara.buffer:make-buffer
+                                     "*frames-long*"
+                                     :text (format nil "~{line ~d~%~}" (loop for i below 2000 collect i))))
+                              (frames (tuatara.command:editor-frames editor)))
+                         (unwind-protect
+                              (progn
+                                ;; the second and third show the text's start and its end; the last waits for its turn
+                                ;; on the third's display, showing lines of the middle
+                                (tuatara.command::add-frame editor (tuatara.command::frame-frontend (third frames)))
+                                (setf frames (tuatara.command:editor-frames editor))
+                                (loop for frame in (rest frames)
+                                      for place in '(0 17000 9000)
+                                      for window = (tuatara.command::frame-window frame)
+                                      do (setf (tuatara.display:window-buffer window) long
+                                               (tuatara.display:window-point window) place))
+                                (tuatara.command::show-frame editor (third frames))
+                                (dolist (frame frames) (tuatara.command::paint-other-frame editor frame))
+                                (false (tuatara.command::frame-shown-p (fourth frames)))
+                                (look (list long) '((0 . 10)))
+                                (look (list long) '((17000 . 17010)))
+                                (look (list long) '((5000 . 5010)))
+                                (look (list long) '((9000 . 9010)))
+                                (look (list long))
+                                (look '())
+                                (look))
+                           (dolist (frame (rest frames))
+                             (setf (tuatara.display:window-buffer (tuatara.command::frame-window frame))
+                                   (tuatara.buffer:find-buffer "*scratch*")))
+                           (tuatara.buffer:kill-buffer long))))))
+       :count 3))
+    (is equal '((t (1)) (t (2)) (t (1)) (t (1 3)) (t (1 2 3)) (t ()) (t (0 1 2 3))) (reverse found))))
+
+(define-test (frames question-shows-work-done)
+  ;; work done in the background for the text above a question: the frame asking is drawn again as it comes
+  (let ((counts '()))
+    (flet ((note () (push (first (paintings tuatara.command:*editor*)) counts)))
+      (run-frames (list '(0 "M-x")
+                        (list 0 (lambda ()
+                                  (tuatara.command::take-in-other-frames tuatara.command:*editor*)
+                                  (note)
+                                  (tuatara.command::take-in-other-frames tuatara.command:*editor*)
+                                  (note)
+                                  (wake-from-a-thread (list (tuatara.buffer:find-buffer "*scratch*")))
+                                  (tuatara.command::take-in-other-frames tuatara.command:*editor*)
+                                  (note)))
+                        '(0 "C-g"))
+                  :count 2))
+    (destructuring-bind (woken idle first) counts
+      (is = first idle "drawn with nothing to show")
+      (is = (1+ idle) woken))))
+
+(define-test (frames others-left-alone-by-words-checked)
+  ;; prose typed with its spelling checked, each letter a new word asked about: a frame showing another buffer whose
+  ;; words are all answered is not painted for the answers, one showing the same buffer is
+  (if (not (tuatara.defaults::enchant-p))
+      (skip "enchant is not installed" (true nil))
+      (let ((tuatara.command::*frame-at-least-every* 0) (counts '()) (wakes 0))
+        (with-test-directory (directory)
+          (let ((typed (put-file (merge-pathnames "typed.txt" directory) (format nil "The kea sat.~%")))
+                (other (put-file (merge-pathnames "other.txt" directory) (format nil "The tui sang.~%"))))
+            (sb-int:encapsulate 'tuatara.defaults::spelling-answered 'counted
+                                (lambda (function buffers)
+                                  (multiple-value-prog1 (funcall function buffers) (when buffers (incf wakes)))))
+            (unwind-protect
+                 (flet ((settle ()
+                          (loop repeat 500
+                                while (or tuatara.defaults::*spelling-draining* tuatara.defaults::*spelling-waiting*)
+                                do (sleep 0.01))
+                          ;; past the wake of the last answer
+                          (sleep 0.02))
+                        (note () (push (paintings tuatara.command:*editor*) counts)))
+                   (run-frames
+                    (append (list (list 0 (lambda ()
+                                            (setf tuatara.defaults::*global-spellcheck-mode* t)
+                                            (loop for frame in (tuatara.command:editor-frames tuatara.command:*editor*)
+                                                  for path in (list typed typed other)
+                                                  do (setf (tuatara.display:window-buffer
+                                                            (tuatara.command::frame-window frame))
+                                                           (tuatara.command:host-visit-file tuatara.runtime:*host*
+                                                                                            (namestring path)))))))
+                            (list '(0 "i") (list 0 #'settle) '(0 "q") (list 0 #'settle) '(0 "q") (list 0 #'settle)
+                                  '(0 "q") (list 0 #'settle) (list 0 #'note))
+                            (loop repeat 5 append (list '(0 "q") (list 0 #'settle)))
+                            (list (list 0 #'note)))
+                    :count 3))
+              (setf tuatara.defaults::*global-spellcheck-mode* nil)
+              (sb-int:unencapsulate 'tuatara.defaults::spelling-answered 'counted))))
+        (true (>= wakes 5) "~d answers" wakes)
+        (destructuring-bind (after before) counts
+          (destructuring-bind (typed same other) (mapcar #'- after before)
+            (true (plusp typed))
+            (true (plusp same) "~s" counts)
+            (is = 0 other "~s" counts))))))

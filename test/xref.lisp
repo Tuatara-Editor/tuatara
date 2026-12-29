@@ -14,7 +14,9 @@ back and C-M-, goes forward again.")
     (length (tuatara.buffer:buffer-string b :start 0 :end (tuatara.buffer:buffer-point b)))))
 
 (define-test (xref finding-definitions-in-text)
-  (flet ((starts (text name) (tuatara.defaults::definitions-in-text text (intern (string-upcase name) :keyword))))
+  (flet ((starts (text name)
+           (tuatara.defaults::definitions-in-rope (tuatara.text:make-rope text)
+                                                  (intern (string-upcase name) :keyword))))
     (is equal '(0) (starts "(defun foo (x) x)" "foo"))
     (is equal '(0 20) (starts "(defvar foo 1)      (defmethod foo ((x t)) x)" "foo"))
     (is equal '(0) (starts "(define-command foo () 1)" "foo"))
@@ -214,7 +216,7 @@ back and C-M-, goes forward again.")
     (false (tuatara.defaults::definition-head-p head) "~a" head))
   (let ((text (format nil "(defstruct foo)~%(let ((foo 1)))~%(define-command foo ()~%(DefSetf foo bar)~%(defun foobar ())")))
     (is equal (list 0 (search "(define-command" text) (search "(DefSetf" text))
-        (tuatara.defaults::definitions-in-text text :foo))))
+        (tuatara.defaults::definitions-in-rope (tuatara.text:make-rope text) :foo))))
 
 (define-test (xref places-kept-as-every-history)
   ;; going back and forward keeps the newest *HISTORY-KEPT* places, both ways
@@ -242,3 +244,16 @@ back and C-M-, goes forward again.")
       (declare (ignore f))
       (is string= "*xref*" (current-name editor))
       (true (search "foo-after" (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*xref*")))))))
+
+(define-test (xref buffer-changed-while-looked-for)
+  ;; M-. in a buffer whose text or point is not what it was when the name was read goes nowhere, and says so
+  (dolist (change (list (lambda () (tuatara.buffer:buffer-insert (tuatara.command:current-buffer) 0 "x"))
+                        (lambda () (tuatara.defaults::goto 0))))
+    (sb-int:encapsulate 'tuatara.defaults::lisp-definitions 'changed
+                        (lambda (function symbol) (prog1 (funcall function symbol) (funcall change))))
+    (unwind-protect
+         (multiple-value-bind (f editor)
+             (fresh-start (format nil "o ~a C-g M-." (key-string "(buffer-insert")) :width 160)
+           (true (showing f "changed while the definition of buffer-insert was looked for: ask again"))
+           (is string= "*lisp-scratch*" (current-name editor)))
+      (sb-int:unencapsulate 'tuatara.defaults::lisp-definitions 'changed))))

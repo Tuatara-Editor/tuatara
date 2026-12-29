@@ -38,7 +38,7 @@
   (let ((b (tuatara.buffer:make-buffer "*crlf-test*" :text (format nil "ab~c~%cd~c~%" #\Return #\Return))))
     (unwind-protect
          (progn
-           (setf (tuatara.buffer:buffer-local b :line-ending) :crlf)
+           (setf (tuatara.buffer:buffer-line-ending b) :crlf)
            (is = 2 (tuatara.buffer:buffer-line-end b 0))          ; before the carriage return
            (is = 4 (tuatara.buffer:buffer-forward-char b 2))      ; over both at once
            (is = 2 (tuatara.buffer:buffer-forward-char b 4 -1))
@@ -198,7 +198,7 @@ terminal. Returns the buffer's text."
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))
     (let ((b (tuatara.buffer:make-buffer "*scratch*" :text text)))
-      (setf (tuatara.buffer:buffer-local b :line-ending) ending
+      (setf (tuatara.buffer:buffer-line-ending b) ending
             (tuatara.buffer:buffer-point b) point)
       (when mark (setf (tuatara.buffer:buffer-mark b) mark (tuatara.buffer:buffer-mark-active-p b) t))
       (when mode (tuatara.defaults::set-major-mode b mode)))

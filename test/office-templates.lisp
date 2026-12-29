@@ -544,6 +544,34 @@ directory of theirs or WHEN; return PATH as a string."
       (is string= "theirs" (tuatara.io:file-text theirs))
       (false (probe-file ours)))))
 
+(define-test (template-import import-stopped-part-way-leaves-nothing)
+  ;; an import that fails or is stopped while it writes takes away what it wrote, and can be done again; what is not
+  ;; its own stays
+  (dolist (stopped '(nil t))
+    (with-test-directory (dir)
+      (flet ((path (name) (namestring (merge-pathnames name dir))))
+        (tuatara.io:replace-file (path "theirs.org") "theirs")
+        (let ((places (list (path "t/") (path "n.org") (path "n-media/")))
+              (files (list (cons (path "t/word/a.xml") "a") (cons (path "n-media/p.png") "p") (cons (path "n.org") "note")))
+              (writes 0) (there '()))
+          (sb-int:encapsulate 'tuatara.defaults::template-import-write 'part-way
+                              (lambda (f &rest arguments)
+                                (when (= (incf writes) 3)
+                                  (setf there (list (probe-file (path "t/word/a.xml")) (probe-file (path "n-media/p.png"))))
+                                  (if stopped (throw 'stopped :stopped) (error "The disk is full")))
+                                (apply f arguments)))
+          (unwind-protect
+               (if stopped
+                   (is eq :stopped (catch 'stopped (tuatara.defaults::template-import-commit places files)))
+                   (fail (tuatara.defaults::template-import-commit places files) 'error))
+            (sb-int:unencapsulate 'tuatara.defaults::template-import-write 'part-way))
+          (true (every #'identity there))
+          (dolist (place places)
+            (false (tuatara.io:path-stamp place :follow nil :failure nil) "~a" place))
+          (is string= "theirs" (tuatara.io:file-text (path "theirs.org")))
+          (tuatara.defaults::template-import-commit places files)
+          (is string= "note" (tuatara.io:file-text (path "n.org"))))))))
+
 (define-test (template-import styles-and-relations-added-to-any-part)
   ;; what is added to a part whose root closes itself stands within it; a part with no such root is refused
   (is string= "<Relationships xmlns=\"x\"><R/></Relationships>"

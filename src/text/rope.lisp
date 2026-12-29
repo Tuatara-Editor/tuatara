@@ -1,16 +1,16 @@
 ;;;; src/text/rope.lisp --- Persistent rope of UTF-8 leaves with cached counts.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; The rope is a persistent B+tree.  Leaves are either in-memory octet vectors
+;;;; The rope is a persistent B+tree. Leaves are either in-memory octet vectors
 ;;;; (LEAF) of at most +MAX-LEAF+ octets, or ranges of at most +SPAN-SIZE+
 ;;;; octets of a memory-mapped file that never enters the Lisp heap (SPAN).
-;;;; Branches hold up to +MAX-FANOUT+ children of equal height.  Every node caches its byte,
+;;;; Branches hold up to +MAX-FANOUT+ children of equal height. Every node caches its byte,
 ;;;; character, UTF-16 unit and line end counts; for spans of a freshly opened
 ;;;; file the counts are unknown (-1) until INDEX-ROPE has scanned the file, in
-;;;; parallel, which is how a file of gigabytes opens at once.  Nodes are never
+;;;; parallel, which is how a file of gigabytes opens at once. Nodes are never
 ;;;; mutated after construction, so a snapshot is the root pointer and an edit
-;;;; copies only the path to the leaves it touches.  A batch of sorted edits is
-;;;; applied in one descent (APPLY-EDITS).  No two counted leaves part a carriage
+;;;; copies only the path to the leaves it touches. A batch of sorted edits is
+;;;; applied in one descent (APPLY-EDITS). No two counted leaves part a carriage
 ;;;; return from the newline after it, so that each counts its own line ends.
 
 (in-package #:tuatara.text)
@@ -930,59 +930,48 @@ for a rope not indexed yet: 64 KB at a time, into a block kept for it
 
 ;;; Locating leaves
 
-(defmacro define-locator (name measure doc)
-  "Define NAME (ROPE VALUE) returning six values: the leaf whose MEASURE range
-contains VALUE (the last leaf when VALUE equals the total), the leaf's starting
-byte, character, UTF-16 and line counts, and the leaf's starting MEASURE. MEASURE
-is one of the symbols BYTES, CHARS, UTF16 or LINES; DOC is the docstring."
-  (let ((accessor (symbolicate 'node- measure)))
-    `(defun ,name (rope value)
-       ,doc
-       (declare (type fixnum value))
-       (let ((node (rope-root rope)) (bytes 0) (chars 0) (utf16 0) (lines 0))
-         (declare (type fixnum bytes chars utf16 lines))
-         (loop while (branch-p node)
-               do (let* ((children (branch-children node)) (last (1- (length children))))
-                    (loop for i fixnum from 0 to last
-                          for child = (aref children i)
-                          do (when (or (= i last)
-                                       (< value (+ ,measure (,accessor child))))
-                               (setf node child)
+(defmacro descend-to-leaf ((rope child &rest sums) found)
+  "Walk ROPE's tree from its root down to the leaf where FOUND first holds of
+a CHILD, the last child of a branch when it holds of none, and return that leaf
+and the value of each of SUMS. Each is (VARIABLE MEASURE), MEASURE a node accessor
+such as NODE-LINES, and sums it over everything before the leaf. FOUND sees
+CHILD, and each VARIABLE as it stands before CHILD."
+  (with-gensyms (node children last i)
+    (let ((variables (mapcar #'first sums))
+          (additions (loop for (variable measure) in sums collect `(incf ,variable (,measure ,child)))))
+      `(let ((,node (rope-root ,rope)) ,@(loop for variable in variables collect (list variable 0)))
+         (declare (type fixnum ,@variables))
+         (loop while (branch-p ,node)
+               do (let* ((,children (branch-children ,node)) (,last (1- (length ,children))))
+                    (loop for ,i fixnum from 0 to ,last
+                          for ,child = (aref ,children ,i)
+                          do (when (or (= ,i ,last) ,found)
+                               (setf ,node ,child)
                                (return))
-                             (incf bytes (node-bytes child)) (incf chars (node-chars child))
-                             (incf utf16 (node-utf16 child)) (incf lines (node-lines child)))))
-         (values node bytes chars utf16 lines ,measure)))))
+                             (progn ,@additions))))
+         (values ,node ,@variables)))))
+
+(defmacro define-locator (name measure doc)
+  "Define NAME (ROPE VALUE) returning five values: the leaf whose MEASURE range
+contains VALUE (the last leaf when VALUE equals the total), and the leaf's
+starting byte, character, UTF-16 and line counts. MEASURE is one of the symbols
+BYTES, CHARS, UTF16 or LINES; DOC is the docstring."
+  `(defun ,name (rope value)
+     ,doc
+     (declare (type fixnum value))
+     (descend-to-leaf (rope child (bytes node-bytes) (chars node-chars) (utf16 node-utf16) (lines node-lines))
+       (< value (+ ,measure (,(symbolicate 'node- measure) child))))))
 
 (define-locator locate-byte bytes "Locate the leaf containing byte offset VALUE of ROPE.")
 (define-locator locate-char chars "Locate the leaf containing character offset VALUE of ROPE (ROPE must be indexed).")
 (define-locator locate-utf16 utf16 "Locate the leaf containing UTF-16 offset VALUE of ROPE (ROPE must be indexed).")
-
-(defmacro descend-to-leaf ((rope child bytes sum measure) found)
-  "Walk ROPE's tree from its root down to the leaf where FOUND first holds of
-a CHILD, the last child of a branch when it holds of none, and return three
-values: that leaf, the BYTES before it and SUM, the MEASURE (a node
-accessor, such as NODE-LINES) of everything before it. FOUND sees CHILD,
-BYTES and SUM as they stand before CHILD."
-  (with-gensyms (node children last i)
-    `(let ((,node (rope-root ,rope)) (,bytes 0) (,sum 0))
-       (declare (type fixnum ,bytes ,sum))
-       (loop while (branch-p ,node)
-             do (let* ((,children (branch-children ,node)) (,last (1- (length ,children))))
-                  (loop for ,i fixnum from 0 to ,last
-                        for ,child = (aref ,children ,i)
-                        do (when (or (= ,i ,last) ,found)
-                             (setf ,node ,child)
-                             (return))
-                           (incf ,bytes (node-bytes ,child))
-                           (incf ,sum (,measure ,child)))))
-       (values ,node ,bytes ,sum))))
 
 (defun locate-newline (rope n)
   "Locate the leaf containing the Nth line end of ROPE (1-based;
 LINE-END-OCTET-P). Returns the leaf and its starting byte and line counts. N
 must be between 1 and (rope-lines ROPE)."
   (declare (type fixnum n))
-  (descend-to-leaf (rope child bytes lines node-lines) (<= n (+ lines (node-lines child)))))
+  (descend-to-leaf (rope child (bytes node-bytes) (lines node-lines)) (<= n (+ lines (node-lines child)))))
 
 ;;; Index conversions
 
@@ -1059,7 +1048,7 @@ ending no row. Complexity: O(log n + leaf size)."
   (declare (type fixnum byte))
   (check-indexed rope) (check-byte-offset rope byte)
   (multiple-value-bind (node bytes rows)
-      (descend-to-leaf (rope child bytes rows node-newlines) (< byte (+ bytes (node-bytes child))))
+      (descend-to-leaf (rope child (bytes node-bytes) (rows node-newlines)) (< byte (+ bytes (node-bytes child))))
     (declare (type fixnum bytes rows))
     (with-piece-sap (sap base) node
       (+ rows (newlines-sap sap base (+ base (- byte bytes)) (+ base (- byte bytes)) nil)))))
@@ -1073,7 +1062,8 @@ fewer. Complexity: O(log n + leaf size)."
   (if (or (<= row 0) (> row (node-newlines (rope-root rope))))
       (if (<= row 0) 0 (rope-octet-length rope))
       (multiple-value-bind (node bytes rows)
-          (descend-to-leaf (rope child bytes rows node-newlines) (<= row (+ rows (node-newlines child))))
+          (descend-to-leaf (rope child (bytes node-bytes) (rows node-newlines))
+            (<= row (+ rows (node-newlines child))))
         (declare (type fixnum bytes rows))
         (+ bytes (or (piece-line-octets node (- row rows) t) (node-bytes node))))))
 
@@ -1582,14 +1572,23 @@ newline follows in ROPE), or NIL. Complexity: O(log n + distance scanned)."
                (declare (type fixnum s e))
                (let* ((size (node-bytes node))
                       (hit (with-piece-sap (sap base) node
-                             (loop for i of-type fixnum from (+ base s) below (+ base e)
-                                   do (let ((b (sb-sys:sap-ref-8 sap i)))
-                                        (when (and (or (= b 10) (= b 13))
-                                                   (line-end-octet-p
-                                                    b (let ((at (+ pos (- i base s) 1)))
-                                                        (cond ((< (- i base) (1- size)) (sb-sys:sap-ref-8 sap (1+ i)))
-                                                              ((< at total) (rope-octet rope at))))))
-                                          (return (- i base))))))))
+                             (let ((i (+ base s)) (stop (+ base e)))
+                               (declare (type fixnum i stop))
+                               (loop while (< i stop)
+                                     do (let ((b (sb-sys:sap-ref-8 sap i)))
+                                          (when (and (or (= b 10) (= b 13))
+                                                     (line-end-octet-p
+                                                      b (let ((at (+ pos (- i base s) 1)))
+                                                          (cond ((< (- i base) (1- size)) (sb-sys:sap-ref-8 sap (1+ i)))
+                                                                ((< at total) (rope-octet rope at))))))
+                                            (return (- i base))))
+                                        (incf i)
+                                        ;; words of eight octets without either are passed at once
+                                        (loop while (and (<= (+ i 8) stop)
+                                                         (let ((word (sb-sys:sap-ref-64 sap i)))
+                                                           (not (or (word-holds-p word +newlines+)
+                                                                    (word-holds-p word +returns+)))))
+                                              do (incf i 8)))))))
                  (when hit
                    (return-from scan (+ pos (- hit s))))
                  (incf pos (- e s)))))
@@ -1645,11 +1644,9 @@ text however the rope holds it. Nothing is copied to the heap."
 (defun rope-escaped-p (rope position)
   "True when the octet at POSITION of ROPE follows an odd number of
 backslashes: escaped, since a backslash escapes the character after it.
-Complexity: O(log n) for each backslash before it."
-  (let ((count 0) (q position))
-    (declare (type fixnum count q))
-    (loop while (and (plusp q) (= 92 (rope-octet rope (1- q)))) do (incf count) (decf q))
-    (oddp count)))
+Complexity: O(log n + the backslashes before it)."
+  (and (plusp position) (= 92 (rope-octet rope (1- position)))
+       (oddp (- position (rope-skip-octets rope position '(92) :backward t)))))
 
 (defparameter *openers* "([{"
   "The brackets that open a pair, each in the place of the one that closes it in *CLOSERS*.")

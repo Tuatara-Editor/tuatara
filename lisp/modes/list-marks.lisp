@@ -243,18 +243,24 @@ common rules: entry, entries; match, matches; box, boxes; buffer, buffers."
            (concatenate 'string noun "es"))
           (t (concatenate 'string noun "s")))))
 
+(defun shown-name (item name-of)
+  "The name of ITEM as a question shows it: what NAME-OF gives of it, a text or
+anything else as it prints (a register's name is a character), its control
+characters written out (ESCAPE-CONTROLS)."
+  (values (escape-controls (princ-to-string (funcall name-of item)))))
+
 (defun list-question (verb noun keys &key (name-of #'identity) where after (the t) details)
   "What a list asks before VERB (\"Delete\") acts on its entries known by KEYS,
 NOUN naming one, as two values: the question, short and without the question
 mark, and its details, the lines shown beside it (CALL-WITH-QUESTION-DETAILS),
 or NIL when there are none. The question is VERB the NOUN and its name (what
-NAME-OF gives of the key) for one, VERB the N NOUNs for more (PLURAL-NOUN),
-then AFTER when given (\"to:\"). With THE NIL, the name of one alone (VERB
-NAME), and N NOUNs for more; with VERB NIL, the words for the entries alone.
-The details say how many of them the list's search filters hide
-\(*LIST-HIDDEN-COUNT*) and how many its folded sections hide
-\(*LIST-FOLDED-COUNT*), then WHERE, words saying where they are (\"in 2
-directories\"), then DETAILS, lines of the caller's own."
+NAME-OF gives of the key, as it is: its control characters are written out here,
+by ESCAPE-CONTROLS) for one, VERB the N NOUNs for more (PLURAL-NOUN), then AFTER
+when given (\"to:\"). With THE NIL, the name of one alone (VERB NAME), and N
+NOUNs for more; with VERB NIL, the words for the entries alone. The details say
+how many of them the list's search filters hide (*LIST-HIDDEN-COUNT*) and how
+many its folded sections hide (*LIST-FOLDED-COUNT*), then WHERE, words saying
+where they are (\"in 2 directories\"), then DETAILS, lines of the caller's own."
   (let* ((count (length keys))
          (hidden (min *list-hidden-count* count))
          (folded (min *list-folded-count* count))
@@ -265,16 +271,15 @@ directories\"), then DETAILS, lines of the caller's own."
                                        (format nil "~:[~d of them ~:*~[~;is in a folded section~:;are in folded ~
                                                     sections~]~;It is in a folded section~*~]."
                                                (= count 1) folded))
-                                  (and where (format nil "They are ~a." where))))))
+                                  (and where (format nil "They are ~a." (escape-controls where)))))))
     (values (format nil "~@[~a ~]~a~@[ ~a~]"
                     verb
                     (if (rest keys)
                         (format nil "~:[~;the ~]~d ~a" the count (plural-noun noun))
-                        (format nil "~:[~*~;the ~a ~]~a" the noun (funcall name-of (first keys))))
+                        (format nil "~:[~*~;the ~a ~]~a" the noun
+                                (shown-name (first keys) name-of)))
                     after)
-            (cond ((and lines details) (details-lines (format nil "~{~a~%~}" lines) details))
-                  (lines (format nil "~{~a~^~%~}" lines))
-                  (t details)))))
+            (details-lines (and lines (format nil "~{~a~^~%~}" lines)) (and lines details "") details))))
 
 ;; The two values of LIST-QUESTION go to the asker together, so that no caller drops the details.
 (defmacro ask-list-question ((asker &key (end "?")) question-form &rest arguments)
@@ -293,10 +298,11 @@ what ASKER gives."
 them and how many more, or NIL for none. With SEPARATOR :LINES one name to a
 line, the last line \"and 5 more\"; with :WORDS run together as words, \"a, b
 and c\" or \"a, b, c and 2 more\". All are named when one more is all that
-would be left out."
+would be left out. Control characters and those that hide or turn text round
+are written out in each name (ESCAPE-CONTROLS), so NAME-OF gives it as it is."
   (let* ((count (length items))
          (shown (if (> count (1+ most)) most count))
-         (names (mapcar name-of (subseq items 0 shown)))
+         (names (mapcar (lambda (item) (shown-name item name-of)) (subseq items 0 shown)))
          (more (and (< shown count) (- count shown))))
     (cond ((null names) nil)
           ((eq separator :lines) (format nil "~{~a~^~%~}~@[~%and ~d more~]" names more))

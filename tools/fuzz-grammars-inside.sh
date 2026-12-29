@@ -1,5 +1,6 @@
 # tools/fuzz-grammars-inside.sh --- Compile and fuzz a grammar, inside the toolbox.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
+# shellcheck shell=bash source-path=SCRIPTDIR/..
 # Run by tools/fuzz-grammars.sh, inside the toolbox when there is one, in one
 # of three ways.
 #   harness TREE-SITTER OUT CFLAGS...
@@ -43,6 +44,7 @@ case "$kind" in
   fuzz)
     src=$1; lib=$2; build=$3; cases=$4; cli=$5; name=$6; iterations=$7; samples=$8; root=$9; gname=${10}
     subpath=${11}
+    # shellcheck source=tools/grammar-build.sh
     . "$build"
     . "$root/tools/fuzz-limits.sh"
     fuzz_limits

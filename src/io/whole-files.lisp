@@ -53,7 +53,7 @@ time."
                  (setf path (expand-path target :directory (parent-path path) :tilde nil)))))
     path))
 
-(defun replace-file (path contents &key (mode #o666) private follow-links)
+(defun replace-file (path contents &key (mode #o666) private follow-links naming)
   "Write CONTENTS, a string (in UTF-8) or octets, as the whole of the file at
 PATH, its name as the system has it ([Content_Types].xml too); CONTENTS may
 instead be a function of a file descriptor (FD) that writes them there, an
@@ -70,7 +70,9 @@ that the file is always whole, the old contents or the new, after a power cut
 too. The new file has no name until it is whole (OPEN-UNNAMED-AT), so that a
 crash or a power cut leaves nothing of it; where the file system has no such
 files, it is there as .tuatara-write-... (CUT-SHORT-WRITES). It is taken away
-when it cannot be written whole (a full disk).
+when it cannot be written whole (a full disk). NAMING, when given, is a function
+called once it is whole, just before it takes PATH's place, with the name it has
+until then and PATH: what has to be so of the file from the moment it is there.
 Refused (WRITING-REFUSED) where nothing may be written, told by the directory
 opened, in which the new file is made and renamed."
   (let* ((name (native path))
@@ -98,6 +100,7 @@ opened, in which the new file is made and renamed."
                   (write-contents (fd)
                     (if (functionp octets) (funcall octets fd) (write-octets fd octets :path name)))
                   (rename ()
+                    (when naming (funcall naming (path-join (parent-path name) temporary) name))
                     (with-octets-sap (old (terminated-octets (tuatara.text:string-octets temporary)))
                       (with-octets-sap (new (terminated-octets own))
                         (multiple-value-bind (result errno) (rename-entry dirfd old dirfd new 0)
@@ -184,7 +187,7 @@ WRITING-REFUSED where nothing may be written, told by the directory opened."
                       (open-entry dirfd name (logior sb-posix:o-rdwr sb-posix:o-creat) (native path) #o600))
                     :writing "lock"))
 
-(defun open-lock-file (path &key (wait 0) shared strict)
+(defun open-lock-file (path &key (wait 0) shared strict places)
   "Open the lock file at PATH, made readable and writable by you alone when it
 is not there, never through a link, and take its lock, held alone, or with
 SHARED shared with others that take it shared: the open file descriptor (FD),
@@ -195,10 +198,13 @@ On a file system that keeps no locks the lock is taken as had
 \(TUATARA.RUNTIME:LOCK-FD), but with STRICT NIL and :UNLOCKED are returned,
 nothing left open. Signals FILE-SYSTEM-ERROR when it cannot be opened, or nothing
 may be written there (WRITING-REFUSED), told by the directory opened, and an
-error, nothing left open, when its lock can be neither had nor waited for."
+error, nothing left open, when its lock can be neither had nor waited for. With PLACES
+only those places in it are locked (TUATARA.RUNTIME:LOCK-FD-PLACES), whatever SHARED."
   (let* ((fd (open-or-make-lock-file path))
          (had (tuatara.runtime:with-fd-closed-on-error (fd)
-                (tuatara.runtime:lock-fd fd :wait wait :shared shared))))
+                (if places
+                    (tuatara.runtime:lock-fd-places fd places :wait wait)
+                    (tuatara.runtime:lock-fd fd :wait wait :shared shared)))))
     (cond ((and had (not (and strict (eq had :unlocked)))) fd)
           (t (sb-posix:close fd) (values nil had)))))
 

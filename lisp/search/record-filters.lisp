@@ -213,8 +213,8 @@ counted again."
   (let ((total (tuatara.text:rope-octet-length rope))
         (runs (make-array 16 :element-type 'fixnum :adjustable t :fill-pointer 0))
         (walk (and ends (make-record-walk rope ends crlf)))
-        (count 0) (looked 0) (onward nil) (cut nil) (over 0) (over-first 0))
-    (declare (type fixnum total count looked over over-first))
+        (count 0) (looked 0) (onward nil) (cut nil) (over nil))
+    (declare (type fixnum total count looked))
     (block finding
       (loop for i from 0 below (length ranges) by 2
             when (< (aref ranges i) (aref ranges (1+ i)))
@@ -250,9 +250,7 @@ counted again."
                             (setf edge (if (< s marked) marked -1)
                                   reach (max reach e)
                                   marked (map-match-units #'take #'unit-holding s e marked limit))
-                            (when (< -1 edge e)
-                              (when (zerop over) (setf over-first s))
-                              (incf over))
+                            (when (< -1 edge e) (setf over (over-counted over s)))
                             (when (and progress (> (- s told) 262144))
                               (sb-ext:atomic-incf (car progress) (- s told))
                               (setf told s))
@@ -263,7 +261,7 @@ counted again."
                    (let ((from marked) (before (if (and onward (= low (car onward))) onward carry)))
                      (when (and before (= low (car before)) (> (cdr before) low))
                        ;; a match of the text before, or of the stretch just before, runs into this one
-                       (let ((counted over)) (try low (cdr before) nil nil) (setf over counted))
+                       (let ((counted (shiftf over nil))) (try low (cdr before) nil nil) (setf over counted))
                        (setf from (cdr before)))
                      (when (< from high) (scan from high bound)))
                    (when (and walk (not cut))
@@ -284,8 +282,13 @@ counted again."
                            (t (incf count matched))))
                    (setf onward (and (not cut) (> reach high) (cons high reach)))
                    (when (or cut (and halt (funcall halt))) (return-from finding))))))
-    (values (coerce runs '(simple-array fixnum (*))) count looked onward
-            (and (plusp over) (cons over over-first)))))
+    (values (coerce runs '(simple-array fixnum (*))) count looked onward over)))
+
+(defun over-counted (over start)
+  "OVER, the matches that run over a line's end as LINES-FOUND gives them, with one
+more that starts at START, after those there: OVER itself, changed."
+  (cond (over (incf (the fixnum (car over))) over)
+        (t (cons 1 start))))
 
 (defun overs-together (a b)
   "What A and B, matches that run over a line's end as LINES-FOUND gives them,
@@ -387,10 +390,10 @@ is a vector of fixnums, the start and end of each stretch in turn, each starting
 at a line's start. Each filter after the first sees only the runs the one before
 left, as grep | grep does, and the first only the run of WITHIN a stretch is in
 when it is given (LINES-FOUND); with APART every filter is judged on all of
-RANGES and a line left when every one leaves it. Three values come back. They
-are the runs of lines left, a vector of fixnums holding the start of each run's
-first line and the start of the line after its last; how many lines they are;
-and how many were looked at by the first filter. A filter tried on the whole
+RANGES and a line left when every one leaves it. Up to five values come back.
+The first three are the runs of lines left, a vector of fixnums holding the start
+of each run's first line and the start of the line after its last; how many lines
+they are; and how many were looked at by the first filter. A filter tried on the whole
 line leaves every line on which any part of a match lies, as one scan of the
 stretch finds the matches. That is from the line holding a match's first octet
 through the line holding its last, a match running over several lines leaving

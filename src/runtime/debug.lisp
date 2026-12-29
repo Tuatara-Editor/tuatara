@@ -69,21 +69,39 @@ debug log (debug.log in the cache directory); NIL for none.")
   "While debug mode is on, keep a report for *Debug*: TOPIC, a keyword saying
 what it is about (:parse, :rules, :job, :file, :redisplay, :gc, :error), and
 the text FORMAT makes of CONTROL and ARGUMENTS. While it is off nothing is
-evaluated but the look at *DEBUG-ON*."
+evaluated but the look at *DEBUG-ON*. While a secret is at hand
+\(*SECRET-AT-HAND*) each text among ARGUMENTS is written as its length alone
+\(SECRET-FREE); one that holds no secret is kept when written as
+\(SAFE-TO-REPORT FORM), and so is what (FAILURE-WORDS ...) gives."
   `(when *debug-on*
-     (queue-debug-report ,topic (format nil ,control ,@arguments))))
+     (queue-debug-report ,topic (format nil ,control
+                                        ,@(loop for argument in arguments
+                                                collect (cond ((constantp argument) argument)
+                                                              ((and (consp argument)
+                                                                    (member (first argument)
+                                                                            '(safe-to-report failure-words)))
+                                                               argument)
+                                                              (t `(shown-in-report ,argument))))))))
+
+(declaim (inline safe-to-report))
+(defun safe-to-report (value)
+  "VALUE itself. Around an argument of DEBUG-REPORT it says that VALUE holds
+nothing of a secret, so that it is written as it is with one at hand: the
+names of the calls under way, a word of the editor's own."
+  value)
 
 (defun debug-report-line (report)
   "REPORT, as DEBUG-REPORT queues it (TIME THREAD TOPIC TEXT AT), as a line of
 *Debug* and the debug log: the time of day to the millisecond (TIME-STAMP), the
-seconds since the start, the thread (without a leading \"tuatara \", cut to the
-12 columns it has), the topic and the text, its control characters shown and
-its lines after the first begun with a tab (ESCAPE-CONTROLS)."
+seconds since the start, the thread (without a leading \"tuatara \", what a
+variable marked secret holds left out, then cut to the 12 columns it has), the
+topic and the text, its control characters shown and its lines after the first
+begun with a tab (ESCAPE-CONTROLS)."
   (destructuring-bind (time thread topic text at) report
     (format nil "~a ~10,3f  ~12a ~10a ~a"
             (time-stamp at t)
             (float (/ (- time *debug-start*) internal-time-units-per-second) 1d0)
-            (let* ((name (or thread ""))
+            (let* ((name (secrets-hidden (or thread "")))
                    (name (if (and (> (length name) 8) (string= "tuatara " name :end2 8)) (subseq name 8) name)))
               (subseq name 0 (min 12 (length name))))
             (string-downcase (symbol-name topic)) (escape-controls text nil :lines))))
@@ -91,10 +109,11 @@ its lines after the first begun with a tab (ESCAPE-CONTROLS)."
 (defun queue-debug-report (topic text)
   "Queue TEXT about TOPIC to be shown in *Debug*, stamped with the time and the
 thread (DEBUG-REPORT), write it to the debug log at once, and wake the editor
-to show it. While nothing shows them, at most about +DEBUG-REPORTS-MOST+ are
-kept for *Debug*."
-  (let ((report (list (get-internal-real-time) (sb-thread:thread-name sb-thread:*current-thread*) topic text
-                      (clock-milliseconds))))
+to show it. A text held by a variable marked secret is left out of it
+\(SECRETS-HIDDEN). While nothing shows them, at most about
++DEBUG-REPORTS-MOST+ are kept for *Debug*."
+  (let ((report (list (get-internal-real-time) (sb-thread:thread-name sb-thread:*current-thread*) topic
+                      (secrets-hidden text) (clock-milliseconds))))
     (when (sb-concurrency:queue-empty-p *debug-reports*)
       (setf (car **debug-reports-counted**) 0))
     (sb-concurrency:enqueue report *debug-reports*)
@@ -109,7 +128,7 @@ kept for *Debug*."
            (finish-output stream))))))
   ;; reports are made inside error handlers: a wake that fails is let go, as
   ;; saying it would make another report
-  (ignore-errors (host-wake *host*))
+  (ignore-errors (host-wake *host* '()))
   nil)
 
 (defvar *secret-at-hand* nil
@@ -133,14 +152,31 @@ that work on it is to keep it out of the debug log as *SECRET-AT-HAND* does."
 (defun secret-free (value &optional (depth 0))
   "VALUE with each string or vector of octets in it written as its length
 alone, a character as ?, and every other object but a number or a symbol as
-its kind, as what the debug log shows while a secret is at hand."
+its kind, as what the debug log shows while a secret is at hand. A list ends
+at its last whole element, what follows a dot left out."
   (typecase value
     (string (make-symbol (format nil "#<~d characters>" (length value))))
     ((vector (unsigned-byte 8)) (make-symbol (format nil "#<~d octets>" (length value))))
-    (cons (if (> depth 3) (make-symbol "#<...>") (mapcar (lambda (v) (secret-free v (1+ depth))) value)))
+    (cons (if (> depth 3)
+              (make-symbol "#<...>")
+              (loop for rest = value then (cdr rest)
+                    while (consp rest) collect (secret-free (car rest) (1+ depth)))))
     ((or number symbol) value)
     (character #\?)
     (t (make-symbol (format nil "#<a ~(~a~)>" (type-of value))))))
+
+(defun shown-in-report (value)
+  "VALUE, an argument of DEBUG-REPORT, as the report shows it: itself, or while
+a secret is at hand (*SECRET-AT-HAND*) without its texts (SECRET-FREE)."
+  (if *secret-at-hand* (secret-free value) value))
+
+(defun write-error-log (words)
+  "Write WORDS, one line or more, on the standard error, which while the editor
+runs is a log that is kept: stderr.log, or a daemon's own. A text held by a
+variable marked secret is left out (SECRETS-HIDDEN). What a condition says is
+in WORDS only as FAILURE-WORDS gives it."
+  (format *error-output* "~&~a~%" (secrets-hidden words))
+  (finish-output *error-output*))
 
 (defun backtrace-lines (&key (count 60) stop (package *package*))
   "The calls under way now, innermost first, as a list of strings, each printed
@@ -148,16 +184,18 @@ short, names as PACKAGE sees them, at most COUNT; those of the signalling
 itself left out, and those from the first whose call is to the function named
 STOP, a symbol, or to a function made inside it, on. While a secret is at
 hand (*SECRET-AT-HAND*), each call shows its function alone, never what it
-was given."
+was given; a text held by a variable marked secret is never shown
+\(SECRETS-HIDDEN)."
   (let ((lines '()))
     (ignore-errors
      (let ((*print-length* 8) (*print-level* 3) (*print-circle* t) (*print-pretty* nil) (*print-readably* nil)
            (*package* package))
        (dolist (call (sb-debug:list-backtrace :count (+ count 12) :argument-limit 8))
          (push (handler-case
+                   ;; a call's line of the log: its first 300 characters
                    (let ((text (prin1-to-string (if (and *secret-at-hand* (consp call)) (list (first call)) call))))
-                     ;; a call's line of the log: its first 300 characters
-                     (substitute #\Space #\Newline (subseq text 0 (min (length text) 300))))
+                     (substitute #\Space #\Newline
+                                 (told-start 300 (lambda (most) (subseq text 0 (min (length text) most))))))
                  (error () "#<a call that cannot be printed>"))
                lines))))
     (let* ((lines (nreverse lines))
@@ -235,15 +273,14 @@ that ends the watch at once, as a session ending does."
                                thread
                                (lambda ()
                                  (let ((lines (backtrace-lines)))
-                                   (format *error-output* "~&~a~%"
-                                           (stamped (format nil "Tuatara: the editor has been busy for ~d s; ~
-                                                                 the calls under way:~{~%  ~a~}"
-                                                            (round (seconds-since since)) lines)))
-                                   (finish-output *error-output*)
+                                   (write-error-log
+                                    (stamped (format nil "Tuatara: the editor has been busy for ~d s; ~
+                                                          the calls under way:~{~%  ~a~}"
+                                                     (round (seconds-since since)) lines)))
                                    (queue-debug-report :error (format nil "busy for ~d s:~{~%    ~a~}"
                                                                       (round (seconds-since since)) lines)))))
                             (sb-thread:interrupt-thread-error () nil)))))))
-            :name "tuatara hang watch")))
+            :name "tuatara hang watch" :kept t)))
     (push wake *hang-watch-wakes*)
     (lambda ()
       (setf ended t

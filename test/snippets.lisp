@@ -49,7 +49,13 @@
                   ("fundamental-mode" "pick" (format nil "# name: Pick one~%# key: pk~%# --~%${1|red,green,blue|}!")))
     (multiple-value-bind (s m h d mo year) (decode-universal-time (get-universal-time))
       (declare (ignore s m h d mo))
-      (is string= (format nil "Year ~d by ." year) (session-text (nth-value 1 (run-keys "d d TAB" :text "")))))
+      (is string= (format nil "Year ~d by UNKNOWN_NAME." year) (session-text (nth-value 1 (run-keys "d d TAB" :text "")))))
+    ;; a name not known goes in as it is; the text given for one in its place, if none after the colon
+    (loop for (body text) in '(("a ${NOPE} b" "a NOPE b") ("a ${NOPE:kea} b" "a kea b") ("a ${NOPE:} b" "a  b")
+                               ("a $TM_FILENAME b" "a  b"))
+          do (with-test-buffer (b "*snippet-names*" :text "")
+               (is string= text (tuatara.defaults::render-snippet (tuatara.defaults::parse-snippet-body body) b nil "")
+                   "~a" body)))
     ;; a choice: its options offered beside the cursor
     (let ((f (run-keys "p k TAB" :text "" :width 60 :height 12)))
       (true (tuatara.frontend.fake:fake-frame-showing f "green"))
@@ -197,7 +203,7 @@
   ;; in a file whose lines end with a carriage return and a newline, a snippet's lines do too, its fields
   ;; still where they belong; a blank line at its end is kept, its last line end is not
   (with-snippets (("fundamental-mode" "two" (format nil "# key: tw~%# --~%one ${1:x}~%two $0~%~%")))
-    (let ((crlf (lambda () (setf (tuatara.buffer:buffer-local (tuatara.command:current-buffer) :line-ending) :crlf))))
+    (let ((crlf (lambda () (setf (tuatara.buffer:buffer-line-ending (tuatara.command:current-buffer)) :crlf))))
       (is string= (format nil "one ab~c~%two ~c~%" #\Return #\Return)
           (session-text (nth-value 1 (run-keys (list crlf "t w TAB a b") :text "")))))
     (is string= (format nil "one ab~%two ~%") (session-text (nth-value 1 (run-keys "t w TAB a b" :text ""))))))

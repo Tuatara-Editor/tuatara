@@ -242,6 +242,29 @@ opens what was made; gpg-lock makes gpg-agent forget its passphrases.")
         (true (probe-file (merge-pathnames (format nil "file-~d.txt" i) dir)))))
     (rimu-forget)))
 
+(define-test (wipe names-asked-about-written-out)
+  ;; a newline or a character turning the text's direction in a name is written out in the question's details,
+  ;; so that the list of names is what it seems
+  (let ((asked nil))
+    (sb-int:encapsulate 'tuatara.defaults::wipe-question 'noted
+                        (lambda (function question caveat &optional details)
+                          (declare (ignore function caveat))
+                          (setf asked (format nil "~a~%~a" question details))
+                          nil))
+    (unwind-protect
+         (progn
+           ;; one alone, named in the question itself
+           (tuatara.defaults::confirm-wipe (list (format nil "/nowhere/a~%b.txt")))
+           (true (search "Wipe a^Jb.txt for good?" asked) "~a" asked)
+           (tuatara.defaults::confirm-wipe (list "/nowhere/plain.txt" (format nil "/nowhere/a~%b.txt")
+                                                 (format nil "/nowhere/c~ctxt.exe" (code-char #x202e)))))
+      (sb-int:unencapsulate 'tuatara.defaults::wipe-question 'noted))
+    (true (search "plain.txt" asked))
+    (true (search (format nil "/a^Jb.txt~%") asked))
+    (true (search "/c<202E>txt.exe" asked))
+    (false (search (format nil "a~%b") asked))
+    (false (find (code-char #x202e) asked))))
+
 (define-test (wipe wiping-in-rimu)
   ;; g w on a file of a list: asked, then wiped
   (with-rimu-tree (dir)
@@ -355,3 +378,31 @@ opens what was made; gpg-lock makes gpg-agent forget its passphrases.")
              (true swapped)
              (is string= "another file" (file-text path)))
         (sb-int:unencapsulate 'tuatara.io:path-size 'swap)))))
+
+(define-test (wipe another-file-given-the-name-as-it-is-renamed)
+  ;; a file another program puts there between the last look and the renaming has its own name again; when that is taken
+  ;; too by then, where it is now is said
+  (dolist (taken '(nil t))
+    (with-test-directory (dir)
+      (let* ((path (namestring (merge-pathnames "secret.txt" dir))) (calls 0)
+             (rename (fdefinition 'tuatara.io::rename-without-replacing)))
+        (put-file path "secret words")
+        (put-file (merge-pathnames "other.txt" dir) "another file")
+        (let ((said (with-functions-replaced
+                        ((tuatara.io::rename-without-replacing
+                          (lambda (&rest arguments)
+                            (case (incf calls)
+                              (1 (sb-posix:rename (namestring (merge-pathnames "other.txt" dir)) path))
+                              (2 (when taken (put-file path "a third"))))
+                            (apply rename arguments))))
+                      (handler-case (progn (tuatara.io:wipe-file path) "")
+                        (tuatara.io:file-system-error (e) (princ-to-string e))))))
+          (true (search "given to another file meanwhile" said) "~a" said)
+          (if taken
+              (let ((hidden (find-if (lambda (name) (search name said)) (remove "secret.txt" (directory-names dir)
+                                                                                :test #'string=))))
+                (is = 2 (length (directory-names dir)))
+                (is string= "a third" (file-text path))
+                (is string= "another file" (file-text (merge-pathnames hidden dir))))
+              (progn (is equal '("secret.txt") (directory-names dir))
+                     (is string= "another file" (file-text path)))))))))

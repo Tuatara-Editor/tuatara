@@ -19,13 +19,13 @@ modification counters, versions and undo.")
            #:buffer-undo #:buffer-redo #:*undoing*
            #:buffer-undo-stack #:buffer-redo-stack #:forget-history #:buffer-change-functions #:buffer-swap-text
            #:buffer-take-in-job-result
-           #:merge-undo-groups #:with-histories-kept #:undo-back-to #:undo-back-to-group
+           #:merge-undo-groups #:forget-texts-between #:with-histories-kept #:undo-back-to #:undo-back-to-group
            #:*undo-limit* #:*undo-let-go-functions* #:buffer-undo-octets
            #:make-undo-place #:forget-undo-place #:buffer-text-at #:span-after-batch
            #:buffer-forward-char #:buffer-forward-line #:buffer-char-before #:next-line-start #:buffer-line-start
            #:buffer-line-end #:buffer-line-text #:buffer-line-head #:buffer-line-number #:buffer-line-count
            #:buffer-indexed-p #:buffer-adopt-text #:ensure-indexed #:host-wait-for-index
-           #:buffer-splice #:buffer-splice-spans #:buffer-slice #:buffer-lent-p #:*large-edit-octets*
+           #:buffer-splice #:buffer-splice-spans #:buffer-slice #:text-octets #:buffer-lent-p #:*large-edit-octets*
            #:buffer-scan-line #:*line-scan-limit*
            #:buffer-goto-line #:buffer-column #:buffer-column-position #:follow-edits #:stop-following-edits
            #:buffer-read-only-p #:check-not-read-only #:check-within-narrowing #:hex-view-p
@@ -33,6 +33,6 @@ modification counters, versions and undo.")
            #:buffer-mark-saved
            #:unique-buffer-name
            #:buffer-line-ending #:buffer-crlf-p #:buffer-newline #:+crlf+ #:whole-line-ends #:unjoined-line-ends
-           #:lf-newlines #:crlf-newlines #:cr-newlines #:text-for-buffer #:detect-line-ending
-           #:*find-file-functions* #:*kill-buffer-functions* #:*before-edit-functions* #:run-before-edit
-           #:*whole-text-swapped*))
+           #:lf-newlines #:crlf-newlines #:text-for-buffer #:detect-line-ending
+           #:*find-file-functions* #:*make-buffer-functions* #:*kill-buffer-functions* #:*before-edit-functions*
+           #:run-before-edit #:*whole-text-swapped*))

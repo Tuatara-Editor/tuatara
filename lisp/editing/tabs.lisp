@@ -34,8 +34,8 @@ character in whatever this says.
 (define-setting *tab-width-modes* '()
   "The columns from one tab stop to the next for major modes and the modes
 made from them, the nearest mode counting first; other buffers have
-*tab-width*. For example, in the init file: (setf *tab-width-modes* '((c-mode
-. 8) (prog-mode . 2))).
+*tab-width*. For example, in the init file:
+(setf *tab-width-modes* '((c-mode . 8) (prog-mode . 2))).
 - a list of (MODE . COLUMNS): MODE a mode's name, with or without -mode;
   COLUMNS a whole number from 1 to 64."
   :values (list-of (cons symbol (integer 1 64))))
@@ -44,8 +44,8 @@ made from them, the nearest mode counting first; other buffers have
   "Whether indentation puts tab characters in, for major modes and the modes
 made from them, the nearest mode counting first; other buffers have
 *indent-with-tabs*. Tab-separated data (tsv-mode) has tabs unless this says
-otherwise. For example, in the init file: (setf *indent-with-tabs-modes*
-'((makefile . t) (go . t))).
+otherwise. For example, in the init file:
+(setf *indent-with-tabs-modes* '((makefile . t) (go . t))).
 - a list of (MODE . TABS): MODE a mode's name, with or without -mode; TABS t
   for tabs, nil for spaces."
   :values (list-of (cons symbol boolean)))
@@ -53,6 +53,18 @@ otherwise. For example, in the init file: (setf *indent-with-tabs-modes*
 (defparameter *indent-with-tabs-default-modes* '((tsv-mode . t))
   "The modes indented with tabs where *INDENT-WITH-TABS-MODES* leaves them out:
 tabs are what separates the fields of tab-separated data.")
+
+(defun tell-unknown-tab-modes ()
+  "Say which names *TAB-WIDTH-MODES* and *INDENT-WITH-TABS-MODES* give are those of
+no major mode, as a misspelt one, whose tabs then stay as in every other buffer;
+called once the init file is read. The name of a mode that a package brings when
+it is loaded later is said too."
+  (dolist (setting '(*tab-width-modes* *indent-with-tabs-modes*))
+    (dolist (given (remove-if (lambda (name) (some (lambda (mode) (names-mode-p name mode)) (mode-names)))
+                              (mapcar #'car (setting-in-force setting))))
+      (let ((name (string-downcase (string given))))
+        (message "~(~a~): no major mode is called ~a now~@[; perhaps ~{~a~^, ~}~]" setting name
+                 (mode-names-near name))))))
 
 (defun buffer-tab-width (buffer)
   "The columns from one tab stop to the next in BUFFER (see *TAB-WIDTH*): a

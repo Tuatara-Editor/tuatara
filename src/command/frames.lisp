@@ -34,10 +34,15 @@ through them (DO-FRAMES-WINDOWS)."
     (dolist (frame (editor-frames editor))
       (unless (eq frame current) (%map-frame-windows function frame)))))
 
-(defun frame-shows-buffer-p (frame buffer)
-  "True when a window of FRAME shows BUFFER. Makes nothing."
+(defun frame-shows-buffer-p (frame buffer &optional ranges)
+  "True when a window of FRAME shows BUFFER: with RANGES, a list of (START .
+END), some of those octets of it in the rows it was last laid out in. Makes
+nothing without RANGES."
   (flet ((look (window)
-           (when (eq (tuatara.display:window-buffer window) buffer)
+           (when (and (eq (tuatara.display:window-buffer window) buffer)
+                      (or (null ranges)
+                          (loop for (start . end) in (tuatara.display:shown-ranges (tuatara.display:window-rows window))
+                                  thereis (tuatara.text:ranges-overlap-p ranges start end))))
              (return-from frame-shows-buffer-p t))))
     (declare (dynamic-extent #'look))
     (%map-frame-windows #'look frame)
@@ -262,6 +267,8 @@ stays so."
              (publish (editor-frames editor) (append (editor-frames editor) (list frame)))
              (setf added t))
         (when (and new (not added))
+          ;; what was typed for it is dropped with it
+          (setf (frame-deleted frame) t)
           (tuatara.runtime:ignoring-errors-reported ("stopping a frontend whose frame could not be opened")
             (tuatara.frontend:frontend-stop frontend)))))
     (call-in-frame editor frame (lambda () (fit-windows editor)))
@@ -270,6 +277,15 @@ stays so."
 (defparameter *most-frames* 16
   "The most frames the editor opens by itself as it starts: those --frames asks
 for, and those of the session kept.")
+
+(defun frame-opened (editor frame select then)
+  "FRAME of EDITOR, just opened: with SELECT made the one worked in and brought
+before the others, and given to THEN, a function, or NIL."
+  (when select
+    (select-frame editor frame)
+    (tuatara.frontend:frontend-raise (frame-frontend frame)))
+  (when then (funcall then frame))
+  frame)
 
 (defun open-frame (editor &key buffer (select t) then)
   "Open another frame of EDITOR beside the frame worked in, showing BUFFER,
@@ -301,11 +317,7 @@ when its window comes."
           (asked (message "Opening a window") nil)
           (t (let* ((frontend (or another here))
                     (frame (add-frame editor frontend shown)))
-               (when select
-                 (select-frame editor frame)
-                 (tuatara.frontend:frontend-raise frontend))
-               (when then (funcall then frame))
-               frame)))))
+               (frame-opened editor frame select then))))))
 
 (defun open-frame-asked-for (editor frontend what)
   "Open the frame of EDITOR on FRONTEND, the window a client opened as asked
@@ -330,11 +342,7 @@ window let go of instead."
           (setf (frame-client frame) client)
           (when (and live point)
             (setf (tuatara.display:window-point (frame-window frame)) (min point (tuatara.buffer:buffer-size buffer))))
-          (when select
-            (select-frame editor frame)
-            (tuatara.frontend:frontend-raise frontend))
-          (when then (funcall then frame))
-          frame))))
+          (frame-opened editor frame select then)))))
 
 (defmethod tuatara.frontend:events-held ((frame frame))
   "How many events FRAME holds to be dealt with in its turn: those left unread
@@ -348,8 +356,9 @@ while it asks a question, which stays so until the question is given up, as
 it is at once (READ-EVENT). The last frame is never taken: that is refused,
 as an editor has a frame for as long as it runs. Its events still to come
 are dropped (TAKE-TO-ITS-FRAME); what was still to be said in it is said in
-the frame worked in, and work handed on to be done in it (DEFER-ACTION) is
-done there, or in the first of those left while it stays the one worked in.
+the frame worked in, and work handed on to be done in it (DEFER-ACTION) waits
+there, or in the first of those left while it stays the one worked in, and is
+then done where it goes on (CARRYING-WORK).
 Its frontend is stopped unless another frame takes turns on it, which is then
 shown in its place (SHOW-FRAME)."
   (let ((left (remove frame (editor-frames editor))))
@@ -362,7 +371,9 @@ shown in its place (SHOW-FRAME)."
       (publish (editor-frames editor) left)
       (setf (frame-deleted frame) t
             (frame-deferred heir) (append (frame-deferred heir)
-                                          (remove-if-not #'functionp (shiftf (frame-deferred frame) '())))))
+                                          (loop for item in (shiftf (frame-deferred frame) '())
+                                                when (functionp item)
+                                                  collect (mark-unseen-action editor frame item)))))
     (let* ((frontend (frame-frontend frame))
            (sharing (find frontend left :key #'frame-frontend)))
       (cond ((null sharing)
@@ -414,6 +425,36 @@ shows another buffer or a buffer changed. Nothing is made to find out."
         (loop for (window buffer . version) in (cdddr painted)
               thereis (or (not (eq (tuatara.display:window-buffer window) buffer))
                           (not (eql (tuatara.buffer:buffer-version buffer) version)))))))
+
+(defun show-work-in-buffer (editor buffer ranges)
+  "Have each frame of EDITOR showing the octets RANGES of BUFFER (all of it for
+NIL) painted again. When none does, as what was worked on has scrolled away,
+one that shows BUFFER is: painting it takes the work in and starts what waits
+for it."
+  (let ((painted nil) (first nil))
+    (dolist (frame (editor-frames editor))
+      (when (frame-shows-buffer-p frame buffer)
+        (let ((shown (frame-shown-p frame)))
+          (cond ((frame-shows-buffer-p frame buffer ranges)
+                 (setf (frame-painted frame) nil
+                       painted (or painted shown)))
+                ((and shown (null first)) (setf first frame))))))
+    (when (and first (not painted))
+      (setf (frame-painted first) nil))))
+
+(defun show-work-done (editor)
+  "Have each frame of EDITOR painted again that what other threads woke it to
+show changes (**WORK-TO-SHOW**): those showing the buffers named, or the
+octets worked on in them (SHOW-WORK-IN-BUFFER), and every frame for work that
+may show in any (*DISPLAY-GENERATION*). True when another thread woke it."
+  (loop for noted = (sb-ext:atomic-pop (symbol-value '**work-to-show**))
+        while noted
+        do (destructuring-bind (buffers . ranges) noted
+             (if (eq buffers t)
+                 (incf *display-generation*)
+                 (dolist (buffer buffers) (show-work-in-buffer editor buffer ranges))))
+        count t into works
+        finally (return (plusp works))))
 
 (defun follow-settings (editor)
   "Tell the frontend of each of EDITOR's frames to take in the settings it
@@ -481,8 +522,10 @@ would change such a buffer leaves what it would take in where it is, to be
 taken in once the question is answered: an edit of it is refused meanwhile
 \(GUARD-BUFFERS-HELD-BY-QUESTIONS), and what was taken for it would be lost.
 Work that cannot tell beforehand which buffers it changes waits while any is
-held."
+held. NIL while the editor is being ended (ENDING-P): its questions are given up
+then, and what a save changes and begins must not wait for them."
   (and *buffers-held-by-questions*
+       (not (ending-p))
        (or (not given) (assoc buffer *buffers-held-by-questions*))
        t))
 
@@ -492,7 +535,7 @@ of BUFFER while a question waiting in another frame is about it, saying in
 which frame (*BUFFERS-HELD-BY-QUESTIONS*); the question holds places in its
 text, which the edits would move."
   (declare (ignore edits))
-  (let ((held (and *buffers-held-by-questions* (assoc buffer *buffers-held-by-questions*))))
+  (let ((held (and (buffer-held-by-question-p buffer) (assoc buffer *buffers-held-by-questions*))))
     (when held
       (error 'buffer-held-by-question :format-control "~a has a question open in ~a"
                                       :format-arguments (list (tuatara.buffer:buffer-name buffer)
@@ -504,8 +547,8 @@ text, which the edits would move."
   '(*key-question* *minibuffer-hidden* *minibuffer-question-keymap* *minibuffer-finish* *minibuffer-history*
     *minibuffer-initial-selected* *minibuffer-deletion-mark* *answer-replay* *keys-as-typed* *command-notes*
     *command-undo-since* *this-command-keys* *current-buffer* *dropped* *pasted* tuatara.buffer:*narrowing-in-force*
-    tuatara.runtime:*secret-at-hand* *background-work* *buffers-asked-about*
-    *question-details-refresh* *question-last-command*)
+    tuatara.runtime:*secret-at-hand* *background-work* *buffers-asked-about* *work-of-no-one*
+    *typed-ahead-answers* *question-details-refresh* *question-last-command*)
   "The variables a command binds that belong to the question it asks, and so
 to the frame it asks in: what is done in another frame inside that question
 \(RUN-INSIDE-QUESTION) runs with each as it is outside every command, and
@@ -561,13 +604,17 @@ true for JOB begun in a frame whose question waits, or of a buffer such a
 question is about (BUFFER-HELD-BY-QUESTION-P): what it takes in could change
 what that question asks about, so it is taken in once the question is
 answered. True too while a command runs (*COMMAND-RUNNING*) for a job taken in
-only between commands (TUATARA.RUNTIME:JOB-BETWEEN-COMMANDS-P)."
+only between commands (TUATARA.RUNTIME:JOB-BETWEEN-COMMANDS-P). NIL for every job
+while the editor is being ended (ENDING-P), as the question and the command are
+given up: a save held back then would not be followed by the sending of its file."
   (let ((editor *editor*))
-    (or (and *command-running* (tuatara.runtime:job-between-commands-p job))
-        (and *taking-in-inside-question* editor
-             (or (buffer-held-by-question-p (tuatara.runtime:job-buffer job))
-                 (let ((frame (tuatara.runtime:job-frame job)))
-                   (and frame (frame-held frame) t)))))))
+    (and (not (ending-p editor))
+         (or (and *command-running* (tuatara.runtime:job-between-commands-p job))
+             (and *taking-in-inside-question* editor
+                  (or (buffer-held-by-question-p (tuatara.runtime:job-buffer job))
+                      (let ((frame (and (tuatara.runtime:job-frame job)
+                                         (frame-in-place-of editor (tuatara.runtime:job-frame job)))))
+                        (and frame (frame-held frame) t))))))))
 
 (defun run-free-frames-deferred (editor asking)
   "Do what waits to be done in the frames of EDITOR whose question does not
@@ -606,7 +653,8 @@ on (READ-EVENT)."
         (this-command (editor-this-command editor))
         (room (< (1+ (count-if #'frame-held (editor-frames editor))) *frames-question-depth*))
         (generation *display-generation*)
-        (painted nil))
+        (painted nil)
+        (woken nil))
     (setf (frame-held asking) (list *question-variables* (mapcar #'symbol-value *question-variables*) about))
     (unwind-protect
          (progv (list* '*buffers-held-by-questions* *question-variables*)
@@ -624,7 +672,7 @@ on (READ-EVENT)."
            (unless (frame-deleted asking)
              (select-frame editor asking))
            (let ((*taking-in-inside-question* t))
-             (take-in-background editor))
+             (setf woken (nth-value 1 (take-in-background editor))))
            (when room
              (run-free-frames-deferred editor asking)))
       (setf (frame-held asking) nil
@@ -637,7 +685,7 @@ on (READ-EVENT)."
           ((notevery #'live-buffer-p about)
            (keyboard-quit-signal (format nil "~a was killed in another frame: the question about it is given up"
                                          (tuatara.buffer:buffer-name (find-if-not #'live-buffer-p about)))))
-          ((or event (/= generation *display-generation*))
+          ((or event woken (/= generation *display-generation*))
            (when painted (note-frame-painted painted))
            (unless (tuatara.frontend:frontend-input-pending-p (frame-frontend asking))
              (redisplay-or-say editor))
@@ -646,24 +694,26 @@ on (READ-EVENT)."
 (defun editor-job-waker ()
   "A function waking the editor, for the thread of work begun now to call when
 it has something new to show; NIL without an editor."
-  (let ((editor *editor*))
+  (let ((editor (or *editor* (running-editor))))
     (and editor (lambda () (wake-editor editor)))))
 
 (defmethod tuatara.runtime:host-job-started ((host editor-host) job)
   "Tie JOB, starting now, to the editor running: its thread wakes the editor
 \(EDITOR-JOB-WAKER), unless it has a way of its own, and what it says is shown
-in the frame it is begun in (THREAD-FRAME)."
-  (let ((editor *editor*))
-    (when editor
-      (unless (tuatara.runtime:job-wake job)
-        (setf (tuatara.runtime:job-wake job) (editor-job-waker)))
-      (setf (tuatara.runtime:job-frame job) (editor-frame editor)))))
+in the frame it is begun in (THREAD-FRAME). It is part of the work it is begun
+in, on whatever thread that is done (TUATARA.RUNTIME:HOST-WORK-HERE), and marked
+so when that is no client's."
+  (unless (tuatara.runtime:job-wake job)
+    (setf (tuatara.runtime:job-wake job) (editor-job-waker)))
+  (destructuring-bind (&optional frame . of-no-one) (tuatara.runtime:host-work-here host)
+    (setf (tuatara.runtime:job-frame job) frame
+          (tuatara.runtime:job-of-no-one job) of-no-one)))
 
 (defmethod tuatara.runtime:host-take-in-job ((host editor-host) job function)
-  "Call FUNCTION, JOB's taking in, with the frame JOB was begun in the one
-worked in while it is open, else the frame worked in, so that what the taking
-in says shows there. The frames showing JOB's buffer are painted again; every
-frame is, for a job of no buffer."
+  "Call FUNCTION, JOB's taking in, where the work of the frame JOB was begun in
+goes on (CALL-FOR-FRAME), so that what the taking in says and shows is seen
+there, and what it makes is that frame's client's. The frames showing
+JOB's buffer are painted again; every frame is, for a job of no buffer."
   (let ((editor *editor*))
     (if editor
         (let ((buffer (tuatara.runtime:job-buffer job)))
@@ -673,5 +723,6 @@ frame is, for a job of no buffer."
                 (when (frame-shows-buffer-p frame buffer)
                   (setf (frame-painted frame) nil)))
               (incf *display-generation*))
-          (call-in-frame editor (frame-or-current editor (tuatara.runtime:job-frame job)) function))
+          (call-for-frame editor (tuatara.runtime:job-frame job) function
+                          :of-no-one (tuatara.runtime:job-of-no-one job)))
         (funcall function))))

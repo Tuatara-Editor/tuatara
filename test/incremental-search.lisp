@@ -242,11 +242,12 @@
 
 (defun wait-for-search-count ()
   "Wait, on the editor's thread, until the open search has taken in its count
-of matches made in the background."
+of matches made in the background, and before it the match of a search that
+went on there."
   (loop repeat 500
         until (let ((state tuatara.defaults::*search*))
                 (or (null state)
-                    (and (not (tuatara.defaults::update-search-count state))
+                    (and (not (tuatara.defaults::search-question-update state))
                          (plusp (length (tuatara.defaults::search-count-words state))))))
         do (sleep 0.01)))
 
@@ -363,7 +364,7 @@ of matches made in the background."
     (is string= "a&b&c" (session-text editor)))
   ;; flags are refused, RET waits; C-g leaves the text alone
   (multiple-value-bind (f editor) (run-keys "r r o / 0 / c RET C-g" :text "foo" :width 200)
-    (true (tuatara.frontend.fake:fake-frame-showing f "[no flags here]"))
+    (true (tuatara.frontend.fake:fake-frame-showing f "[no flags here: \\/ for a slash]"))
     (is string= "foo" (session-text editor)))
   ;; nothing to replace
   (multiple-value-bind (f editor) (run-keys "r r x / y RET" :text "foo")
@@ -408,7 +409,7 @@ case writes it."
       (is = 1002 (session-point editor)))
     ;; keys typed ahead: each search gives way while keys wait, DEL goes back to
     ;; a search that was cut short, and RET finishes the last one
-    (let ((f (tuatara.frontend.fake:make-fake-frontend :width 60 :height 8)))
+    (let ((f (tuatara.frontend.fake:make-fake-frontend :width 60 :height 8 :at-end #'search-went-on-p)))
       (let ((scratch (tuatara.buffer:find-buffer "*scratch*"))) (when scratch (tuatara.buffer:kill-buffer scratch)))
       (tuatara.buffer:make-buffer "*scratch*" :text text)
       (setf (tuatara.frontend.fake:fake-pending f) (lambda (f) (tuatara.frontend.fake::fake-events f)))
@@ -872,18 +873,15 @@ case writes it."
          (second-start (+ (length filler) (length block) (length filler)))
          (pattern (key-string "BEGIN[\\s\\S]*?END")))
     (flet ((after (keys) (run-keys keys :text text :width 80 :height 10)))
-      ;; each key typed once the search for those before it has ended, as on a machine that keeps up: the pattern
-      ;; looked for from the start all at once is too long a match to be found so
+      ;; the pattern looked for from the start all at once is too long a match to be found so
       (is = first-end
-          (session-point (nth-value 1 (after (append '("C-s")
-                                                     (loop for key in (uiop:split-string pattern :separator " ")
-                                                           append (list key :wait))
-                                                     '("C-s" :wait "RET"))))))
+          (session-point (nth-value 1 (after (keys-as-searched (format nil "C-s ~a C-s RET" pattern))))))
       (multiple-value-bind (f editor)
           (after (format nil "M-x ~a RET ~a C-s RET" (key-string "regex-search-forward-thorough") pattern))
         (true (tuatara.frontend.fake:fake-frame-showing f "Thorough regex search forward: "))
         (is = (1- (length text)) (session-point editor)))
-      (is = second-start (session-point (nth-value 1 (after (format nil "g e C-r ~a C-r RET" pattern)))))
+      (is = second-start
+          (session-point (nth-value 1 (after (keys-as-searched (format nil "g e C-r ~a C-r RET" pattern))))))
       (is = (length filler)
           (session-point (nth-value 1 (after (format nil "g e M-x ~a RET ~a C-r RET" (key-string "regex-search-backward-thorough") pattern)))))
       ;; a replacement is thorough by itself: it leaves no match out for being long
@@ -1029,7 +1027,7 @@ case writes it."
     (is string= (format nil "f00~%boo~%") (session-text editor)))
   ;; no flags: they are refused, the question kept open, saying why
   (multiple-value-bind (f editor) (run-keys "r r o / 0 / c RET C-g" :text (format nil "foo~%boo~%") :width 200)
-    (true (tuatara.frontend.fake:fake-frame-showing f "no flags here"))
+    (true (tuatara.frontend.fake:fake-frame-showing f "no flags here: \\/ for a slash"))
     (is string= (format nil "foo~%boo~%") (session-text editor)))
   ;; the word at point offered as the pattern, selected: RET takes it, typing replaces it
   (multiple-value-bind (f editor) (run-keys "l l r r RET x RET" :text (format nil "a kea kea~%kea~%") :width 120)
@@ -1190,26 +1188,17 @@ in turn."
     (declare (ignore f))
     (is string= "a<1>b<2>" (session-text editor))))
 
-(defun search-work-ended (reader)
-  "Wait until the work in the background that READER, a function of the search
-open, gives has ended, when there is any, for at most 20 seconds."
-  (loop with deadline = (tuatara.runtime:deadline-in 20)
-        for state = tuatara.defaults::*search*
-        until (or (null state)
-                  (let ((work (funcall reader state)))
-                    (or (null work) (tuatara.runtime:background-work-value work)))
-                  (<= (tuatara.runtime:seconds-left deadline) 0))
-        do (sleep 0.02)))
-
-(defun background-search-ended ()
-  "Wait until the search in the background, when one goes on, has ended
-\(SEARCH-WORK-ENDED)."
-  (search-work-ended #'tuatara.defaults::search-state-background))
-
 (defun search-count-ended ()
   "Wait until the matches being counted, when they are, have been
 \(SEARCH-WORK-ENDED)."
   (search-work-ended #'tuatara.defaults::search-state-counting))
+
+(defun keys-as-searched (keys)
+  "KEYS, a key sequence, as RUN-KEYS takes them, each typed once the search for
+those before it has ended and stands where it found its match, as by somebody
+who looks at each: on a slow machine a search goes on in the background, and a
+key typed meanwhile is answered from where the search before it stood."
+  (loop for key in (uiop:split-string keys :separator " ") append (list key #'background-search-ended :tick)))
 
 (define-test (incremental-search searched-in-the-background)
   ;; a search that takes more than a moment goes on in the background: RET while it does
@@ -1918,7 +1907,11 @@ than holding the run."
           (true question)
           (true (search "…" question) "~s" question)
           (false (search long question) "~s" question)))))
-  (is string= "f0o" (session-text (nth-value 1 (run-keys "M-% o RET 0 RET SPC q" :text "foo")))))
+  (is string= "f0o" (session-text (nth-value 1 (run-keys "M-% o RET 0 RET SPC q" :text "foo"))))
+  ;; a key that is no answer says which are, and asks again at the same match
+  (multiple-value-bind (f editor) (run-keys "M-% o RET 0 RET z y q" :text "foo" :width 200)
+    (true (tuatara.frontend.fake:fake-frame-showing f "Answer y, n, !, . or q."))
+    (is string= "f0o" (session-text editor))))
 
 ;; What is typed at a pattern's end may let it match before the match at hand: the search then goes on from where it
 ;; began, however the pattern was typed.

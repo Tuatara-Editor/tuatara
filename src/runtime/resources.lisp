@@ -355,9 +355,10 @@ text: a function taking or giving a :string is defined once it is loaded."
 
 ;;; The system's C functions the runtime calls itself
 
-(declaim (inline %flock %sysconf))
+(declaim (inline %flock %lock-place %sysconf))
 
 (define-c-function ("flock" %flock) :int (fd :int) (operation :int))
+(define-c-function ("fcntl" %lock-place) :int (fd :int) (command :int) (lock :pointer))
 (define-c-function ("sysconf" %sysconf) :long (name :int))
 (define-c-function ("gettid" %gettid) :int)
 (define-c-function ("getpriority" %getpriority) :int (which :int) (who :uint))

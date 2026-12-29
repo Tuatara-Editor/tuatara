@@ -660,7 +660,8 @@ Then =git mergetool --tool=tuatara= opens the file with the conflicts marked,
 to resolve with the keys above (~C-c ^ n~ to the next, ~C-c ^ u~ and ~C-c ^ l~
 to keep a side). Save the file when you are done. Tuatara ends with 0 when the
 file is saved with no conflict left, and with 1 otherwise, which is what
-=trustExitCode= lets git rely on.
+=trustExitCode= lets git rely on. A file larger than =*differences-limit*= is
+not looked through: Tuatara ends with 1 and says so in the terminal.
 
 ** Rebase, cherry-pick, revert and reset
 

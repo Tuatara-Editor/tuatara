@@ -376,10 +376,12 @@ again; how many were killed or left is said."
                              targets)))
     (when (or (and modified-only (zerop modified))
               (yes-or-no-p* (format nil "~a?" question)
-                            :details (format nil "~@[~a~%~%~]~[~;1 is modified.~%~:;~:*~d are modified.~%~]~@[~a~]"
-                                             details modified
-                                             (and (rest targets)
-                                                  (names-shown targets :name-of #'tuatara.buffer:buffer-name)))))
+                            :details (details-lines
+                                      details (and details "")
+                                      (and (plusp modified)
+                                           (format nil "~d ~:*~[~;is~:;are~] modified." modified))
+                                      (and (rest targets)
+                                           (names-shown targets :name-of #'tuatara.buffer:buffer-name)))))
       (let ((killed (count-if (lambda (b) (kill-buffer-asking b :ask nil :client (funcall leaver b)
                                                                 :every-client every-client))
                               targets)))

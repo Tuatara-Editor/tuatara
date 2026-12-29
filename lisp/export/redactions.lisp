@@ -120,47 +120,6 @@ through TEXT. Complexity: O(length of TEXT)."
     (dolist (brace open groups)
       (setf (gethash brace groups) :unclosed))))
 
-(defparameter *latex-letter-commands*
-  '(("ss" . "ß") ("aa" . "å") ("AA" . "Å") ("o" . "ø") ("O" . "Ø") ("ae" . "æ") ("AE" . "Æ") ("oe" . "œ")
-    ("OE" . "Œ") ("l" . "ł") ("L" . "Ł") ("i" . "ı") ("j" . "ȷ"))
-  "The LaTeX commands that write a letter of their own, by name, and the letter.")
-
-(defun latex-character-at (latex i)
-  "When the command whose backslash is at I of LATEX writes one letter, an
-accented one (\\\"o, \\'{e}, \\c c) or one of its own (\\ss, \\AA, \\o), two
-values: that letter, composed where Unicode has it as one character, and
-where the command ends, after the blanks or the empty group that end a
-command's name; NIL otherwise."
-  (let ((n (length latex)))
-    (when (and (< (1+ i) n) (char= (char latex i) #\\))
-      (let* ((wordp (alpha-char-p (char latex (1+ i))))
-             (j (if wordp (or (position-if-not #'alpha-char-p latex :start (1+ i)) n) (+ i 2)))
-             (name (subseq latex (1+ i) j))
-             (accent (cdr (assoc name *latex-org-accents* :test #'string=))))
-        (flet ((after-name (k)
-                 ;; a command's name ends at blanks, which go with it, or at an empty group
-                 (cond ((not wordp) k)
-                       ((and (< (1+ k) n) (char= (char latex k) #\{) (char= (char latex (1+ k)) #\})) (+ k 2))
-                       (t (or (position-if-not (lambda (c) (find c '(#\Space #\Tab))) latex :start k) n)))))
-          (cond (accent
-                 (let ((k (after-name j)) (base nil) (end nil))
-                   (cond ((>= k n))
-                         ((char= (char latex k) #\{)
-                          (let ((close (position #\} latex :start k)))
-                            (when close
-                              (let ((inner (string-trim " " (subseq latex (1+ k) close))))
-                                (setf base (if (= (length inner) 1)
-                                               (and (alpha-char-p (char inner 0)) inner)
-                                               (and (plusp (length inner)) (latex-character-at inner 0)))
-                                      end (1+ close))))))
-                         ((alpha-char-p (char latex k)) (setf base (string (char latex k)) end (1+ k)))
-                         (t (multiple-value-setq (base end) (latex-character-at latex k))))
-                   (when base
-                     (values (sb-unicode:normalize-string (concatenate 'string base (string (code-char accent))) :nfc)
-                             end))))
-                ((and wordp (assoc name *latex-letter-commands* :test #'string=))
-                 (values (cdr (assoc name *latex-letter-commands* :test #'string=)) (after-name j)))))))))
-
 (defparameter *latex-fallback-scanner* (cl-ppcre:create-scanner "\\{\\\\tuataraFallback[A-Z]+\\{\\}([^{}]*)\\}")
   "Letters the document's font lacks as the export writes them, in a font of their own.")
 
@@ -389,7 +348,7 @@ between the two looks. Complexity: O(length of LOOKED)."
                                 (incf line (count #\Newline whole :start at :end position))
                                 (setf at position)
                              collect (format nil "\"~a\" in ~a, line ~d"
-                                             (tuatara.display:shorten-string needle 60 :one-line t)
+                                             (tuatara.display:shorten-told needle 60)
                                              (tuatara.io:native-file-name (cdr begin))
                                              (user-count-number line :line)))))
           (values text all findings
@@ -467,6 +426,7 @@ the same octet of BUFFER."
                                      nil entry))))))))
       (let ((list (set-search-filtering (buffer-in-mode "*Redactions*" 'redactions-mode)
                                         :nouns "places" :heading (lambda (entry) (eq (first entry) :hidden)))))
+        (tuatara.io:keep-text-as list buffer)
         (render-pieces list
                        (cons (format nil
                                      "Text hidden in ~a, found shown elsewhere in it:~%"
@@ -561,7 +521,7 @@ Org nor in LaTeX."
                           (redactions-look-spans job) spans
                           (redactions-look-findings job) findings))))
            :name "tuatara redactions")
-          (take-in-soon job *redactions-wait* "Looking for hidden text in the background")
+          (take-in-soon job *redactions-wait* "Looking for hidden text")
           job))))
 
 (define-command export-check-redactions (:cursors :once)

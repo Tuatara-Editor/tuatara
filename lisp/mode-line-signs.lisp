@@ -3,8 +3,8 @@
 ;;;;
 ;;;; Each sign of work stands for one kind of it: P for the buffer's jobs, U
 ;;;; and S for the directories kept read being read and searched, D for a
-;;;; daemon. A sign is lit while its work goes on, and for a moment after it
-;;;; began or ended (NOTE-SIGN-WORK), else faint, in a colour a little off the
+;;;; daemon. A sign is lit while its work goes on, U and S also for a moment
+;;;; after it began or ended (NOTE-SIGN-WORK), else faint, in a colour a little off the
 ;;;; mode line's ground that follows the theme. After them the signs of state,
 ;;;; L for a language server and T for a syntax tree, are there only while
 ;;;; what they stand for serves the buffer, or failed it.
@@ -50,7 +50,7 @@ open or not. One thread at most waits for that moment, for every sign lit."
              ;; one lit as this one let go waits on here, unless another thread took it
              (unless (and (plusp (left)) (null (sb-ext:compare-and-swap (car **sign-fader**) nil t)))
                (return)))))
-       :name "tuatara sign fading"))))
+       :name "tuatara sign fading" :kept t))))
 
 (defparameter *sign-idle-fraction* 1/6
   "How far the mode line's signs before [-], while their work is not going on,

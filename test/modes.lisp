@@ -13,10 +13,13 @@ extension and #! line, the mode name in the mode line, CSV colours and the colum
 
 (tuatara.modes:define-major-mode test-child-mode test-parent-mode
   "A mode for the tests: a child that inherits its parent's keys and becomes a support buffer."
-  :lighter "Kid" :modal-class :support :file-names ("KIDFILE") :interpreters ("kidlang"))
+  :lighter "Kid" :modal-class :support :file-names ("KIDFILE") :interpreters ("kidlang")
+  :patterns ("\\b.*-kid$"))
 
 (define-test (modes tree-and-auto-mode)
   (is eq 'test-child-mode (tuatara.modes:mode-for-file #p"/tmp/KIDFILE"))
+  ;; .* after a word's edge, tried wherever the edge is in the path
+  (is eq 'test-child-mode (tuatara.modes:mode-for-file #p"/tmp/some-kid"))
   (is eq 'test-parent-mode (tuatara.modes:mode-for-file #p"/tmp/x.TPAR"))
   (is eq 'test-child-mode (tuatara.modes:mode-for-file #p"/tmp/script" "#!/usr/bin/env kidlang -x"))
   (is eq 'test-child-mode (tuatara.modes:mode-for-file #p"/tmp/script" "#!/opt/bin/kidlang3.12"))
@@ -640,3 +643,136 @@ the buffer killed."
              (is equal '(0 1 2) (mapcar #'second offered))
              (is equal '("4" nil "6") (mapcar #'third offered))))
       (tuatara.buffer:kill-buffer b))))
+
+;; M-. looks through the text around where a definition was recorded before the whole file: the nearest wins still.
+(define-test (modes nearest-definition-near-or-far)
+  (let* ((definition (format nil "(defun kea () 1)~%"))
+         (filler (format nil "~v@{;; a line of nothing but words~%~}" 6000 nil))
+         (text (concatenate 'string definition filler definition filler filler definition))
+         (second (+ (length definition) (length filler)))
+         (last (- (length text) (length definition))))
+    (with-test-buffer (buffer "*nearest definition*" :text text)
+      (flet ((nearest (hint) (tuatara.defaults::nearest-definition buffer 'cl-user::kea hint)))
+        (is = 0 (nearest 100))
+        (is = second (nearest (+ second 40)))
+        (is = last (nearest (- last 10)))
+        ;; none near: the whole text
+        (is = second (nearest (+ second (floor (length filler) 2))))
+        (false (tuatara.defaults::nearest-definition buffer 'cl-user::moa 0)))))
+  ;; one far back on a long line, in the part looked through, and a nearer one past that part's end
+  (let* ((definition (format nil "(defun kea () 1)~%"))
+         (words (format nil "~{~a~%~}" (loop repeat 30 collect ";; words")))
+         (text (format nil "(defun kea () 1) ;; ~a~%~a~a" (make-string 300 :initial-element #\x) words definition))
+         (tuatara.defaults::*definition-search-reach* 100))
+    (with-test-buffer (buffer "*long line before*" :text text)
+      (is = (- (length text) (length definition))
+          (tuatara.defaults::nearest-definition buffer 'cl-user::kea 340)))))
+
+;; The methods of one generic function: where each begins is counted on from the one before, never from the start again,
+;; looked for in a file or listed from a buffer they were evaluated in.
+(define-test (modes nearest-definition-among-many)
+  (flet ((seconds (count)
+           (let ((text (with-output-to-string (out)
+                         (loop with body = (make-string 500 :initial-element #\x)
+                               for i below count
+                               do (format out "(defmethod kea ((x (eql ~d)))~%  ~a)~%" i body)))))
+             (with-test-buffer (buffer "*many definitions*" :text text)
+               ;; none on the line HINT is on, the only one near it: the whole text is looked through
+               (let ((tuatara.defaults::*definition-search-reach* 0)
+                     (tuatara.defaults::*evaluated-definitions* (make-hash-table :test 'eq))
+                     (hint (- (length text) 10)))
+                 (push buffer (gethash 'cl-user::kea tuatara.defaults::*evaluated-definitions*))
+                 (loop repeat 3
+                       minimize (let ((start (thread-cpu-time)))
+                                  (true (tuatara.defaults::nearest-definition buffer 'cl-user::kea hint))
+                                  (is = count (length (tuatara.defaults::lisp-definitions 'cl-user::kea)))
+                                  (- (thread-cpu-time) start))))))))
+    (seconds 100)
+    (let ((few (max 1 (seconds 1000))) (many (seconds 4000)))
+      (true (< many (* 8 few)) "~:d for 4,000 methods against ~:d for 1,000 (internal time units)" many few))))
+
+;; What compiling rules in the background found wrong is said by the tick, not only when rules are next asked for.
+(define-test (modes rule-faults-said-by-the-tick)
+  (let ((tuatara.buffer:*buffers* '()))
+    (sb-concurrency:enqueue "made-up fault" tuatara.defaults::*rules-unsaid*)
+    (tuatara.defaults::syntax-refresh-tick nil)
+    (true (sb-concurrency:queue-empty-p tuatara.defaults::*rules-unsaid*))))
+
+;; The cursor's field of a long record is counted on from the last one counted, and afresh after a change.
+(define-test (modes csv-field-counted-on)
+  (with-test-buffer (buffer "*kea.csv*" :text (format nil "a,\"b,c\",d,e~%"))
+    (tuatara.modes:set-major-mode buffer 'tuatara.defaults::csv-mode)
+    (flet ((field (at) (tuatara.defaults::csv-field-at buffer at)))
+      (is equal '(0 1 1 2 3) (mapcar #'field '(0 2 5 8 10)))
+      (is equal '(1 0 3) (mapcar #'field '(5 1 10)))
+      ;; the comma before the place last counted to made a letter: that place is in the field before
+      (is = 3 (field 10))
+      (tuatara.buffer:buffer-replace buffer 9 10 "x")
+      (is = 2 (field 10)))))
+
+;; Forms of the editor's own that take a body are indented as such.
+(define-test (modes reporting-forms-indented-as-a-body)
+  (dolist (name '("ignoring-errors-reported" "reporting-errors"))
+    (let ((rope (tuatara.text:octets->rope (tuatara.text:string-octets (format nil "(~a (\"x\")~%(kea))" name)))))
+      (is equal '(2) (mapcar #'cdr (tuatara.defaults::lisp-indent-lines rope (1- (tuatara.text:rope-octet-length rope))
+                                                                        (1- (tuatara.text:rope-octet-length rope))))))))
+
+;; The register list shows no text kept from an encrypted buffer.
+(define-test (modes register-list-hides-secret-text)
+  (with-test-buffer (buffer "*kea*" :text "")
+    (flet ((shown (kind value sources)
+             (tuatara.defaults::register-contents-words (tuatara.defaults::make-register kind value sources))))
+      (true (search "made-up" (shown :text "the made-up secret" '())))
+      (is string= "(18 characters)" (shown :text "the made-up secret" (list buffer)))
+      ;; a rectangle's first row
+      (is string= "2 rows: made-up" (shown :block '("made-up" "secret") '()))
+      (is string= "2 rows" (shown :block '("made-up" "secret") (list buffer))))))
+
+;; A delimiter is looked for in the part of a narrowed buffer shown, as other searches for a character are.
+(define-test (modes delimiter-found-in-the-part-shown)
+  (with-test-buffer (buffer "*narrowed*" :text "(a b) c")
+    (is = 4 (tuatara.defaults::find-char buffer 1 #\) :forward))
+    (is = 0 (tuatara.defaults::find-char buffer 3 #\( :backward))
+    (tuatara.buffer:narrow-buffer buffer 1 3)
+    (false (tuatara.defaults::find-char buffer 1 #\) :forward))
+    (false (tuatara.defaults::find-char buffer 3 #\( :backward)))
+  ;; the pairs whose halves differ too, those of one octet and the others
+  (loop for (text open close) in '(("(a b) c" #\( #\)) ("“a b” c" #\“ #\”))
+        for from = (tuatara.text:string-octet-length (string open))
+        do (with-test-buffer (buffer "*narrowed*" :text text)
+             (flet ((halves ()
+                      (list (tuatara.defaults::scan-pair-backward buffer (+ from 1) open close)
+                            (tuatara.defaults::scan-pair-forward buffer (+ from 1) open close))))
+               (is equal (list 0 (+ from 3 from)) (halves) "~a" text)
+               (tuatara.buffer:narrow-buffer buffer from (+ from 3))
+               (is equal '(nil nil) (halves) "~a narrowed" text)))))
+
+;; M-x mark-end-of-sentence with the region active moves the mark on, as mark-word does.
+(define-test (modes sentence-mark-moved-on-with-a-region)
+  (let ((tuatara.defaults::*modal-editing* nil))
+    (multiple-value-bind (f editor)
+        (run-keys-in-turns (list "M-x m a r k - e n d - o f - s e n t e n c e RET") :text "One.  Two.  Three." :mark 6)
+      (declare (ignore f))
+      (is = 10 (tuatara.buffer:buffer-mark (session-buffer editor))))))
+
+;; A column of paths is cut in the middle, so that two that differ in their ends do not look alike.
+(define-test (modes column-cut-in-the-middle)
+  (flet ((cell (text elide)
+           (tuatara.defaults::list-table-column-text (list "Name" :width 12 :elide elide) text)))
+    (is string= "~/projects/alpha" (cell "~/projects/alpha" nil))
+    (is string= "~/project..." (cell "~/projects/alpha" t))
+    (is string= "~/p...s/beta" (cell "~/projects/beta" :middle))
+    (is string= "~/short     " (cell "~/short" :middle))))
+
+;; A block pasted over a selection of whole lines ends that selection: the mark set active again selects no lines.
+(define-modal-test (modes block-over-lines-ends-the-line-selection)
+  (multiple-value-bind (f editor)
+      (run-keys-in-turns (list (lambda () (tuatara.defaults::kill-in-parts '("ab" "hi") :shape :block
+                                                                                          :kill (format nil "ab~%hi")))
+                               "j V p")
+                         :text (format nil "one~%two~%six~%"))
+    (declare (ignore f))
+    (let ((buffer (session-buffer editor)))
+      (is string= (format nil "one~%absix~%hi") (tuatara.buffer:buffer-string buffer))
+      (false (tuatara.buffer:buffer-mark-active-p buffer))
+      (false (tuatara.defaults::line-selection-anchor buffer)))))

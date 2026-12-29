@@ -159,7 +159,7 @@ frames share one source of events; NIL for the frame being worked in."
   (column nil :read-only t :documentation "The column of the cell a :drop EVENT happened on.")
   (row nil :read-only t :documentation "The row of the cell a :drop EVENT happened on.")
   (text nil :type (or null string) :read-only t :documentation "The text of a :paste EVENT.")
-  (frame nil :read-only t :documentation "The frame EVENT happened in, or NIL for the frame being worked in."))
+  (frame nil :documentation "The frame EVENT happened in, or NIL for the frame being worked in."))
 
 (setf (documentation 'make-event 'function) "Return an EVENT of KIND with the given KEY, WIDTH,
 HEIGHT, FILES, COLUMN, ROW, TEXT and FRAME.")
@@ -438,14 +438,22 @@ cannot be read. Must not hang, as FRONTEND-CLIPBOARD. The default has none.")
 (define-record (clipboard-kept (:constructor make-clipboard-kept ()) (:copier nil))
   "The clipboard's text kept up to date in the background by a frontend told
 each time the clipboard changes, so that a paste need not ask the program
-owning the clipboard: TEXT as last read, KNOWN once a read has come in, READS
-the reads of a change under way, ENDED once it is kept no more. LOCK guards
-them; WAKE is signalled when they change. A frontend fills it
-\(CLIPBOARD-READ-BEGUN, CLIPBOARD-READ-DONE, CLIPBOARD-KEPT-END); a paste
-reads it with TUATARA.COMMAND:WAIT-FOR-CLIPBOARD-TEXT."
+owning the clipboard: TEXT as last read or written, KNOWN once there was
+either, READS the reads of a change under way, WRITING the text being written
+while no read has brought it or another new text, STALE how many of the reads
+under way may bring the text from before the one written, ENDED once it is
+kept no more. LOCK guards them; WAKE is signalled when they change. A frontend
+fills it (CLIPBOARD-READ-BEGUN, CLIPBOARD-READ-DONE, CLIPBOARD-KEPT-END, and
+for a text it writes itself CLIPBOARD-WRITE-BEGUN and CLIPBOARD-WRITE-DONE); a
+paste reads it with TUATARA.COMMAND:WAIT-FOR-CLIPBOARD-TEXT."
   (text nil :documentation "The clipboard's text as last read, or NIL when it held none or could not be read.")
-  (known nil :documentation "True once a read of the clipboard has come in.")
+  (known nil :documentation "True once the clipboard was read or written.")
   (reads 0 :type fixnum :documentation "How many reads of the changed clipboard are under way.")
+  (writing nil
+           :documentation "The text being written to the clipboard while no read has brought it or another new text,
+else NIL.")
+  (stale 0 :type fixnum
+           :documentation "How many of the reads under way may bring the text from before the one written last.")
   (ended nil :documentation "True once the clipboard is kept up to date no more.")
   (lock (sb-thread:make-mutex :name "clipboard kept") :documentation "The mutex guarding the clipboard kept.")
   (wake (sb-thread:make-semaphore :name "clipboard kept")
@@ -459,12 +467,42 @@ begun: a paste meanwhile waits for it."
 
 (defun clipboard-read-done (kept text)
   "Keep TEXT, the clipboard's text just read (NIL for none), in KEPT
-\(CLIPBOARD-KEPT), one read fewer under way, and wake a paste waiting."
+\(CLIPBOARD-KEPT), one read fewer under way, and wake a paste waiting. The
+text of a read begun before a text was written there is not kept
+\(CLIPBOARD-WRITE-DONE)."
   (sb-thread:with-mutex ((clipboard-kept-lock kept))
-    (setf (clipboard-kept-text kept) text
-          (clipboard-kept-known kept) t
-          (clipboard-kept-reads kept) (max 0 (1- (clipboard-kept-reads kept)))))
+    (setf (clipboard-kept-reads kept) (max 0 (1- (clipboard-kept-reads kept))))
+    (cond ((plusp (clipboard-kept-stale kept)) (decf (clipboard-kept-stale kept)))
+          (t
+           ;; the text being written read back, or a change that may have come after it, whose text then stays
+           (when (or (equal text (clipboard-kept-writing kept)) (not (equal text (clipboard-kept-text kept))))
+             (setf (clipboard-kept-writing kept) nil))
+           (setf (clipboard-kept-text kept) text
+                 (clipboard-kept-known kept) t))))
   (sb-thread:signal-semaphore (clipboard-kept-wake kept)))
+
+(defun clipboard-write-begun (kept text)
+  "Note in KEPT (CLIPBOARD-KEPT) that TEXT is about to be written to the
+clipboard here; CLIPBOARD-WRITE-DONE is told once it is."
+  (sb-thread:with-mutex ((clipboard-kept-lock kept))
+    (setf (clipboard-kept-writing kept) text)))
+
+(defun clipboard-write-done (kept written)
+  "Note in KEPT (CLIPBOARD-KEPT) that the writing begun with
+CLIPBOARD-WRITE-BEGUN is over, WRITTEN true when the clipboard has the text:
+it is then the text kept until the next change is read, and what the reads
+now under way bring, which may be the text from before, is let go, as another
+read follows for the change the writing made. When a read brought the text
+already, or a text not kept before, what is kept since may be the newer and
+stays. One case is missed: the very text the clipboard had before, copied
+again in another program and read while ours was being written, cannot be told
+from the text of before; ours is then kept until the next change."
+  (sb-thread:with-mutex ((clipboard-kept-lock kept))
+    (let ((text (shiftf (clipboard-kept-writing kept) nil)))
+      (when (and written text)
+        (setf (clipboard-kept-text kept) text
+              (clipboard-kept-known kept) t
+              (clipboard-kept-stale kept) (clipboard-kept-reads kept))))))
 
 (defun clipboard-kept-end (kept)
   "Note in KEPT (CLIPBOARD-KEPT) that the clipboard is kept up to date no
@@ -472,6 +510,21 @@ more, and wake a paste waiting: the clipboard is then read when pasted."
   (sb-thread:with-mutex ((clipboard-kept-lock kept))
     (setf (clipboard-kept-ended kept) t))
   (sb-thread:signal-semaphore (clipboard-kept-wake kept)))
+
+(defun clipboard-kept-settled-p (kept)
+  "True when no read of a changed clipboard is under way for KEPT
+\(CLIPBOARD-KEPT), those whose text is not to be kept left out, or it is kept
+no more: CLIPBOARD-KEPT-WAKE is signalled when that may have come about."
+  (sb-thread:with-mutex ((clipboard-kept-lock kept))
+    (or (<= (clipboard-kept-reads kept) (clipboard-kept-stale kept)) (clipboard-kept-ended kept))))
+
+(defun clipboard-kept-value (kept)
+  "The clipboard's text as KEPT (CLIPBOARD-KEPT) last had it, and true; NIL
+and NIL when it keeps nothing: nothing read yet, or kept no more."
+  (sb-thread:with-mutex ((clipboard-kept-lock kept))
+    (if (and (clipboard-kept-known kept) (not (clipboard-kept-ended kept)))
+        (values (clipboard-kept-text kept) t)
+        (values nil nil))))
 
 (defgeneric frontend-font-steps (frontend)
   (:documentation "How many steps FRONTEND's font is scaled from the size it
@@ -532,8 +585,10 @@ cells changes because of them reports a resize. The default does nothing.")
 
 (defgeneric frontend-desktop-style (frontend)
   (:documentation "The desktop's style as FRONTEND knows it, :dark or :light, and
-NIL when it does not know it, as a terminal does not. The frontend wakes the
-editor (FRONTEND-WAKE) when the desktop switches. The default answers NIL.")
+NIL when it does not know it, as a terminal does not; as a second value, what
+\\[self-check] says of how it knows it or why it does not, or NIL to say
+nothing. The frontend wakes the editor (FRONTEND-WAKE) when the desktop
+switches. The default answers NIL.")
   (:method (frontend) (declare (ignore frontend)) nil))
 
 (defgeneric frontend-toggle-state (frontend state)

@@ -206,7 +206,7 @@ are rewritten at once."
                    (buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "count") :text text))
                    (rope (tuatara.buffer:buffer-text buffer))
                    (filter (tuatara.defaults::make-search-filter pattern)))
-              (when crlf (setf (tuatara.buffer:buffer-local buffer :line-ending) :crlf))
+              (when crlf (setf (tuatara.buffer:buffer-line-ending buffer) :crlf))
               (unwind-protect
                    ;; a pattern no filter can use is counted by none
                    (is eql
@@ -217,7 +217,7 @@ are rewritten at once."
                 (tuatara.buffer:kill-buffer buffer))))))))
   (let ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "count")
                                             :text (format nil "foo~c~%bar~c~%foo~c~%" #\Return #\Return #\Return))))
-    (setf (tuatara.buffer:buffer-local buffer :line-ending) :crlf)
+    (setf (tuatara.buffer:buffer-line-ending buffer) :crlf)
     (unwind-protect (is = 2
                         (tuatara.defaults::stretch-count buffer
                                                          (list (cons 0 15))
@@ -538,7 +538,7 @@ are rewritten at once."
                  (tuatara.defaults::*sort-piece* 16))
              (session-text (nth-value 1 (run-keys (list (lambda ()
                                                           (when crlf
-                                                            (setf (tuatara.buffer:buffer-local (tuatara.buffer:find-buffer "*scratch*") :line-ending) :crlf)))
+                                                            (setf (tuatara.buffer:buffer-line-ending (tuatara.buffer:find-buffer "*scratch*")) :crlf)))
                                                         (format nil "C-x h ~a" keys))
                                                   :text text :width 100)))))
          (lines (separator &rest lines) (format nil (concatenate 'string "~{~a~^" separator "~}") lines)))

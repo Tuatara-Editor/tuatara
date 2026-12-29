@@ -46,13 +46,18 @@ its @EXEC@ replaced by EXEC."
 
 (defun desktop-entry-valid-p (path)
   "True when desktop-file-validate finds nothing wrong in the entry at PATH,
-or is not installed here; what it says as a second value."
+or is not installed here; what it says as a second value. Its hint that a program
+of two main categories may stand in the menu twice is left out: that is meant."
   (if (tuatara.io:find-program "desktop-file-validate")
       (multiple-value-bind (out error code)
           (uiop:run-program (list "desktop-file-validate" path) :output :string :error-output :output
                                                                 :ignore-error-status t)
         (declare (ignore error))
-        (values (and (zerop code) (zerop (length (string-trim '(#\Newline #\Space) out)))) out))
+        (let ((said (remove-if (lambda (line)
+                                 (or (string= line "")
+                                     (and (search ": hint: " line) (search "more than one main category" line))))
+                               (uiop:split-string out :separator '(#\Newline)))))
+          (values (and (zerop code) (null said)) (format nil "~{~a~^~%~}" said))))
       (values t "")))
 
 (define-test (tools application-entries-written)
@@ -66,7 +71,9 @@ or is not installed here; what it says as a second value."
           paths)
       (dolist (path paths)
         (multiple-value-bind (valid said) (desktop-entry-valid-p path)
-          (true valid "~a: ~a" path said)))
+          (true valid "~a: ~a" path said))
+        ;; under Utilities and under Development in the desktop's menu
+        (true (search (format nil "~%Categories=Utility;Development;TextEditor;IDE;~%") (file-text path)) "~a" path))
       (let ((client (file-text (second paths))))
         (true (search (format nil "~%Name=Tuatara (client)~%") client))
         (true (search (format nil "~%Exec=\"/opt/tuatara 1/tuatara\" --gui --client --fallback %F~%") client)))
@@ -594,6 +601,9 @@ names_this_machine \"$1\" 2>/dev/null && echo yes || echo no" (tools-script "ins
                                                         file)))))
         (false (names-p "sources in /tmp/tuatara-release-build.Kp3x9Q/src/"))
         (true (names-p (format nil "x~cy /home/annt/Projects/tuatara/src/core.lisp" (code-char 0))))
+        ;; as the program keeps text not of its base characters: 32 bits to each
+        (true (names-p (format nil "x~{~a~}" (loop for c across "/home/annt/src/"
+                                                   collect (format nil "~c~3@{~c~:*~}" c (code-char 0))))))
         (true (names-p "built by annt"))))))
 
 (define-test (tools release-carries-the-last-commit)
@@ -2009,6 +2019,24 @@ print(harness.count_text(sys.argv[2], b'a'))"
         (false (probe-file (concatenate 'string file ".part")))
         (is string= "abc" (uiop:read-file-string file))))))
 
+(define-test (tools tree-sitter-program-is-the-one-checked)
+  ;; the program is unpacked from the archive checked each time, one changed since put right; an archive that is not
+  ;; the one expected is fetched again, and when what comes is not it either the program is left as it was
+  (with-test-directory (directory)
+    (let ((out (bash-output "cd \"$1\" && . \"$2\"
+https_curl() { while [ $# -gt 1 ]; do [ \"$1\" = -o ] && to=\"$2\"; shift; done; echo asked; cp \"$sent\" \"$to\"; }
+echo 'echo first' | gzip -n > good.gz; echo 'echo other' | gzip -n > bad.gz
+sum=$(sha256sum < good.gz | cut -c1-64)
+sent=good.gz; checked_cli https://example.org/cli.gz $sum ./cli && ./cli
+[ \"$(cat cli.sha256)\" = $sum ] && echo stamped
+echo 'echo changed' > cli; checked_cli https://example.org/cli.gz $sum ./cli && ./cli
+cp bad.gz cli.gz; checked_cli https://example.org/cli.gz $sum ./cli && ./cli
+cp bad.gz cli.gz; sent=bad.gz; checked_cli https://example.org/cli.gz $sum ./cli 2>/dev/null || echo refused
+./cli; ls cli.gz.part cli.new 2>/dev/null || echo nothing left"
+                            (uiop:native-namestring directory) (tools-script "grammar-build.sh"))))
+      (is equal '("asked" "first" "stamped" "first" "asked" "first" "asked" "refused" "first" "nothing left")
+          (uiop:split-string (string-right-trim '(#\Newline) out) :separator '(#\Newline))))))
+
 (define-test (tools release-sources-named-for-this-machine)
   ;; the second file of a release, the sources, is looked through for this machine's names as the first is,
   ;; but for the archives of pinned commits, the same on every machine: a path their authors wrote (a CI
@@ -2368,8 +2396,8 @@ echo \"$zig_url\"" (string-right-trim "/" (uiop:native-namestring directory)) (t
       (uiop:run-program
        (list "env" (format nil "RECORD=~a" record) "GITHUB_TOKEN=s3cret"
              "/usr/bin/bash" "-c"
-             "text=\"$(sed -n '/^https_curl() {/,/^}/p;/^github_api() {/,/^}/p' \"$1\")\"; PATH=$2; eval \"$text\"
-              github_api repos/a/b"
+             "text=\"$(sed -n '/^https_curl() {/,/^}/p;/^github_api() {/,/^}/p;/^github_curl() {/,/^}/p' \"$1\")\"
+              PATH=$2; eval \"$text\"; github_api repos/a/b"
              "_" (tools-script "fetch.sh") bin)
        :output :string :ignore-error-status t)
       (let ((argv (uiop:read-file-string (concatenate 'string record ".argv")))
@@ -2377,6 +2405,12 @@ echo \"$zig_url\"" (string-right-trim "/" (uiop:native-namestring directory)) (t
         (false (search "s3cret" argv))
         (true (search "s3cret" stdin))
         (true (search "--proto" argv))))))
+
+(define-test (tools github-answering-nothing-is-one-status)
+  ;; whatever curl ends with when GitHub does not answer, github_api ends with 1, as its callers are told
+  (is string= "1" (string-trim '(#\Newline)
+                               (bash-output (format nil ". '~a'; gh() { return 4; }; https_curl() { return 22; }
+github_api repos/a/b; echo $?" (tools-script "fetch.sh"))))))
 
 (define-test (tools desktop-installer-builds-before-copying)
   ;; the completion is copied after the entries are made, which build the program that writes it, and said only

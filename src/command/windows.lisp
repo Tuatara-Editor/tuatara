@@ -17,7 +17,7 @@
   "The windows showing BUFFER in every frame of EDITOR (FRAMES-WINDOWS), those
 of the frame worked in first, each frame's from the top left: the windows
 whose point and start keep their place as BUFFER changes."
-  (remove buffer (frames-windows editor) :key #'tuatara.display:window-buffer :test-not #'eq))
+  (remove-if-not (lambda (window) (eq (tuatara.display:window-buffer window) buffer)) (frames-windows editor)))
 
 (defun buffer-window (buffer &optional (editor *editor*))
   "The first window of the frame EDITOR works in, from the top left, showing
@@ -394,11 +394,12 @@ with a space; a new one (NEW-BUFFER) when there is none."
   "The buffer to show in WINDOW instead of its own: the one it showed before,
 else the one used last (BUFFER-USED-LAST), one no window shows first; never
 EXCEPT, the buffer being killed. In a client of an editor running in the
-background, only one of the client's own (CLIENT-OWN-BUFFER-P). A new one
-\(NEW-BUFFER) when there is none."
+background, only one of the client's own that was shown to it
+\(CLIENT-SHOWN-BUFFER-P). A new one (NEW-BUFFER) when there is none."
   (let ((own (tuatara.display:window-buffer window))
         (client (current-client)))
-    (flet ((usable (b) (and (not (eq b own)) (not (eq b except)) (client-own-buffer-p client b))))
+    (flet ((usable (b) (and (not (eq b own)) (not (eq b except))
+                          (or (client-sees-all-p client) (client-shown-buffer-p client b)))))
       (or (find-if (lambda (b) (and (usable b) (live-buffer-p b)))
                    (mapcar #'first (tuatara.display:window-history window)))
           (buffer-used-last #'usable)
@@ -531,6 +532,8 @@ been killed is not shown: that is an error."
       (when (and window rule (buffer-place-select rule))
         (select-window window editor))
       (when window
+        ;; asked for now, where a list's cursor may have shown it already
+        (setf (tuatara.display:window-previewing window) nil)
         (case at
           (:start (setf (tuatara.display:window-point window) 0
                         (tuatara.display:window-start window) 0))
@@ -557,6 +560,7 @@ NIL when there is no room for a new one."
                                (new-window-for buffer place (make-buffer-place '() place size nil nil))
                              (when new (setf (tuatara.display:window-quit-restore window) :delete))
                              window)))))
+      (when window (setf (tuatara.display:window-previewing window) nil))
       (fit-windows editor)
       window)))
 

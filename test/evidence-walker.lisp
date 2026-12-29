@@ -555,11 +555,21 @@ TRIED-P is true of are tried in it. OPTIONS are those of MAKE-PLACE."
   (let ((*answer* "HEAD~1"))
     (call "GIT-REBASE-INTERACTIVE")
     (wait-for-text "pick")))
-(define-place :cursors ((named "CURSOR" "SPLIT-WRAP") :fresh t)
+(defun put-cursors ()
+  "Open the notes to be changed, with a change made and a cursor on each of two lines."
   (open-to-change "kept/notes.org")
   (type-in (format nil "x~%"))
   (go-to "text of")
   (call "ADD-CURSOR-BELOW"))
+
+(define-place :cursors ((named "CURSOR" "SPLIT-WRAP") :fresh t) (put-cursors))
+;; a mark run at the cursors, two steps made and one taken back: there is a step to go to both ways
+(define-place :cursors-run ((named "CURSORS-RUN") :fresh t)
+  (put-cursors)
+  (call "CURSORS-RUN-TOGGLE")
+  (loop repeat 2
+        do (tuatara.defaults::run-at-cursors (tuatara.defaults::live-cursors) 'tuatara.defaults::select-word nil))
+  (call "CURSORS-RUN-STEP-BACK"))
 (define-place :windows ((named "WINDOW" "FRAME"))
   (visit "kept/a.txt")
   (call "SPLIT-WINDOW-BELOW")
@@ -595,6 +605,11 @@ TRIED-P is true of are tried in it. OPTIONS are those of MAKE-PLACE."
   (call "SEARCH-RESULTS-EDIT")
   (go-to "as found")
   (type-in "not " (tuatara.buffer:buffer-point (here))))
+(define-place :sums-report ((named "SUMS-REPORT"))
+  (list-files "kept/" :line "a.txt")
+  (call "SHA256-SUM")
+  (wait-for-work)
+  (tuatara.command:show-buffer (tuatara.buffer:find-buffer "*Files summed: a.txt*")))
 (define-place :trash (#'made-for-here-p)
   ;; a thing whose place in the trash's own words is in the evidence
   (tuatara.io:trash-path (put "work/thrown.txt" "thrown"))

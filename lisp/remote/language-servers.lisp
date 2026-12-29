@@ -320,7 +320,7 @@ file; refused, saying it is left alone, when it is anything else: what was
 not brought is not ours."
   (let ((attributes (remote-attributes host path :follow nil)))
     (when attributes
-      (unless (eq :file (remote-kind attributes))
+      (unless (eq :regular (remote-kind attributes))
         (refuse "~a is not a plain file on ~a: it is left alone" name host))
       (multiple-value-bind (sum why) (server-sum host path)
         (unless sum (refuse "~a on ~a could not be checked, so it is left alone: ~a" name host why))

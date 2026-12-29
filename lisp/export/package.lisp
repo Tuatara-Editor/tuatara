@@ -1,6 +1,11 @@
 ;;;; lisp/export/package.lisp --- Package definition for tuatara.export.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 
+;; Making a PDF, its programs, jobs and what LaTeX says, uses much of the
+;; defaults and gives back the few names exported here. It keeps a package of
+;; its own so that the rest is not leant on from there: the names imported say
+;; what the export uses, and its own, some three hundred, are free to change.
+
 ;; UIOP's define-package, as the names taken from the defaults may be defined
 ;; in files loaded after this one: each is made in TUATARA.DEFAULTS here, the
 ;; symbol that file then defines
@@ -17,12 +22,13 @@
                 #:docx-templates-directory #:odt-templates-directory #:odt-import #:drop-selection
                 #:end-safe-visit-words #:entry-lines #:entry-list-keys
                 #:entry-place #:entry-places #:evidence-refusal #:export-directory-p #:export-language
+                #:export-language-fact
                 #:read-here-reason #:untrusted-path-p
                 #:*export-languages* #:export-trusted-path-p #:file-kind #:file-sha256 #:find-pdf-decoder
                 #:forget-old-copies #:forget-pictures-past #:formatted-template-text #:formula #:formula-inline
                 #:formula-key #:formula-preamble #:formula-text #:*inline-picture-uses*
                 #:keeping-list-selected #:kept-pictures-logged #:*latex-blank-line* #:latex-import #:latex-mode
-                #:*latex-org-accents* #:latex-templates-directory
+                #:latex-character-at #:latex-templates-directory
                 #:logos-directories #:map-org-hiding-calls #:mark-stopped #:mouse-key-cell #:mouse-select-word
                 #:new-empty-buffer
                 #:note-templates-directory #:octets-sha256 #:office-file-format #:open-externally-file
@@ -53,7 +59,7 @@
                 #:show-buffer-position #:show-file-line #:shown-file #:special-mode #:stopped-for-p #:*synctex-largest*
                 #:synctex-line
                 #:synctex-octets #:synctex-path #:synctex-place #:take-in-soon #:text-digest-name #:title-slug
-                #:use-places #:visit-entry #:with-org-note-keywords
+                #:undone-said #:use-places #:visit-entry #:with-org-note-keywords
                 #:buffer-remote-name #:call-with-work-held #:remote-name-p #:new-private-directory
                 #:delete-private-directory #:read-directory-path #:remote-send-file)
   (:documentation "Org notes and LaTeX files made into PDFs, Word documents and web pages in the

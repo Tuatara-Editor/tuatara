@@ -296,70 +296,6 @@ language server has just begun."
              (when (eq (svref view 0) buffer) (setf (svref view 0) nil)))
            *window-views*))
 
-(defun rectangle-live-p (buffer)
-  "True while BUFFER's selection is a rectangle: the block of columns between
-point and the mark on each line from one to the other."
-  (and (tuatara.buffer:buffer-local buffer :rectangle) (tuatara.buffer:buffer-mark-active-p buffer)))
-
-(defun end-rectangle (buffer)
-  "Make BUFFER's selection, if it has one, plain again."
-  (setf (tuatara.buffer:buffer-local buffer :rectangle) nil
-        (tuatara.buffer:buffer-local buffer :rectangle-point) nil))
-
-(defun rectangle-point-column (buffer)
-  "The column on the screen of the corner of BUFFER's rectangle at point:
-point's own, or one further right when a motion took the corner past the end
-of a short line. With no rectangle, point's column on the screen."
-  (let* ((p (tuatara.buffer:buffer-point buffer))
-         (column (tuatara.display:buffer-screen-column buffer p))
-         (kept (tuatara.buffer:buffer-local buffer :rectangle-point)))
-    (if (and kept (rectangle-live-p buffer) (= (car kept) p) (> (cdr kept) column))
-        (cdr kept)
-        column)))
-
-(defun keep-rectangle-column (buffer column)
-  "While BUFFER's selection is a rectangle, stand its corner at point in
-COLUMN, past the end of point's line when that is shorter."
-  (when (rectangle-live-p buffer)
-    (setf (tuatara.buffer:buffer-local buffer :rectangle-point)
-          (cons (tuatara.buffer:buffer-point buffer) column))))
-
-(defun rectangle-rows (buffer point mark &key (from 0) (to most-positive-fixnum)
-                                             (point-column (tuatara.display:buffer-screen-column buffer point)))
-  "The rows of the rectangle with corners POINT and MARK in BUFFER, top
-first, each (START END START-COLUMN END-COLUMN). START and END are the byte
-span of its columns on the screen on that line, cut short where the line is, a
-tab across an edge in it. START-COLUMN and END-COLUMN are the columns that span
-starts and ends at (outside the rectangle's where a tab crosses its edge,
-inside where a wide character does). Only the rows of lines between FROM and
-TO. POINT-COLUMN is the column of the corner at POINT, when that is past the
-end of its line. The text is read once (TUATARA.TEXT:MAP-LINE-SLICES)."
-  (let ((low (min point mark)) (high (max point mark)))
-    (when (and (<= from high) (>= to low))
-      (let* ((c1 point-column)
-             (c2 (tuatara.display:buffer-screen-column buffer mark))
-             (left (min c1 c2)) (right (max c1 c2))
-             (top (tuatara.buffer:buffer-line-start buffer (max low from)))
-             (bottom (tuatara.buffer:buffer-line-start buffer (min high to)))
-             (rows '()))
-        (apply #'tuatara.text:map-line-slices (lambda (line start end start-column end-column line-end)
-                                                (declare (ignore line line-end))
-                                                (push (list start end start-column end-column) rows))
-               (tuatara.buffer:buffer-text buffer) top (1+ bottom) left right
-               (tuatara.display:buffer-slice-keys buffer))
-        (nreverse rows)))))
-
-(defun rectangle-columns (buffer)
-  "Two values: the left and right columns on the screen of BUFFER's rectangle."
-  (let ((a (rectangle-point-column buffer))
-        (b (tuatara.display:buffer-screen-column buffer (tuatara.buffer:buffer-mark buffer))))
-    (values (min a b) (max a b))))
-
-(defun region-rectangle-rows (buffer &key (from 0) (to most-positive-fixnum))
-  "The rows of BUFFER's rectangle, as RECTANGLE-ROWS gives them."
-  (rectangle-rows buffer (tuatara.buffer:buffer-point buffer) (tuatara.buffer:buffer-mark buffer)
-                  :from from :to to :point-column (rectangle-point-column buffer)))
-
 (defun window-syntax (editor window rows)
   "The ranges the text in ROWS of WINDOW is coloured in by its syntax, as lists
 of (START END FACE) painted in turn: those of each of
@@ -532,7 +468,10 @@ differs from the last time for WINDOW."
            (frame (editor-frame editor))
            (file (tuatara.buffer:buffer-file buffer))
            (given (buffer-given-directory buffer))
-           (inputs (list buffer (tuatara.display:window-width window) *mode-line-name-limit*
+           ;; first what MODE-LINE-TEXT finds from WINDOW, the directory shown made of the first three
+           ;; (BUFFER-DIRECTORY-NAME), then what it is given
+           (inputs (list file given (and (not file) (not given) (shown-default-directory))
+                         buffer (tuatara.display:window-width window) *mode-line-name-limit*
                          (call-all *mode-line-lead-functions* buffer) (call-all *mode-line-name-functions* buffer)
                          (call-all *mode-line-functions* buffer)
                          (modified-indicator buffer) (and (frame-taking-turns-p editor frame) (frame-name frame))
@@ -544,25 +483,23 @@ differs from the last time for WINDOW."
                          (let ((column (tuatara.buffer:buffer-column buffer point
                                                                      :most tuatara.display:*screen-column-reach*)))
                            (and column (tuatara.runtime:user-count-number column :column)))
-                         (buffer-mode-name buffer) (tuatara.buffer:buffer-name buffer) file given
-                         (and (not file) (not given) (shown-default-directory))))
+                         (buffer-mode-name buffer) (tuatara.buffer:buffer-name buffer)))
            (kept (gethash window *mode-lines-kept*)))
       (if (and kept (equal inputs (first kept)))
           (values (second kept) (third kept))
-          (multiple-value-bind (text spans) (apply #'mode-line-text window (cddr inputs))
+          (multiple-value-bind (text spans) (apply #'mode-line-text window (nthcdr 5 inputs))
             (setf (gethash window *mode-lines-kept*) (list inputs text spans))
             (values text spans))))))
 
-(defun mode-line-text (window name-limit leads names extras indicator frame-name line column mode-name buffer-name file
-                       given default-directory)
+(defun mode-line-text (window name-limit leads names extras indicator frame-name line column mode-name buffer-name)
   "The text of WINDOW's mode line and its spans, as DEFAULT-MODE-LINE makes
 them from its parts: the most columns of the buffer's name (NAME-LIMIT, as
 *MODE-LINE-NAME-LIMIT*), what the lead, name and other mode line functions gave
 \(LEADS, NAMES and EXTRAS), the buffer's state INDICATOR, the FRAME-NAME
-shown or NIL, the LINE and COLUMN of point or NIL, the MODE-NAME, the
-BUFFER-NAME, and its directory from its FILE, the directory it was GIVEN, or
-the DEFAULT-DIRECTORY shown. Each part is written out as a name from
-elsewhere is (ESCAPE-CONTROLS), hiding no character."
+shown or NIL, the LINE and COLUMN of point or NIL, the MODE-NAME and the
+BUFFER-NAME, with the directory of WINDOW's buffer (BUFFER-DIRECTORY-NAME).
+Each part is written out as a name from elsewhere is (ESCAPE-CONTROLS), hiding
+no character."
   (let* ((spans '())
          (before (with-output-to-string (out)
                    (flet ((parts (results)
@@ -589,9 +526,7 @@ elsewhere is (ESCAPE-CONTROLS), hiding no character."
          (extras (loop for extra in extras
                        when (stringp extra) collect (list (escape-controls extra) nil)
                        when (consp extra) collect (list (escape-controls (first extra)) (second extra))))
-         (directory (escape-controls (cond (given (abbreviated-path given))
-                                           (file (abbreviated-path (tuatara.io:parent-path file)))
-                                           (t default-directory))))
+         (directory (escape-controls (buffer-directory-name (tuatara.display:window-buffer window))))
          (name (mode-line-name (escape-controls buffer-name)
                                (- (tuatara.display:window-width window) 1
                                   (panel-columns before) (panel-columns after)
@@ -1423,7 +1358,6 @@ now (SHOW-FRAME)."
 
 (defun paint-frame (editor)
   "Lay out EDITOR's windows and paint a frame, as REDISPLAY does."
-  ;; what fails while a secret buffer is shown is reported without its text
   (let ((tuatara.runtime:*secret-at-hand* (or tuatara.runtime:*secret-at-hand* (frame-secret-p editor))))
     ;; a frame that waited its turn, painted because something is asked in it (CALL-IN-FRAME)
     (unless (or (editor-keys-playing editor) (frame-shown-p (editor-frame editor)))
@@ -1432,6 +1366,7 @@ now (SHOW-FRAME)."
     (when (editor-keys-playing editor) (return-from paint-frame nil))
     (setf (frame-on-screen (editor-frame editor)) t)
     (preview-selection editor)
+    (join-buffers-shown editor)
     (popup-follow editor)
     (multiple-value-bind (panel minibuffer-row panel-column) (panel-rows editor)
       (let* ((frame (editor-frame editor))

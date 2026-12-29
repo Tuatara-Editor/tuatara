@@ -1,9 +1,9 @@
 ;;;; lisp/modes/lisp-xref.lisp --- Going to where a name is defined: M-. M-, C-M-, and the *xref* list.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
 ;;;;
-;;;; As Emacs's xref: M-. goes to the definition of the name at point (asking
-;;;; for one with C-u, or where there is none), and M-, comes back, C-M-, goes
-;;;; forward again, through one history for every buffer. A name defined in
+;;;; M-. goes to the definition of the name at point (asking for one with C-u,
+;;;; or where there is none), M-, comes back and C-M-, goes forward again,
+;;;; through one history for every buffer. A name defined in
 ;;;; more than one place lists its definitions in *xref*, file by file, where
 ;;;; RET goes to the one on the line, n and p show the next and the previous
 ;;;; beside the list, and q closes it. The major mode says what a name is and
@@ -152,14 +152,22 @@ definitions, as xref-find-definitions does."
                                                   (mode-name-candidates mode b)
                                                   :initial (or at-point ""))))
                      (if (symbolp chosen) (qualified-name chosen) chosen))
-                   at-point)))
-    (take-answer b (lambda (definitions)
-                     (cond ((null definitions) (message "No definitions found for: ~a" name))
-                           ((null (rest definitions)) (follow-definition (first definitions)))
-                           (t
-                            (push-xref-marker)
-                            (show-definitions name definitions))))
-                 (mode-find-definitions mode b name))))
+                   at-point))
+         (version (tuatara.buffer:buffer-version b))
+         (point (tuatara.buffer:buffer-point b))
+         (answer (mode-find-definitions mode b name)))
+    (if (and (eq b (current-buffer))
+             (eq version (tuatara.buffer:buffer-version b))
+             (eql point (tuatara.buffer:buffer-point b)))
+        (take-answer b (lambda (definitions)
+                         (cond ((null definitions) (message "No definitions found for: ~a" name))
+                               ((null (rest definitions)) (follow-definition (first definitions)))
+                               (t
+                                (push-xref-marker)
+                                (show-definitions name definitions))))
+                     answer)
+        (message "~a changed while the definition of ~a was looked for: ask again"
+                 (tuatara.buffer:buffer-name b) name))))
 
 ;;; The list of definitions: *xref*
 
@@ -220,6 +228,7 @@ there finds them again; else as the definitions of NAME."
           (tuatara.buffer:buffer-local list 'xref-window) window
           (tuatara.buffer:buffer-local list 'xref-source) source
           (tuatara.buffer:buffer-local list 'xref-again) again)
+    (tuatara.io:keep-text-as list source)
     ;; on the first definition
     (xref-list-render list name definitions 1)
     (pop-to-buffer list)))
@@ -256,45 +265,91 @@ window; the list stays."
 
 ;;; Lisp's definitions
 
-(defparameter *definition-heads*
-  '((:variable . "defvar") (:constant . "defconstant") (:function . "defun") (:macro . "defmacro")
-    (:generic-function . "defgeneric") (:method . "defmethod") (:class . "defclass") (:structure . "defstruct")
-    (:condition . "define-condition") (:type . "deftype") (:compiler-macro . "define-compiler-macro")
-    (:setf-expander . "defsetf")
-    (:symbol-macro . "define-symbol-macro")
-    (:method-combination . "define-method-combination"))
-  "The kinds of definition sb-introspect knows, and what the list of definitions calls each.")
-
 (defun definition-pattern (symbol)
   "A regular expression finding the start of a definition of SYMBOL in Lisp
 text: an open bracket, a word that defines (DEFINITION-HEAD-P), and SYMBOL's
 name, (setf name)'s too, or the name quoted ('name, as recorded keys are
-named), in any case."
+named). Case is to be ignored."
   (format nil
-          "(?i)\\((?:[^\\s():]+::?)?(?:~{~a|~}define-[a-z0-9-]+)\\s+'?(?:\\(setf\\s+)?(?:[^\\s():]+::?)?~a(?=[\\s()])"
+          "\\((?:[^\\s():]+::?)?(?:~{~a|~}define-[a-z0-9-]+)\\s+'?(?:\\(setf\\s+)?(?:[^\\s():]+::?)?~a(?=[\\s()])"
           (mapcar #'cl-ppcre:quote-meta-chars *definition-head-names*)
           (cl-ppcre:quote-meta-chars (symbol-name symbol))))
 
-(defun definitions-in-text (text symbol)
-  "The character indices in TEXT, Lisp text, where definitions of SYMBOL begin."
+(defun definitions-in-rope (rope symbol &key (start 0) (end (tuatara.text:rope-octet-length rope)) halt)
+  "The octets of ROPE, Lisp text, where definitions of SYMBOL begin, in order:
+those from START below END, read to their end past it. HALT, a function of no
+arguments, is asked now and then and gives the search up, NIL returned, when it
+answers true. Complexity: O(END - START), a piece at a time in memory."
   (let ((found '()))
-    (cl-ppcre:do-matches (start end (definition-pattern symbol) text)
-      (push start found))
+    (tuatara.syntax:map-regex-matches (lambda (from to text groups)
+                                        (declare (ignore to text groups))
+                                        (push from found)
+                                        nil)
+                                      rope (tuatara.syntax:compile-regex (definition-pattern symbol) :case-fold t)
+                                      start end :texts nil :halt halt)
     (nreverse found)))
 
-(defun top-level-form-start (buffer number)
+(defun definition-looked-for (look)
+  "What LOOK gives, a function of a HALT as LOOKED-FOR-WAITING takes it, which
+looks through a text for a definition: off the editor's thread unless it is
+quick, keys typed meanwhile kept. \\`C-g' ends it and the command with it, QUIT
+signalled."
+  (multiple-value-bind (answer stopped) (looked-for-waiting look "Looking for the definition")
+    (when stopped (give-up-waiting))
+    answer))
+
+(defparameter *definition-search-reach* (* 64 1024)
+  "The octets each side of where a definition was recorded that are looked
+through first; four times as many each time none is surely the nearest there.")
+
+(defun top-level-form-start (buffer number &key halt)
   "The octet of BUFFER where its top-level form NUMBER begins, counting from 0
-as the reader reads them; NIL when there are fewer. The text is read no
-further than that form."
+as the reader reads them; NIL when there are fewer, or once HALT, a function of
+no arguments asked now and then, answers true. The text is read no further than
+that form."
   (let ((rope (tuatara.buffer:buffer-text buffer)) (seen -1))
     (block found
-      (advance-scan (make-lisp-scan rope 0 :elements-kept nil
-                                           :on-element (lambda (start end depth)
-                                                         (declare (ignore end))
-                                                         (when (and (zerop depth) (= (incf seen) number))
-                                                           (return-from found start))))
-                    (tuatara.text:rope-octet-length rope))
+      (loop with scan = (make-lisp-scan rope 0 :elements-kept nil
+                                                :on-element (lambda (start end depth)
+                                                              (declare (ignore end))
+                                                              (when (and (zerop depth) (= (incf seen) number))
+                                                                (return-from found start))))
+            with size = (tuatara.text:rope-octet-length rope)
+            for to = (min size *definition-search-reach*) then (min size (+ to *definition-search-reach*))
+            do (advance-scan scan to)
+            until (or (= to size) (and halt (funcall halt))))
       nil)))
+
+(defun nearest-in-rope (rope symbol hint halt)
+  "The octet of ROPE where the definition of SYMBOL nearest octet HINT begins,
+or NIL when there is none, or once HALT answers true (DEFINITIONS-IN-ROPE). The
+text around HINT is looked through, more of it each time, until one is found
+that no other can be nearer than. Complexity: O(the text looked through)."
+  (loop with size = (tuatara.text:rope-octet-length rope)
+        for reach = *definition-search-reach* then (* 4 (max reach 1024))
+        for low = (tuatara.text:rope-line-start rope (max 0 (- hint reach)))
+        for high = (min size (1+ (tuatara.text:rope-line-end rope (min size (+ hint reach)))))
+        for nearest = (loop with best = nil
+                            for at in (definitions-in-rope rope symbol :start low :end high :halt halt)
+                            do (when (or (null best) (< (abs (- at hint)) (abs (- best hint)))) (setf best at))
+                            finally (return best))
+        until (funcall halt)
+        ;; one further off than an end of the part looked through may have a nearer one past it
+        when (or (and (zerop low) (= high size))
+                 (and nearest
+                      (or (zerop low) (<= (abs (- nearest hint)) (- hint low)))
+                      (or (= high size) (<= (abs (- nearest hint)) (- high hint)))))
+          return nearest))
+
+(defun nearest-definition (buffer symbol hint)
+  "The octet where the definition of SYMBOL in BUFFER nearest octet HINT begins,
+or NIL when none is found (NEAREST-IN-ROPE): looked for off the editor's thread
+unless that is quick (DEFINITION-LOOKED-FOR), and given where it is now, were
+BUFFER edited meanwhile."
+  (let* ((rope (tuatara.buffer:buffer-text buffer))
+         (version (tuatara.buffer:buffer-version buffer))
+         (found (definition-looked-for (lambda (halt) (nearest-in-rope rope symbol hint halt)))))
+    (and found (anchor-in buffer (tuatara.text:make-anchor version found)))))
 
 (defun locate-in-file (path symbol offset form-number)
   "The buffer visiting PATH and the octet where the definition of SYMBOL there
@@ -306,13 +361,10 @@ changes since do not lead astray. NIL and what to say when PATH is not there."
       (let* ((b (tuatara.io:visit-file path))
              (rope (progn (tuatara.buffer:ensure-indexed b) (tuatara.buffer:buffer-text b)))
              (hint (cond (offset (tuatara.text:char->byte rope (min offset (tuatara.text:rope-chars rope))))
-                         (form-number (top-level-form-start b form-number))
-                         (t 0)))
-             (text (tuatara.buffer:buffer-string b))
-             (starts (mapcar (lambda (i) (tuatara.text:char->byte rope i)) (definitions-in-text text symbol))))
-        (values b (if starts
-                      (reduce (lambda (a c) (if (< (abs (- c (or hint 0))) (abs (- a (or hint 0)))) c a)) starts)
-                      (or hint 0))))))
+                         (form-number (definition-looked-for
+                                       (lambda (halt) (top-level-form-start b form-number :halt halt))))
+                         (t 0))))
+        (values b (or (nearest-definition b symbol (or hint 0)) hint 0)))))
 
 (defun method-summary (symbol description)
   "How the list shows a method of SYMBOL whose qualifiers and specializers are
@@ -351,12 +403,12 @@ were evaluated from in this session."
     ;; evaluated from buffers of this session
     (dolist (b (gethash symbol *evaluated-definitions*))
       (when (live-buffer-p b)
-        (let ((text (tuatara.buffer:buffer-string b)))
-          (dolist (start (definitions-in-text text symbol))
-            (let* ((octet (tuatara.text:string-octet-length text :end start))
-                   (line (subseq text start (string-line-end text start)))
-                   ;; followed through the edits made before the list is used
-                   (anchor (tuatara.text:make-anchor (tuatara.buffer:buffer-version b) octet)))
+        (let ((rope (tuatara.buffer:buffer-text b))
+              (version (tuatara.buffer:buffer-version b)))
+          (dolist (octet (definition-looked-for (lambda (halt) (definitions-in-rope rope symbol :halt halt))))
+            (let ((line (tuatara.text:rope-string rope :start octet :end (tuatara.text:rope-line-end rope octet)))
+                  ;; followed through the edits made before the list is used
+                  (anchor (tuatara.text:make-anchor version octet)))
               (push (make-definition (string-trim " " line) (tuatara.buffer:buffer-name b)
                                      (let ((b b) (anchor anchor) (name (tuatara.buffer:buffer-name b)))
                                        (lambda ()

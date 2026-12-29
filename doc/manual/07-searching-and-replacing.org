@@ -303,12 +303,31 @@ The table of letters drawn alike is a small one, so a text can still hold
 others. Characters of a plain English keyboard are never taken for each other: a
 tab for a space, a capital O for a zero or a small l for a one is not listed.
 
-A regex works too. The dot, a set such as =[a-z]= or =[^,]=, =\S= and a count
+A regex works too. A place counts as found when one match of the search holds all
+of it that you can see. With a zero-width space inside the number of =ID 1234=,
+a search for =ID \d+= stops at =ID 12=, so the place is listed as found in part.
+A dot takes an invisible character by itself and the letter after it by itself,
+so that letter is found and not listed.
+
+The dot, a set such as =[a-z]= or =[^,]=, =\S= and a count
 such as =.{4}= go by the characters you see, so =k.wi= lists a =kiwi= with a soft
 hyphen in it. For =\d= and =[0-9]=, a letter drawn like a digit counts where a
 real digit stands in the same place: =\d{4}= lists a 2026 written with a Cyrillic
 o, but not the words of a Russian text. How many places were left out for that
-is said above the list.
+is said above the list. With a count the places follow one another, as the
+matches of the search do: =.{4}= lists fours that begin where the last one
+ended, not every four there is. A set turned round, as =[^a]=, takes a Cyrillic
+а as it is written, so that one is found and not listed. Look for the word
+itself, without a dot or a count beside it, when a disguised one must not be
+missed.
+
+=\w= takes a letter, a digit or an underscore that you see, never an invisible
+character alone. A zero-width space between an a and a b reads as =ab=, which
+=a\wb= does not match, so it is not listed. Up to 0.90.79 it was.
+
+=\b= stands where a word you see begins or ends. =\bbar= does not list =foobar=
+with a zero-width space before the =bar=, and =foo\s+\bbar= lists =foo bar= with
+one there.
 
 A few things are taken as you wrote them: a back-reference, a lookbehind, a
 negative lookahead, a named pattern such as =[[:ipv4:]]= and a property such as
@@ -316,8 +335,19 @@ negative lookahead, a named pattern such as =[[:ipv4:]]= and a property such as
 
 A match that begins or ends inside a character for two letters is listed with the
 whole of it: =ile= lists =ﬁle=. Such a character is not looked for where a set, a
-group or a repeat stands between its letters, as in =f[a-z]le=. When the text has
-any, the line above the list says how many.
+group or a repeat stands between its letters, as in =f[a-z]le=, nor where a
+lookahead begins between them, as in =f(?=i)=, nor in every place of a row of more
+than eight such letters, as =ssssssssss=. When the text has any, the line above
+the list says how many. A pattern longer than 4,000 characters is not looked
+for, nor one that is too large once all that looks like it is written out, as a
+text of some thousand characters or a repeat six deep in others may be. Either
+is said.
+
+Up to 0.90.79 look-alikes were looked for with some very repetitive patterns that
+are refused now. More ways of writing what such a pattern matches are looked for,
+so it reaches the limit sooner: =s?= can stand 11 times in a row at the most, and
+=a+= 326 times. The 4,000 characters are counted as you type them, notes in the
+pattern too. Such a pattern still works in the search itself.
 
 Some patterns take very long on a long row without a break: =[0-9]+x= on
 thousands of digits with no x after them. After two seconds the line is passed
@@ -546,6 +576,20 @@ full. A list whose entries have named parts, as a mailbox's messages have
 headers, offers those parts in place of its columns: the filter then looks at
 that part of each entry alone, and an entry without it is no match.
 
+Which columns a file offers goes by its kind, each by its name or its number:
+
+- CSV and TSV: the columns its header names, quotes taken off.
+- A log: its words, apart by spaces, with names once ~C-x / t~ makes its first
+  line a header.
+- The hosts file: address and name. The password file: user, password, uid, gid,
+  info, home and shell.
+- =.env=: name and value. A Python requirements file: name, version and markers.
+- =todo.txt=: done, priority, completed, created, text, project, context and the
+  keys of its =key:value= tags.
+- JSON Lines: its keys, =user.id= reaching a key inside another.
+
+A =.gitignore= has none, and the whole line is tried.
+
 ~C-x / H~ hides records with no pattern at all: the ones the selection takes,
 those of every cursor, the rows of a rectangle, or the record at point. With
 ~C-u~ first it keeps only those and hides the rest. The records are held by
@@ -635,10 +679,12 @@ Files that are not text are not searched: binary files, UTF-16 text (it holds
 zero bytes), pictures, archives and encrypted files, and files you may not
 read. A text that only begins with the letters such a file begins with,
 =GIF89a= or =070701=, is text and is searched. The question counts them in
-brackets, as in =[3 files not searched]=, and so does the first line of the
-list. A directory you may not read is not searched either, nor what is in it, and
-is counted the same way: =[1 directory not searched]=. The question counts what
-it skipped too, as in =[12 left out]=, and the first line
+brackets, as in =[3 files not searched whole]=, and so does the first line of
+the list. A file that could be read only in part is among them, and so is one
+with a line longer than 64 MiB, which is searched in pieces; the lines found in
+that part are listed. A directory you may not read is not searched either, nor
+what is in it, and is counted the same way: =[1 directory not searched]=. The
+question counts what it skipped too, as in =[12 left out]=, and the first line
 of the list says how many of each kind: hidden, backups, symbolic links and
 those =.gitignore= leaves out. A directory skipped counts as one. Text in
 another encoding than UTF-8, such as Latin-1, is searched as the bytes stored,

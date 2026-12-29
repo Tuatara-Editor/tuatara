@@ -73,6 +73,51 @@
                                                 "tokenModifiers" #()
                                                 "overlappingTokenSupport" :false "multilineTokenSupport" :false)))))
 
+(defun lsp-workspace-folders (server)
+  "What workspaceFolders says to SERVER, as the protocol writes it: its root
+alone, or :NULL when that may not be a workspace (LSP-WORKSPACE-P)."
+  (let ((root (lsp-server-root server)))
+    (if (lsp-server-workspace server)
+        (vector (tuatara.text:json-object "uri" (path-uri root) "name" (tuatara.io:native-file-name root)))
+        :null)))
+
+(defun lsp-server-holds-p (server path)
+  "True when the file at PATH is SERVER's to change unasked: in its project, or,
+with no workspace (LSP-WORKSPACE-P), one of the documents open in it, a note's
+blocks under the name they were given it by."
+  (if (lsp-server-workspace server)
+      (tuatara.io:really-within-p path (lsp-server-root server))
+      (some (lambda (doc) (equal (uri-path (lsp-doc-uri doc)) path)) (lsp-server-documents server))))
+
+(defun lsp-start-directory (server)
+  "The directory SERVER's program is started in: its root, or, when that is no
+workspace, a new one in memory with nothing of yours in it (OWN-DIRECTORY), as a
+server given no workspace may take the directory it runs in for one."
+  (if (lsp-server-workspace server)
+      (lsp-server-root server)
+      (setf (lsp-server-own-directory server) (new-memory-directory))))
+
+(defun forget-own-directory (server)
+  "Delete the directory SERVER, ended, was started in, when it was made for it."
+  (let ((directory (shiftf (lsp-server-own-directory server) nil)))
+    (when directory
+      (ignoring-errors-reported ("deleting the directory of ~a" (lsp-server-name server))
+        (delete-private-directory directory)))))
+
+(defun lsp-initialize-params (server)
+  "What the protocol's initialize tells SERVER: the editor, SERVER's workspace,
+none when its root may not be one (LSP-WORKSPACE-P), what the editor can do, and
+its options."
+  (let ((root (and (lsp-server-workspace server) (lsp-server-root server))))
+    (tuatara.text:json-object
+     "processId" (sb-posix:getpid)
+     "clientInfo" (tuatara.text:json-object "name" "Tuatara")
+     "rootUri" (if root (path-uri root) :null)
+     "rootPath" (if root (tuatara.io:native root) :null)
+     "workspaceFolders" (lsp-workspace-folders server)
+     "capabilities" (lsp-capabilities)
+     "initializationOptions" (or (lsp-server-options server) :omit))))
+
 (defun lsp-start (spec root language)
   "Start the server SPEC (a plist as LANGUAGE-SERVER-COMMANDS gives) for the
 project at ROOT and LANGUAGE, and ask it to begin; the server, or NIL when its
@@ -90,23 +135,18 @@ program cannot be started (said so)."
       (return-from lsp-start nil))
     (setf (lsp-server-process server)
           (handling-errors-reported ("starting ~a" (getf spec :name))
-              (tuatara.io:start-program (cons program (rest command)) :directory root
+              (tuatara.io:start-program (cons program (rest command)) :directory (lsp-start-directory server)
                                         :input :stream :output :stream :error :stream :external-format :latin-1
                                         :environment (append (getf spec :environment)
                                                              (tuatara.io:program-environment)))
-            (error (e) (message "~a could not be started: ~a" (getf spec :name) e) (return-from lsp-start nil))))
+            (error (e)
+              (forget-own-directory server)
+              (message "~a could not be started: ~a" (getf spec :name) e)
+              (return-from lsp-start nil))))
     (push server *lsp-servers*)
     (lsp-start-reading server)
     (lsp-start-writing server)
-    (lsp-request server "initialize"
-                 (tuatara.text:json-object
-                  "processId" (sb-posix:getpid)
-                  "clientInfo" (tuatara.text:json-object "name" "Tuatara")
-                  "rootUri" (path-uri root) "rootPath" (tuatara.io:native root)
-                  "workspaceFolders"
-                  (vector (tuatara.text:json-object "uri" (path-uri root) "name" (tuatara.io:native-file-name root)))
-                  "capabilities" (lsp-capabilities)
-                  "initializationOptions" (or options :omit))
+    (lsp-request server "initialize" (lsp-initialize-params server)
                  (lambda (result error)
                    (if error
                        (progn (message "~a did not start: ~a" (lsp-server-name server) (lsp-error-words error))
@@ -128,19 +168,30 @@ ready, and open the documents that waited for it."
       (lsp-open-document server doc))
     (message "~a is ready for ~a" (lsp-server-name server) (abbreviated-path (lsp-server-root server)))))
 
+(defparameter *answered-server-end-seconds* 2
+  "The seconds a language server that answered being asked to shut down has to end:
+some write their index then.")
+
+(defun shutdown-answered-p (server)
+  "True once SERVER has answered being asked to shut down (LSP-STOP)."
+  (let ((promise (lsp-server-shutdown server)))
+    (and promise (lsp-promise-done promise) (null (lsp-promise-error promise)))))
+
 (defun lsp-stop (server)
   "Close SERVER's documents, ask it to end, and end it, with the programs it
-started (TUATARA.IO:DONE-WITH-PROGRAM), if it has not a second later; what
-waited for its answers is told it stopped, and its project's directories are
-no longer watched for it."
+started (TUATARA.IO:DONE-WITH-PROGRAM), if it has not a second later, or
+*ANSWERED-SERVER-END-SECONDS* once it has answered, as it may then write what it
+keeps; what waited for its answers is told it stopped, and its project's
+directories are no longer watched for it."
   (unless (eq (lsp-server-status server) :stopped)
     (dolist (doc (copy-list (lsp-server-documents server)))
       (lsp-forget-document server doc))
     (let ((waiting (loop for then being the hash-values of (lsp-server-waiting server) collect then)))
       (clrhash (lsp-server-waiting server))
+      (break-promises server "the server stopped")
       (when (eq (lsp-server-status server) :ready)
-        ;; asked, its answer not waited for
-        (lsp-send-request server "shutdown")
+        ;; asked, its answer not waited for here
+        (setf (lsp-server-shutdown server) (lsp-promise server "shutdown" nil))
         (lsp-notify server "exit"))
       (setf (lsp-server-status server) :stopped
             *lsp-servers* (remove server *lsp-servers*))
@@ -151,9 +202,12 @@ no longer watched for it."
           (tuatara.runtime:make-guarded-thread
            (lambda ()
              (sleep 1)
-             (tuatara.io:done-with-program process))
+             (when (shutdown-answered-p server)
+               (tuatara.runtime:wait-until (lambda () (not (sb-ext:process-alive-p process)))
+                                           (- *answered-server-end-seconds* 1)))
+             (tuatara.io:done-with-program process)
+             (forget-own-directory server))
            :name "tuatara server ending")))
-      (break-promises server "the server stopped")
       (forget-file-diagnostics server)
       (dolist (then waiting)
         (call-waiting (lsp-server-name server) "telling what waited for ~a that it stopped"
@@ -179,10 +233,26 @@ open, :FAILED once the one that served it died (LSP-SERVER-ENDED), else NIL."
          :ready)
         ((tuatara.buffer:buffer-local buffer 'lsp-failed) :failed)))
 
+(defparameter *servers-end-seconds* 1/2
+  "The seconds language servers are given to end, all together, as Tuatara ends: those
+that have not answered being asked to (*ANSWERED-SERVER-END-SECONDS*).")
+
 (defun lsp-stop-all (&optional editor)
-  "End every language server (as the editor stops)."
+  "End every language server (as the editor stops). What becomes of the changes not
+saved is settled by then: the saves that waited for one are given up first
+\(FORGET-WAITING-SAVES), as its end would have them made. The servers' programs
+are waited for together, each *SERVERS-END-SECONDS* at most, or
+*ANSWERED-SERVER-END-SECONDS* once it has answered being asked to end, and then
+killed (TUATARA.IO:END-PROGRAMS-IN-TIME)."
   (declare (ignore editor))
-  (mapc #'lsp-stop *lsp-servers*))
+  (forget-waiting-saves)
+  (let ((servers (remove nil *lsp-servers* :key #'lsp-server-process)))
+    (mapc #'lsp-stop *lsp-servers*)
+    (tuatara.io:end-programs-in-time (mapcar #'lsp-server-process servers)
+                                     (lambda (process)
+                                       (if (shutdown-answered-p (find process servers :key #'lsp-server-process))
+                                           *answered-server-end-seconds*
+                                           *servers-end-seconds*)))))
 
 ;;; In step
 
@@ -216,8 +286,7 @@ else not until a server sends something or a key is typed."
          (tuatara.text:json-items params "items"))))
 
 (define-lsp-request "workspace/workspaceFolders" (server params)
-  (let ((root (lsp-server-root server)))
-    (vector (tuatara.text:json-object "uri" (path-uri root) "name" (tuatara.io:native-file-name root)))))
+  (lsp-workspace-folders server))
 
 (define-lsp-request "window/workDoneProgress/create" (server params) :null)
 

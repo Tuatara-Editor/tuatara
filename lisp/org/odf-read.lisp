@@ -316,9 +316,9 @@ characters."
 
 (defun odf-described (shape)
   "The title of SHAPE, a frame or a shape of an OpenDocument file, and the words that describe it; NIL for none."
-  (apply #'office-described (loop for name in '("svg:title" "svg:desc")
-                                  for element = (xml-child shape name)
-                                  when element collect (xml-all-text element))))
+  (office-described (loop for name in '("svg:title" "svg:desc")
+                          for element = (xml-child shape name)
+                          when element collect (xml-all-text element))))
 
 (defun odf-drawn-words (frame)
   "What FRAME, a frame or a shape of the file being read, shows besides words:
@@ -326,7 +326,7 @@ characters."
 DESCRIPTION], its name where it has no description."
   (let* ((image (xml-child frame "draw:image"))
          (object (or (xml-child frame "draw:object-ole") (xml-child frame "draw:object")))
-         (alt (or (odf-described frame) (office-described (xml-attribute frame "draw:name")))))
+         (alt (or (odf-described frame) (office-described (list (xml-attribute frame "draw:name"))))))
     (cond (image (let ((part (xml-attribute image "xlink:href")))
                    (or (office-saved-picture part) (office-picture-words part alt))))
           (object (let ((href (xml-attribute object "xlink:href")))
@@ -900,6 +900,7 @@ written."
                              (when (or (> column *sheet-most-columns*)
                                        (not (sheet-add-cell cells number column value
                                                             :hidden hidden :formula formula
+                                                            :covered (equal (xml-name cell) "table:covered-table-cell")
                                                             :comment (and (zerop i) comment))))
                                (return-from row-cells)))
                            (incf column repeat)))))))

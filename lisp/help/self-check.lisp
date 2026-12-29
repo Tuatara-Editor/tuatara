@@ -46,7 +46,8 @@ it.")
 them.")
   (drawing '()
            :documentation "For each way the window can be drawn, (RENDERER . FIGURES) as
-TUATARA.FRONTEND:FRONTEND-MEASURE-DRAWING gives them.")
+TUATARA.FRONTEND:FRONTEND-MEASURE-DRAWING gives them; :FAR for a window on another machine, which is not
+measured.")
   (renderer nil :documentation "The renderer the settings ask for (*GUI-RENDERER*).")
   (evidence '() :documentation "What is said of the evidence directories (EVIDENCE-SELF-CHECK-LINES).")
   (needs '() :documentation "The programs Tuatara and each package loaded look for (SELF-CHECK-PROGRAMS).")
@@ -59,11 +60,9 @@ in words."))
     :doing "Checking the languages' rules"
     :description "Checking what each language and mode has here"
     :verb "check them"
-    :left-words "no report")
-
-(defmethod tuatara.runtime:job-at-exit ((job self-check))
-  "A check only shows something: stopped without asking."
-  :quiet)
+    :left-words "no report"
+    ;; a check only shows something
+    :at-exit :quiet)
 
 (defmethod tuatara.runtime:job-take-in ((job self-check))
   "Show the report of the check, or say how it ended when it did not end done."
@@ -122,13 +121,20 @@ first when it is asked to stop."
   (ignoring-errors-reported ("measuring drawing with ~(~a~)" renderer)
     (tuatara.frontend:frontend-measure-drawing frontend renderer)))
 
+(defun self-check-window-far-p ()
+  "True when the window asking is on another machine than the editor, which may
+open no window there to measure the drawing."
+  (let ((client (current-client)))
+    (and client (client-far-p client))))
+
 (defun start-self-check ()
   "Start checking every language's grammar and rules in the background, a
 job, the grammars found there too, which may wait for the program loading
 them to start, and in a window, how it draws each way it can
 \(DRAWING-WORDS). Returns the check."
   (let* ((languages (sort (copy-list *languages*) #'string< :key (lambda (l) (symbol-name (language-name l)))))
-         (frontend (and *editor* (editor-frontend *editor*))))
+         (frontend (and *editor* (editor-frontend *editor*)))
+         (far (and frontend (self-check-window-far-p))))
     (multiple-value-bind (renderers in-use) (and frontend (tuatara.frontend:frontend-renderers frontend))
       (tuatara.runtime:start-job-thread
        (make-self-check languages)
@@ -153,8 +159,10 @@ them to start, and in a window, how it draws each way it can
                (self-check-results check)
                (mapcar #'check-language-rules languages (self-check-grammars check))
                (self-check-drawing check)
-               (loop for renderer in renderers
-                     collect (cons renderer (measured-drawing frontend renderer)))
+               (if (and far renderers)
+                   :far
+                   (loop for renderer in renderers
+                         collect (cons renderer (measured-drawing frontend renderer))))
                (self-check-renderer check)
                in-use
                (self-check-evidence check)
@@ -312,7 +320,8 @@ COLUMN (TUATARA.DISPLAY:FILL-WORDS)."
 (defun mode-tab-words (name)
   "How \\[indent-for-tab-command] and indentation fill in major mode NAME:
 \"4 spaces\", \"8 tabs\"."
-  (format nil "~d ~:[spaces~;tabs~]" (mode-value name (setting-in-force '*tab-width-modes*) *tab-width*)
+  (format nil "~d ~:[spaces~;tabs~]"
+          (tuatara.display:sensible-tab-width (mode-value name (setting-in-force '*tab-width-modes*) *tab-width*) 4)
           (mode-value name (setting-in-force '*indent-with-tabs-modes*) *indent-with-tabs*
                       *indent-with-tabs-default-modes*)))
 
@@ -408,7 +417,7 @@ and the suggested ones apart, each found or missing with what to install."
         do (self-check-put title :header-line)
         (self-check-newline)
         (loop for (weight label) in '((:required "Required") (:recommended "Recommended") (:suggested "Suggested"))
-              for those = (remove weight rows :key #'third :test-not #'eq)
+              for those = (remove-if-not (lambda (of) (eq of weight)) rows :key #'third)
               when those
               do (self-check-put (format nil "  ~a~%" label))
               (loop for (name what nil missing install here later old) in those
@@ -502,6 +511,12 @@ nothing else is parsed")
             do (fact label why :list-bad))
       (loop for (label . text) in (and frontend (tuatara.frontend:frontend-self-check frontend))
             do (fact label text))
+      (let ((words (and frontend (style-self-check-words frontend))))
+        ;; broken at the window's edge: what a person can do stands at the end
+        (when words
+          (self-check-cell "Style" 10)
+          (self-check-put-words (tuatara.text:split-words words) 11 (report-width))
+          (self-check-newline)))
       (loop for words in (drawing-words (self-check-drawing check) (self-check-renderer check))
             for label = "Measured" then ""
             do (fact label words))
@@ -636,27 +651,31 @@ not measured."
 
 (defun drawing-words (drawing in-use)
   "What the report says of DRAWING (see DRAWING-CHOICE): each way's figures,
-and which to use, IN-USE being the way the settings ask for."
-  (when drawing
-    (let ((choice (drawing-choice drawing))
-          (usable (some (lambda (way) (and (cdr way) (not (getf (cdr way) :instead)))) drawing)))
-      (append
-       (loop for (renderer . figures) in drawing
-             for instead = (getf figures :instead)
-             collect (if figures
-                         (format nil "~a: ~@[not to be had here, GTK drew with ~a instead: ~]~
+and which to use, IN-USE being the way the settings ask for; for :FAR, why
+nothing was measured."
+  (cond
+    ((eq drawing :far)
+     (list "Not measured: the editor runs on another machine, and may open no window on your desktop"))
+    (drawing
+     (let ((choice (drawing-choice drawing))
+           (usable (some (lambda (way) (and (cdr way) (not (getf (cdr way) :instead)))) drawing)))
+       (append
+        (loop for (renderer . figures) in drawing
+              for instead = (getf figures :instead)
+              collect (if figures
+                          (format nil "~a: ~@[not to be had here, GTK drew with ~a instead: ~]~
 ~,1f ms from a key to its frame (~,1f ms the slowest of twenty), ~
 ~d frames for ~d keys held"
-                                 (tuatara.frontend:renderer-words renderer) instead
-                                 (getf figures :median) (getf figures :slowest)
-                                 (getf figures :frames) (getf figures :keys))
-                         (format nil "~a: could not be measured" (tuatara.frontend:renderer-words renderer))))
-       (list (cond ((not usable)
-                    "None of these ways could be had here, so none is the faster")
-                   ((eq choice in-use)
-                    (format nil "~a is the faster here, and the one in use" (tuatara.frontend:renderer-words choice)))
-                   (t (format nil "~a is the faster here: (setf *gui-renderer* ~(~s~)) in the init file"
-                              (tuatara.frontend:renderer-words choice) choice))))))))
+                                  (tuatara.frontend:renderer-words renderer) instead
+                                  (getf figures :median) (getf figures :slowest)
+                                  (getf figures :frames) (getf figures :keys))
+                          (format nil "~a: could not be measured" (tuatara.frontend:renderer-words renderer))))
+        (list (cond ((not usable)
+                     "None of these ways could be had here, so none is the faster")
+                    ((eq choice in-use)
+                     (format nil "~a is the faster here, and the one in use" (tuatara.frontend:renderer-words choice)))
+                    (t (format nil "~a is the faster here: (setf *gui-renderer* ~(~s~)) in the init file"
+                               (tuatara.frontend:renderer-words choice) choice)))))))))
 
 (define-major-mode self-check-mode help-mode
   "The report of \\[self-check], its tables in columns that wrapping would
@@ -691,11 +710,13 @@ programs decoding files works (bubblewrap, bwrap: no network, no file but the
 one decoded), and which programs decode which files, come first. In a window,
 how fast it is drawn each way it can be \(GL, Vulkan: *GUI-RENDERER*),
 measured by a copy of Tuatara opened for a moment for each and holding a key
-down, and which way to use. In the report, \\<help-mode>\\[revert-buffer]
+down, and which way to use; an editor on another machine than the window
+measures none, and says so. In the report, \\<help-mode>\\[revert-buffer]
 checks again and \\[quit-window] closes it."
   (if (self-check-running)
       (message "Already checking; the report comes when it is ready")
       (take-in-soon (start-self-check) *self-check-wait* "Checking the languages' rules"
                     (format nil "~:[~;a window opening for a moment for each way of drawing; ~]~
 the report comes when it is ready"
-                            (and *editor* (tuatara.frontend:frontend-renderers (editor-frontend *editor*)))))))
+                            (and *editor* (not (self-check-window-far-p))
+                                 (tuatara.frontend:frontend-renderers (editor-frontend *editor*)))))))

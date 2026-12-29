@@ -108,7 +108,7 @@ line or the next item. Any other lines run on into one paragraph."
                 (item (flush)
                       (setf head (subseq line 0 item) indent item)
                       (add line item))
-                ((and head (plusp indent) (<= (or (position #\Space line :test-not #'char=) 0) indent))
+                ((and head (plusp indent) (<= (or (position #\Space line :test #'char/=) 0) indent))
                  (add line 0))
                 ((char= (char line 0) #\Space)
                  (flush) (push (list :as-is line) parts))

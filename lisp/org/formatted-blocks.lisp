@@ -138,7 +138,7 @@ syntax class not listed, a backslash at the end, a group not closed."
                  (setf start next-start))))
     (let ((translated (get-output-stream-string out)))
       (multiple-value-bind (scanner why)
-          (ignoring-errors-reported ("reading the pattern ~a" (tuatara.display:shorten-string translated 200))
+          (ignoring-errors-reported ("reading the pattern ~a" (tuatara.display:shorten-told translated 200))
             (tuatara.syntax:compile-pattern-or-why translated :case-fold t :untrusted t))
         (values (and scanner translated) scanner why)))))
 
@@ -161,12 +161,12 @@ repeated group or choices that start alike."
                      (multiple-value-bind (translated scanner why) (org-regexp-to-ppcre regex)
                        (declare (ignore translated))
                        (values scanner why))
-                     (ignoring-errors-reported ("reading the pattern ~a" (tuatara.display:shorten-string regex 200))
+                     (ignoring-errors-reported ("reading the pattern ~a" (tuatara.display:shorten-told regex 200))
                        (tuatara.syntax:compile-pattern-or-why regex :untrusted t)))
                (if scanner
                    (tuatara.syntax:file-pattern-test scanner regex)
                    (progn (message "The block's ~(~s~) ~s is ~:[no regular expression~;~:*~a~]" key
-                                   (tuatara.display:shorten-string regex 40)
+                                   (tuatara.display:shorten-told regex 40)
                                    (and (typep why 'tuatara.syntax:pattern-refused) why))
                           :bad)))))))
 

@@ -797,11 +797,14 @@ when that buffer is still there. When JOB is done, SHOWN is the text to show
 \(point put at its start) or a function of the buffer that shows it. Else the
 buffer shows why the file could not be read, point at its start: FAILURE, a
 function of the words for how JOB ended returning the text, or a format
-control given the file's name and those words."
+control given the file's name and those words. Why a reading failed is written
+in *Messages* too, for when the buffer is gone."
   (let ((buffer (tuatara.runtime:job-buffer job)))
     (when (live-buffer-p buffer)
       (cond ((not (eq (tuatara.runtime:job-status job) :done))
              (let ((words (tuatara.runtime:job-ending-words job)))
+               (when (eq (tuatara.runtime:job-status job) :failed)
+                 (log-message (format nil "~a could not be read: ~a" (tuatara.io:native-file-name path) words)))
                (set-made-text buffer (if (functionp failure)
                                          (funcall failure words)
                                          (format nil failure (tuatara.io:native-file-name path) words))))
@@ -1061,6 +1064,14 @@ up."
 whose buffers list files (a rimu list's entry on the current line), or NIL.")
   (:method (mode buffer) (declare (ignore mode buffer)) nil))
 
+(defgeneric mode-chosen-files (mode buffer)
+  (:documentation "The full names of the files a command that works on several works
+on in BUFFER, for a mode whose buffers list files: every one marked, one that is
+gone since too, so that the command can tell of it, or with none marked the one on
+the current line. It is refused, saying so, when there is none.
+NIL for a mode that lists no files.")
+  (:method (mode buffer) (declare (ignore mode buffer)) nil))
+
 (defun shown-file (buffer &key at-point copy)
   "The file BUFFER shows, its native name: the PDF or picture in its view, the
 entry on the line in a list of a directory, with AT-POINT the path written at
@@ -1119,6 +1130,15 @@ made, renamed, written or removed."
 directories FROM are renamed TO and the buffers visiting them, or files in them,
 follow (FOLLOW-MOVED-PATHS). MOVED-PATH-FUNCTION tells from it where a path went.")
 
+(defun call-with-each-above (path function)
+  "Call FUNCTION with PATH, a native name, and then with each directory it is in, the
+nearest first, / itself left out: with its name, no / at the end, and with what
+follows that in PATH. It ends at the first true value FUNCTION gives, and returns
+that."
+  (loop for end = (length (string-right-trim "/" path)) then (position #\/ path :end end :from-end t)
+        while (and end (plusp end))
+          thereis (funcall function (subseq path 0 end) (subseq path end))))
+
 (defun moved-path-function (pairs)
   "A function of a native path giving where it is once PAIRS, each (FROM . TO),
 were renamed: the TO of its own pair, or within that of the directory it is in;
@@ -1128,10 +1148,24 @@ path names, however many PAIRS are."
     (loop for (from . to) in pairs
           do (setf (gethash (string-right-trim "/" from) moved) (string-right-trim "/" to)))
     (lambda (path)
-      (loop for end = (length (string-right-trim "/" path)) then (position #\/ path :end end :from-end t)
-            while (and end (plusp end))
-            do (let ((to (gethash (subseq path 0 end) moved)))
-                 (when to (return (concatenate 'string to (subseq path end)))))))))
+      (call-with-each-above path (lambda (above rest)
+                                   (let ((to (gethash above moved)))
+                                     (when to (concatenate 'string to rest))))))))
+
+(defun visited-files-moved (pairs)
+  "The files buffers visit that went with PAIRS, each (FROM . TO) of native names, a
+directory moved but for some of what it held: each (FROM . TO), its old name gone and
+its new one there. Complexity: O(the buffers), and two looks at the disk for each that
+visits a file within a FROM."
+  (when pairs
+    (let ((moved (moved-path-function pairs)))
+      (loop for buffer in tuatara.buffer:*buffers*
+            for file = (tuatara.buffer:buffer-file buffer)
+            for from = (and file (tuatara.io:native file))
+            for to = (and from (funcall moved from))
+            when (and to (null (tuatara.io:path-stamp from :follow nil :failure nil))
+                      (tuatara.io:path-stamp to :follow nil :failure nil))
+              collect (cons from to)))))
 
 (defun follow-moved-paths (pairs)
   "Have the buffers visiting a file moved by PAIRS, each (FROM . TO) of native
@@ -1169,7 +1203,9 @@ not written yet, or one another program renamed."
   (when on-disk
     (check-not-saving (list from))
     ;; one moved out of a directory of untrusted files is not trusted for it
-    (call-keeping-untrusted from to (lambda () (tuatara.io:rename-path from to))))
+    (call-keeping-untrusted from to (lambda (naming)
+                                      (funcall naming from to)
+                                      (tuatara.io:rename-path from to))))
   (follow-moved-paths (list (cons from to)))
   (when tell
     (paths-changed (list from to))))
@@ -1289,6 +1325,11 @@ A view that shows the file in B itself counts as none."
       (take-place-of view b windows)
       view)))
 
+(defparameter *second-name-words*
+  "it has more than one name, and one may be in an evidence directory (*evidence-directories*)"
+  "The reason a file with another name that may be in an evidence directory
+opens safely (EVIDENCE-REASON).")
+
 (defun safe-visit-kept-reason (buffer)
   "Why BUFFER, visiting its file safely, stays so (\\[end-safe-visit]), a
 phrase, or NIL. It opened safely for being evidence, or for having another
@@ -1310,8 +1351,7 @@ read found (REMOTE-FILE-EVIDENCE), whatever the reason's words."
           ((and read path (not (tuatara.io:same-stamped-file-p read (tuatara.io:path-stamp path :failure nil))))
            "its name no longer leads to the file it read")
           ((and path (values (evidence-reason path))))
-          ((evidence-elsewhere-p buffer)
-           "it has more than one name, and one may be in an evidence directory"))))
+          ((evidence-elsewhere-p buffer) *second-name-words*))))
 
 (defun visit-as-usual (b)
   "Have B, visiting its file safely, visit it as usual from now on: editable

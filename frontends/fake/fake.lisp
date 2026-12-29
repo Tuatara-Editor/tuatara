@@ -11,7 +11,7 @@
            #:fake-row-faces #:fake-row-scales #:fake-face-history #:fake-frame-with #:fake-pending #:fake-clipboard
            #:fake-primary #:fake-titles
            #:fake-font-steps #:fake-fonts #:fake-font #:fake-toggles #:fake-font-faces #:fake-desktop-style
-           #:fake-images #:fake-image-history #:fake-raised #:fake-bells))
+           #:fake-desktop-style-words #:fake-images #:fake-image-history #:fake-raised #:fake-bells))
 
 (in-package #:tuatara.frontend.fake)
 
@@ -46,6 +46,9 @@ frames share one source of events.")
             :documentation "What FRONTEND-INPUT-PENDING-P answers: NIL, as though every key
 arrived after the work before it finished; true, as though keys were typed
 during it; or a function of the frontend asked each time.")
+   (at-end :initarg :at-end :initform (constantly nil) :reader fake-at-end
+           :documentation "A function of no arguments asked when no event is left: true, once it has
+waited for work the question open is to take in, for the session to go on with a :tick, NIL to end it.")
    (frame :initform nil :accessor fake-frame
           :documentation "The editor's frame the fake frontend shows, of those that take turns on it.
 Events queued name a frame only when they are given one.")
@@ -95,6 +98,8 @@ terminal, whose font is not its own.")
                :documentation "What the fake window answers FRONTEND-FONT-FACES with.")
    (desktop-style :initarg :desktop-style :initform nil :accessor fake-desktop-style
                   :documentation "The desktop's style the fake frontend reports, :dark, :light or NIL.")
+   (desktop-style-words :initarg :desktop-style-words :initform nil :accessor fake-desktop-style-words
+                        :documentation "What the fake frontend says of how it knows the style, or NIL.")
    (font :initform nil :accessor fake-font
          :documentation "The font the editor last chose for the fake window, or NIL.")
    (cell-pixels :initarg :cell-pixels :initform nil :accessor fake-cell-pixels
@@ -117,7 +122,8 @@ first; only for a fake window (FONT-STEPS set)."))
 (tuatara.runtime:document-accessors 'fake-frontend)
 
 (defun make-fake-frontend (&key (width 40) (height 8) (colours 256) font-steps fonts font-faces desktop-style
-                                cell-pixels joining (keep-history t))
+                                desktop-style-words cell-pixels joining (keep-history t)
+                                (at-end (constantly nil)))
   "Return a fake frontend with a WIDTH by HEIGHT screen showing COLOURS colours.
 FONT-STEPS, a number, makes it a window whose font can be scaled. FONTS is the
 font families it offers, FONT-FACES what it lists of them with their variants,
@@ -125,10 +131,12 @@ and DESKTOP-STYLE the desktop's style it reports. CELL-PIXELS, a list of a
 cell's width and height in pixels, makes it show pictures. JOINING, another
 fake frontend, makes it paint another frame of that one's editor: the two read
 their events from one queue. KEEP-HISTORY false keeps only the last frame
-painted, for a run of many keys whose memory is measured."
+painted, for a run of many keys whose memory is measured. AT-END, a function of
+no arguments, is asked when no event is left whether the session goes on."
   (make-instance 'fake-frontend :width width :height height :colours colours :font-steps font-steps
                                 :fonts fonts :font-faces font-faces :desktop-style desktop-style
-                                :cell-pixels cell-pixels :keep-history keep-history
+                                :desktop-style-words desktop-style-words
+                                :cell-pixels cell-pixels :keep-history keep-history :at-end at-end
                                 :source (if joining (fake-source joining) (cons '() nil))
                                 :wake (if joining
                                           (fake-wake joining)
@@ -139,6 +147,7 @@ painted, for a run of many keys whose memory is measured."
   (when (fake-font-steps f)
     (make-fake-frontend :width (fake-width f) :height (fake-height f) :colours (fake-colours f) :font-steps 0
                         :fonts (fake-fonts f) :font-faces (fake-font-faces f) :desktop-style (fake-desktop-style f)
+                        :desktop-style-words (fake-desktop-style-words f)
                         :cell-pixels (fake-cell-pixels f) :joining f :keep-history (fake-keep-history f))))
 
 (defun fake-events (frontend)
@@ -271,10 +280,11 @@ typed in FRAME, one of the editor's frames, when given."
            (funcall event)
            (tuatara.frontend:make-event :tick))
           (event)
+          ((funcall (the function (fake-at-end f))) (tuatara.frontend:make-event :tick))
           (t (tuatara.frontend:make-event :quit)))))
 
 (defmethod tuatara.frontend:frontend-desktop-style ((f fake-frontend))
-  (fake-desktop-style f))
+  (values (fake-desktop-style f) (fake-desktop-style-words f)))
 
 (defmethod tuatara.frontend:frontend-begin-frame ((f fake-frontend))
   (setf (fake-painting f) (make-painting (fake-height f))))

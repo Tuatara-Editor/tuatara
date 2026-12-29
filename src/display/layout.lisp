@@ -376,9 +376,15 @@ that are not UTF-8 come as raw bytes' characters, one each."
               (incf (reader-position reader) length)
               (code-char code)))))))
 
+(declaim (inline hidden-fold-p))
+(defun hidden-fold-p (entry)
+  "True when ENTRY of a layout's HIDDEN is a fold, (START . END), else it is
+text shown in place of the buffer's, (START END TEXT FACE)."
+  (atom (cdr entry)))
+
 (defun hidden-end (entry)
-  "Where ENTRY of a layout's HIDDEN ends: (START . END), or (START END TEXT FACE)."
-  (if (consp (cdr entry)) (second entry) (cdr entry)))
+  "Where ENTRY of a layout's HIDDEN ends."
+  (if (hidden-fold-p entry) (cdr entry) (second entry)))
 
 (defun hidden-passed-p (entry at)
   "True when the layout at byte AT is past ENTRY of its HIDDEN: at or after
@@ -783,7 +789,7 @@ Complexity: O(LIMIT)."
 reached at byte offset AT, does not fit what is left of ROW's LIMIT columns
 and ROW holds text before it: where lines wrap, the ellipsis then begins the
 next row. O(1) for an ellipsis of a few characters."
-  (and (> at (row-start row)) (not (consp (cdr entry)))
+  (and (> at (row-start row)) (hidden-fold-p entry)
        (> (+ (row-columns row) (string-columns *fold-ellipsis*)) limit)))
 
 (defun row-add-hidden (row entry at limit)
@@ -795,11 +801,11 @@ it may come from elsewhere (a language server's hint), cut to what is left of
 ROW's LIMIT columns. An ellipsis that does not fit them takes the last ones in
 place of the text there (ROW-END-IN-ELLIPSIS), and true is returned then.
 Complexity: O(LIMIT + the length of TEXT)."
-  (multiple-value-bind (text face) (if (consp (cdr entry))
-                                       (values (shown-name (third entry)) (fourth entry))
-                                       (values *fold-ellipsis* :fold-ellipsis))
+  (multiple-value-bind (text face) (if (hidden-fold-p entry)
+                                       (values *fold-ellipsis* :fold-ellipsis)
+                                       (values (shown-name (third entry)) (fourth entry)))
     (let ((from (length (row-string row))))
-      (cond ((and (not (consp (cdr entry))) (> (+ (row-columns row) (string-columns text)) limit))
+      (cond ((and (hidden-fold-p entry) (> (+ (row-columns row) (string-columns text)) limit))
              (row-end-in-ellipsis row text face limit at)
              t)
             (t
@@ -850,7 +856,7 @@ O(log n) for each line found, however long."
          (fold nil))
     (loop while (and hidden (<= (car (first hidden)) end))
           do (let ((entry (pop hidden)))
-               (when (and (null fold) (not (consp (cdr entry))) (<= (car entry) line-end) (< (car entry) total))
+               (when (and (null fold) (hidden-fold-p entry) (<= (car entry) line-end) (< (car entry) total))
                  (setf fold entry))
                (when (> (hidden-end entry) end)
                  (setf end (tuatara.text:rope-line-end rope (hidden-end entry))))))
@@ -1046,7 +1052,7 @@ O(WIDTH × HEIGHT), and for each row scrolled sideways O(*SCREEN-COLUMN-REACH*
                               (cond ((>= skipped hscroll)
                                      (when (row-add-hidden row entry at limit)
                                        (setf edged t)))
-                                    ((consp (cdr entry))
+                                    ((not (hidden-fold-p entry))
                                      (setf skipped (row-add-hidden-scrolled row entry at skipped hscroll))))
                               (setf (reader-position reader) (min total (hidden-end entry)))))
                    ;; a long line's row begins where its rows are worked out from

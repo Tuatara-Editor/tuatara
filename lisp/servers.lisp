@@ -742,7 +742,8 @@ directories of programs."
 (defun server-said-shown (said)
   "SAID, what a server's program wrote, on one line and at most 200
 characters, as it may be shown."
-  (let ((line (escape-controls (tuatara.text:one-line (string-trim '(#\Newline) said)))))
+  (let ((line (escape-controls (tuatara.text:one-line (string-trim '(#\Newline)
+                                                                   (tuatara.runtime:secrets-hidden said))))))
     (subseq line 0 (min 200 (length line)))))
 
 (defun server-unreached-words (host code written seconds)

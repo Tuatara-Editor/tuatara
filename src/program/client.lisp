@@ -267,7 +267,7 @@ what its connection said, to be shown in its frame."
                                   (list (named file) nil nil)
                                   (list (named (first file)) (second file) (third file))))
        :safe (getf options :safe) :hex (getf options :hex)
-       :standard-input (and (find '(:standard-input) (getf options :files) :test #'equal) t)
+       :standard-input (standard-input-named-p (getf options :files))
        :diff (mapcar #'named (getf options :diff))
        :merge (mapcar #'named (getf options :merge))
        :frames (or (getf options :frames) 1)
@@ -406,7 +406,7 @@ is one; its exit code, or :FALLBACK, as RUN-CLIENT gives them."
                           nil))
                (connect-to-daemon name start :quiet (getf options :fallback)))))
     (let ((fd (connect (getf options :start)))
-          (input (and (find '(:standard-input) (getf options :files) :test #'equal)
+          (input (and (standard-input-named-p (getf options :files))
                       (tuatara.runtime:duplicate-fd 0 :lowest 3)))
           (code nil) (words nil) (refused nil))
       (unless fd

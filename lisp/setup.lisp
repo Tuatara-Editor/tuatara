@@ -329,7 +329,9 @@ the mode line."
   ;; here, after the recorded keys' part of the mode line, for the same reason
   (install-mode-line-signs)
   (install-sorting)
-  (install-hex))
+  (install-hex)
+  ;; last, as its exit function is called before the others
+  (install-ending))
 
 (defun install-mode-features (editor)
   "Install the major modes, and the help, lists and buffers that go with them,
@@ -337,7 +339,7 @@ into EDITOR."
   (install-modes)
   (install-colouring)
   (install-lisp-mode editor)
-  (install-show-paren)
+  (install-show-matching-bracket)
   (install-xref)
   (install-backtrace)
   (install-lisp-repl)
@@ -413,6 +415,17 @@ gutter, and what a question acts on."
   (install-vc-gutter editor)
   (install-asked-scope))
 
+(defun make-chosen-directories ()
+  "Make each directory the init file chose for Tuatara's own files, saying of
+one that cannot be made."
+  (when *cache-directory*
+    (ignoring-errors-reported ("making the cache directory") (tuatara.io:cache-directory)))
+  (when *state-directory*
+    (ignoring-errors-reported ("making the state directory") (tuatara.io:state-directory)))
+  (when *packages-directory*
+    (ignoring-errors-reported ("making the packages directory")
+      (tuatara.packages:packages-directory))))
+
 (defun install-defaults (editor)
   "Install the standard bindings and the modal editing into EDITOR. Pass as :SETUP to RUN-EDITOR."
   (let ((global (editor-global-keymap editor)))
@@ -437,15 +450,7 @@ gutter, and what a question acts on."
       (tuatara.io:free-own-directories))
     (pushnew 'init-file-mode-line *mode-line-name-functions*)
     ;; each directory the init file named looked at now, so that one not there is said at once
-    (after-init-step "Making the directories the init file chose"
-                     (lambda ()
-                       (when *cache-directory*
-                         (ignoring-errors-reported ("making the cache directory") (tuatara.io:cache-directory)))
-                       (when *state-directory*
-                         (ignoring-errors-reported ("making the state directory") (tuatara.io:state-directory)))
-                       (when *packages-directory*
-                         (ignoring-errors-reported ("making the packages directory")
-                           (tuatara.packages:packages-directory)))))
+    (after-init-step "Making the directories the init file chose" #'make-chosen-directories)
     (after-init-step "Looking for directories kept in memory" (lambda () (tell-directories-in-memory editor)))
     ;; the logs in the cache directory the init file chose, unless that is evidence
     (after-init-step "Opening the logs in *cache-directory*"
@@ -474,6 +479,7 @@ gutter, and what a question acts on."
     (install-garbage)
     ;; pairs the init file added are keys that wrap, too
     (after-init-step "Binding the wrap keys of *pair-delimiters*" #'tuatara-normal-claim-wrap-keys)
+    (after-init-step "Looking at the modes the tab settings name" #'tell-unknown-tab-modes)
     ;; the leader's keys on the key the init file chose
     (after-init-step "Putting the leader's keys on *leader-key*" (lambda () (put-leader-on *leader-key*)))
     ;; colours would not show: use the colourless theme whatever was chosen, now and whenever the colours change

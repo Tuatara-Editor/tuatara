@@ -310,7 +310,7 @@ was told, and the buffer's diagnostics, as three values."
              (ensure-directories-exist (merge-pathnames ".git/" dir))
              (let ((file (namestring (merge-pathnames name dir)))
                    (old (symbol-value setting))
-                   (from (if (tuatara.buffer:find-buffer "*Messages*") (length (messages-text)) 0))
+                   (said-from (messages-mark))
                    (tuatara.defaults::*modal-editing* nil)
                    (tuatara-user:*untrusted-directories* '())
                    ;; never the desktop's own opener
@@ -327,11 +327,9 @@ was told, and the buffer's diagnostics, as three values."
                                                "C-g M-> z z C-x C-s" (list :wait 0.1)))
                       (unless (string= name "a.png")
                         (true (search "zz" (file-text file)) "~a: ~s not saved" setting (file-text file)))
-                      (let ((messages (messages-text)))
+                      (let ((messages (messages-since said-from)))
                         (when said
-                          (true (search said messages :start2 (min from (length messages)))
-                                "~a: nothing said of ~a in ~a" setting said
-                                (subseq messages (min from (length messages)))))))
+                          (true (search said messages) "~a: nothing said of ~a in ~a" setting said messages))))
                  (setf (symbol-value setting) old)
                  (tuatara.lsp::lsp-stop-all))))))
 
@@ -671,7 +669,7 @@ entries of the wrong shape, as (SETTING GOOD BAD).")
                       (is = 1 (length said) "~a: ~s" setting said)
                       (true (search name (first said)) "~a: ~s" setting said)
                       (dolist (entry (subseq bad 0 (min 5 (length bad))))
-                        (true (search (tuatara.runtime::shown-value entry) (first said)) "~a: ~s not in ~s"
+                        (true (search (tuatara.runtime::shown-value setting entry) (first said)) "~a: ~s not in ~s"
                               setting entry said)))
                     ;; said once: nothing more at the next look
                     (is equal '() (tuatara.runtime:put-back-misfit-settings (tuatara.runtime:settings-snapshot)))

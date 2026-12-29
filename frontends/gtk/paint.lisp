@@ -93,12 +93,17 @@ before them as the cursor's bar with :bar, else a straight line."
   (destructuring-bind (r g b) colour
     (cairo-set-source-rgb cr (float r 1d0) (float g 1d0) (float b 1d0))))
 
+(defun fill-box (cr colour x y width height)
+  "Fill on CR the box at X, Y, WIDTH by HEIGHT pixels, with COLOUR, three
+numbers from 0 to 1."
+  (set-colour cr colour)
+  (cairo-rectangle cr (float x 1d0) (float y 1d0) (float width 1d0) (float height 1d0))
+  (cairo-fill cr))
+
 (defun fill-ground (cr face x y width height)
   "Fill on CR the box at X, Y, WIDTH by HEIGHT pixels, with the ground colour
 of FACE (the editor's own for NIL)."
-  (set-colour cr (nth-value 1 (face-colours face)))
-  (cairo-rectangle cr (float x 1d0) (float y 1d0) (float width 1d0) (float height 1d0))
-  (cairo-fill cr))
+  (fill-box cr (nth-value 1 (face-colours face)) x y width height))
 
 (defvar *desktop-font* :unread
   "The desktop's monospace font as FONT-NAME last read it: :UNREAD until it is
@@ -355,10 +360,7 @@ stand otherwise than the same letters split among colours."
   (multiple-value-bind (fg bg flags font underline) (face-colours spec)
     (let* ((columns (tuatara.display:string-columns string :start start :end end))
            (cw (cell-width f)) (ch (cell-height f)))
-      (when spec
-        (set-colour cr bg)
-        (cairo-rectangle cr (float (* column cw) 1d0) (float y 1d0) (float (* columns cw) 1d0) (float ch 1d0))
-        (cairo-fill cr))
+      (when spec (fill-box cr bg (* column cw) y (* columns cw) ch))
       (set-colour cr fg)
       (flet ((alone-p (i)
                ;; an ASCII character no mark joins
@@ -398,15 +400,15 @@ stand otherwise than the same letters split among colours."
   "The characters of STRING from START below END, a run of right-to-left text
 in the order it is read, in the order they are written: its grapheme
 clusters turned round, each bracket given back its own shape."
-  (let ((clusters '()) (i start))
+  (let ((text (make-string (- end start))) (i start) (at (- end start)))
     (loop while (< i end)
           do (let ((next (tuatara.text:string-cluster-end string i end)))
-               (push (if (= next (1+ i))
-                         (string (tuatara.display:mirrored-char (char string i)))
-                         (subseq string i next))
-                     clusters)
+               (decf at (- next i))
+               (if (= next (1+ i))
+                   (setf (char text at) (tuatara.display:mirrored-char (char string i)))
+                   (replace text string :start1 at :start2 i :end2 next))
                (setf i next)))
-    (apply #'concatenate 'string clusters)))
+    text))
 
 (defun joined-runs (string spans)
   "The runs of STRING, a row as drawn, of right-to-left text holding Arabic
@@ -444,10 +446,7 @@ column after them."
                              finally (return end)))
                     (wide (tuatara.display:string-columns string :start i :end j)))
                (multiple-value-bind (fg bg flags font underline) (face-colours spec)
-                 (when spec
-                   (set-colour cr bg)
-                   (cairo-rectangle cr (float (* at cw) 1d0) (float y 1d0) (float (* wide cw) 1d0) (float ch 1d0))
-                   (cairo-fill cr))
+                 (when spec (fill-box cr bg (* at cw) y (* wide cw) ch))
                  (cairo-save cr)
                  (cairo-rectangle cr (float (* at cw) 1d0) (float y 1d0) (float (* wide cw) 1d0) (float ch 1d0))
                  (cairo-clip cr)

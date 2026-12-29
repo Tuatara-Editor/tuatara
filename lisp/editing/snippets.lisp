@@ -190,15 +190,17 @@ what follows ${ is none of them, the ${ then being text."
              (let ((end (snippet-word-end text at)))
                (if (and (< end n) (char= (char text end) #\:))
                    (multiple-value-bind (parts after) (inner (1+ end))
-                     (values (list :value (subseq text at end) parts) after))
+                     ;; nothing after the colon is a text too, unlike no colon
+                     (values (list :value (subseq text at end) (or parts '(""))) after))
                    (values (list :value (subseq text at end) '()) (past-brace end)))))))))
 
 (defun parse-snippet-body (text &key (start 0) (stop nil) (depth 0))
   "TEXT, a snippet's body, as a list of parts: strings, (:FIELD N PARTS),
-\(:CHOICE N OPTIONS) and (:VALUE NAME PARTS), PARTS what a field holds or a
-value stands in for when it has none. Reading ends at STOP, a character
-\(the } closing a field), or the end; the index after it is the second value.
-DEPTH is how many fields this one is within (*SNIPPET-DEPTH* at most)."
+\(:CHOICE N OPTIONS) and (:VALUE NAME PARTS), PARTS what a field holds, or what
+stands for a value when it has none, NIL when nothing is given for that. Reading
+ends at STOP, a character (the } closing a field), or the end; the index after
+it is the second value. DEPTH is how many fields this one is within
+\(*SNIPPET-DEPTH* at most)."
   (let ((parts '()) (text-run (make-string-output-stream)) (i start) (n (length text)))
     (flet ((flush ()
              (let ((s (get-output-stream-string text-run)))
@@ -249,8 +251,9 @@ PATTERN), PATTERN as FORMAT-TIME writes it.")
 
 (defun snippet-value (name buffer selected)
   "What $NAME stands for in BUFFER, SELECTED the text selected: a string, or
-NIL for a name it does not know. A file on another machine is named as you
-would give it, /ssh:HOST:/path (BUFFER-VISITED-NAME)."
+NIL for a name it does not know, whose place the text after its colon takes, or
+the name itself. A file on another machine is named as you would give it,
+/ssh:HOST:/path (BUFFER-VISITED-NAME)."
   (let ((file (buffer-visited-name buffer))
         (date (cdr (assoc name *snippet-date-values* :test #'string=))))
     (cond (date (format-time date (get-universal-time)))
@@ -305,7 +308,8 @@ of the text, their START and END octets of the text."
                      (destructuring-bind (kind name inner) part
                        (if (eq kind :value)
                            (let ((value (snippet-value name buffer selected)))
-                             (if value (emit value) (walk inner outer)))
+                             ;; a name not known stands as it is, for one misspelt to be seen
+                             (cond (value (emit value)) (inner (walk inner outer)) (t (emit name))))
                            (let ((field (make-snippet-field name at (and (eq kind :choice) inner) outer count)))
                              (incf count)
                              (push field fields)
@@ -450,7 +454,7 @@ text, else once its text is typed over or left."
 (defun snippet-indent (buffer start)
   "The spaces and tabs the line of BUFFER holding START begins with, up to START."
   (let ((text (tuatara.buffer:buffer-string buffer :start (tuatara.buffer:buffer-line-start buffer start) :end start)))
-    (subseq text 0 (or (position-if-not (lambda (c) (member c '(#\Space #\Tab))) text) (length text)))))
+    (subseq text 0 (or (position-if-not #'tuatara.text:space-or-tab-char-p text) (length text)))))
 
 (defun put-snippet (buffer start end snippet &key selected)
   "Put SNIPPET in BUFFER in place of the text from START below END (its key,
@@ -572,7 +576,7 @@ none."
                      until (tuatara.text:char-boundary-p rope from)
                      finally (return from)))
          (before (tuatara.buffer:buffer-string buffer :start from :end point))
-         (word (subseq before (1+ (or (position-if (lambda (c) (member c '(#\Space #\Tab))) before :from-end t) -1)))))
+         (word (subseq before (1+ (or (position-if #'tuatara.text:space-or-tab-char-p before :from-end t) -1)))))
     (when (plusp (length word))
       (let ((snippet (find word (mode-snippets buffer) :key #'snippet-key :test #'equal)))
         (when snippet

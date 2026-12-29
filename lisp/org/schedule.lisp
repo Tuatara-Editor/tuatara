@@ -128,11 +128,15 @@ date typed from that letter on is typed all the same.")
   "What the keys of Org's date question do while it is answered in the
 calendar, shown beside the question (*ORG-DATE-CHOOSE-KEYS*).")
 
+(defun org-date-calendar-day ()
+  "The day the date question's calendar is on, a day number: today when it is on none."
+  (or (calendar-date-at *org-date-calendar*) (org-today)))
+
 (defun org-date-choice-days (choice)
   "The days CHOICE stands for, in order: those marked, or the calendar's day
 when none is."
   (or (sort (copy-list (org-date-choice-marked choice)) #'<)
-      (list (or (calendar-date-at *org-date-calendar*) (org-today)))))
+      (list (org-date-calendar-day))))
 
 (defun org-date-runs (days)
   "DAYS, day numbers in order, as runs of days one after another, each
@@ -236,7 +240,7 @@ they begin such a word."
 (defun org-date-calendar-moved (days months)
   "Move the date question's calendar DAYS days on from its day, or MONTHS months
 when that is not 0, and return the day it then shows."
-  (let* ((from (or (calendar-date-at *org-date-calendar*) (org-today)))
+  (let* ((from (org-date-calendar-day))
          (day (if (zerop months) (+ from days) (day-months-on from months))))
     (calendar-show-day *org-date-calendar* day)
     day))
@@ -734,7 +738,7 @@ typed is 1 March."
 (define-command org-calendar-goto-today (:cursors :once)
   "In Org's date prompt: the calendar on today, written at the prompt."
   (when (org-date-calendar-live)
-    (org-date-calendar-step (- (org-today) (or (calendar-date-at *org-date-calendar*) (org-today))) 0)))
+    (org-date-calendar-step (- (org-today) (org-date-calendar-day)) 0)))
 
 (defun org-planning-tokens (line)
   "The planning LINE's keywords and their timestamps, in order, as (KEYWORD
@@ -884,52 +888,52 @@ date that does not repeat, which would end its repeats: that is said."
                    (line-end (string-line-end text begin))
                    (old (cdr (assoc keyword tokens :test #'string=)))
                    (deadline-p (string= keyword "DEADLINE")))
-             (cond ((and (null new) (null old))
-                    (message "~:[Not scheduled~;No deadline~]" deadline-p))
-                   ;; a date by rule is changed for another repeat, never quietly ended by one date
-                   ((and old (org-ts-p new) (not (org-repeating-ts-p new)) (org-rule-text-p old))
-                    (message "~a repeats by rule, ~a: one date would end its repeats. Type a repeat ~
+              (cond ((and (null new) (null old))
+                     (message "~:[Not scheduled~;No deadline~]" deadline-p))
+                    ;; a date by rule is changed for another repeat, never quietly ended by one date
+                    ((and old (org-ts-p new) (not (org-repeating-ts-p new)) (org-rule-text-p old))
+                     (message "~a repeats by rule, ~a: one date would end its repeats. Type a repeat ~
 (every weekday 9:00) or \\<**org-repeat-date-prompt-keymap**>\\[org-date-repeat-menu] at the date prompt for ~
 the repeat menu; t at the question moves one time; ~
 \\<org-mode>\\[universal-argument] ~:[\\[org-schedule]~;\\[org-deadline]~] takes it away"
-                             (org-property headline :raw-value) old deadline-p))
-                   (t
-                    (let* ((moved-stamp (and new (not old) (string= keyword "SCHEDULED")
-                                             (org-reminder-headline-p headline text)
-                                             (first (org-text-timestamps text body-start end))))
-                           (new-text (cond ((null new) nil)
-                                           ((stringp new) new)
-                                           (t (org-ts-text (org-ts-keep-from new (or (and old (org-read-ts old))
-                                                                                     (third moved-stamp)))))))
-                           (planning (org-planning-line-with (if planning-p (org-line-at text (1+ line-end)) "")
-                                                             keyword new-text))
-                           (note (org-plan-log-note keyword old new))
-                           (entry (org-entry-with-log headline text (and note (list note)) *org-log-into-drawer*))
-                           (entry-line-end (or (position #\Newline entry) (length entry)))
-                           (body (if (< entry-line-end (length entry)) (subseq entry (1+ entry-line-end)) ""))
-                           ;; a reminder has one time: the one in its text goes into SCHEDULED:
-                           (lines (text-lines (if moved-stamp
-                                                  (org-text-without-stamp body (- (first moved-stamp) line-end 1)
-                                                                          (- (second moved-stamp) line-end 1))
-                                                  body)))
-                           (new-entry (org-entry-from-lines
-                                       (subseq text begin line-end)
-                                       (append (and planning (list planning))
-                                               (if planning-p (rest lines) lines))
-                                       (ends-with-newline-p entry))))
-                      (org-replace-chars parse begin end new-entry
-                                         :point (let ((kept (- end (or (mismatch text new-entry :start1 line-end
-                                                                                          :end1 end :from-end t)
-                                                                                line-end))))
-                                                  ;; on the headline's line, in the text the entry ends with as
-                                                  ;; before or past it: where it was; else the headline's end
-                                                  (cond ((<= position line-end) position)
-                                                        ((<= (- end position) kept)
-                                                         (+ position (- (length new-entry) (- end begin))))
-                                                        (t line-end))))
-                      (if new
-                          (message "~a: ~a" keyword new-text)
-                          (message (if deadline-p "Deadline taken away" "Scheduling taken away"))))))))))))
+                              (org-property headline :raw-value) old deadline-p))
+                    (t
+                     (let* ((moved-stamp (and new (not old) (string= keyword "SCHEDULED")
+                                              (org-reminder-headline-p headline text)
+                                              (first (org-text-timestamps text body-start end))))
+                            (new-text (cond ((null new) nil)
+                                            ((stringp new) new)
+                                            (t (org-ts-text (org-ts-keep-from new (or (and old (org-read-ts old))
+                                                                                      (third moved-stamp)))))))
+                            (planning (org-planning-line-with (if planning-p (org-line-at text (1+ line-end)) "")
+                                                              keyword new-text))
+                            (note (org-plan-log-note keyword old new))
+                            (entry (org-entry-with-log headline text (and note (list note)) *org-log-into-drawer*))
+                            (entry-line-end (or (position #\Newline entry) (length entry)))
+                            (body (if (< entry-line-end (length entry)) (subseq entry (1+ entry-line-end)) ""))
+                            ;; a reminder has one time: the one in its text goes into SCHEDULED:
+                            (lines (text-lines (if moved-stamp
+                                                   (org-text-without-stamp body (- (first moved-stamp) line-end 1)
+                                                                           (- (second moved-stamp) line-end 1))
+                                                   body)))
+                            (new-entry (org-entry-from-lines
+                                        (subseq text begin line-end)
+                                        (append (and planning (list planning))
+                                                (if planning-p (rest lines) lines))
+                                        (ends-with-newline-p entry))))
+                       (org-replace-chars parse begin end new-entry
+                                          :point (let ((kept (- end (or (mismatch text new-entry :start1 line-end
+                                                                                           :end1 end :from-end t)
+                                                                                 line-end))))
+                                                   ;; on the headline's line, in the text the entry ends with as
+                                                   ;; before or past it: where it was; else the headline's end
+                                                   (cond ((<= position line-end) position)
+                                                         ((<= (- end position) kept)
+                                                          (+ position (- (length new-entry) (- end begin))))
+                                                         (t line-end))))
+                       (if new
+                           (message "~a: ~a" keyword new-text)
+                           (message (if deadline-p "Deadline taken away" "Scheduling taken away"))))))))))))
 
 (define-command org-schedule ()
   "Schedule the task point is under (\\`C-c C-s'): the date is asked for (fri,

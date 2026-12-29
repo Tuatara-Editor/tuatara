@@ -359,54 +359,44 @@ looked for alone, fast: no other character's octets can be taken for it."
 (defun scan-pair-forward (buffer from open close)
   "The position after the CLOSE balancing an OPEN before FROM, nested pairs
 of the same kind counted, or NIL; NIL too once *TEXT-SCAN-LIMIT* has been
-looked through."
-  (if (and (single-octet-p open) (single-octet-p close))
-      (tuatara.text:rope-bracket-match (tuatara.buffer:buffer-text buffer) from :inside t
-                                       :openers (string open) :closers (string close)
-                                       :limit *text-scan-limit*)
-      (let ((depth 1) (p from) (steps 0))
-        (loop (let ((c (tuatara.buffer:buffer-char-at buffer p)))
-                (cond ((or (null c) (> (incf steps) *text-scan-limit*)) (return nil))
-                      ((char= c open) (incf depth))
-                      ((char= c close) (when (zerop (decf depth))
-                                         (return (tuatara.buffer:buffer-forward-char buffer p))))))
-         (setf p (tuatara.buffer:buffer-forward-char buffer p))))))
+looked through, and in a narrowed buffer for one not in the part shown."
+  (let ((end (nth-value 1 (tuatara.buffer:buffer-bounds buffer))))
+    (if (and (single-octet-p open) (single-octet-p close))
+        (tuatara.text:rope-bracket-match (tuatara.buffer:buffer-text buffer) from :inside t
+                                         :openers (string open) :closers (string close)
+                                         :limit *text-scan-limit* :end end)
+        (let ((depth 1) (p from) (steps 0))
+          (loop (let ((c (and (< p end) (tuatara.buffer:buffer-char-at buffer p))))
+                  (cond ((or (null c) (> (incf steps) *text-scan-limit*)) (return nil))
+                        ((char= c open) (incf depth))
+                        ((char= c close) (when (zerop (decf depth))
+                                           (return (tuatara.buffer:buffer-forward-char buffer p))))))
+           (setf p (tuatara.buffer:buffer-forward-char buffer p)))))))
 
 (defun scan-pair-backward (buffer from open close)
   "The position of the OPEN balancing a CLOSE at or after FROM, nested pairs
-counted, or NIL; NIL too once *TEXT-SCAN-LIMIT* has been looked through."
-  (if (and (single-octet-p open) (single-octet-p close))
-      (tuatara.text:rope-bracket-match (tuatara.buffer:buffer-text buffer) from :backward t :inside t
-                                       :openers (string open) :closers (string close)
-                                       :limit *text-scan-limit*)
-      (let ((depth 1) (p from) (steps 0))
-        (loop (when (or (zerop p) (> (incf steps) *text-scan-limit*)) (return nil))
-         (setf p (tuatara.buffer:buffer-forward-char buffer p -1))
-         (let ((c (tuatara.buffer:buffer-char-at buffer p)))
-           (cond ((char= c close) (incf depth))
-                 ((char= c open) (when (zerop (decf depth)) (return p)))))))))
+counted, or NIL; NIL too once *TEXT-SCAN-LIMIT* has been looked through, and in
+a narrowed buffer for one not in the part shown."
+  (let ((start (tuatara.buffer:buffer-bounds buffer)))
+    (if (and (single-octet-p open) (single-octet-p close))
+        (tuatara.text:rope-bracket-match (tuatara.buffer:buffer-text buffer) from :backward t :inside t
+                                         :openers (string open) :closers (string close)
+                                         :limit *text-scan-limit* :start start)
+        (let ((depth 1) (p from) (steps 0))
+          (loop (when (or (<= p start) (> (incf steps) *text-scan-limit*)) (return nil))
+           (setf p (tuatara.buffer:buffer-forward-char buffer p -1))
+           (let ((c (tuatara.buffer:buffer-char-at buffer p)))
+             (cond ((char= c close) (incf depth))
+                   ((char= c open) (when (zerop (decf depth)) (return p))))))))))
 
 (defun find-char (buffer from char direction)
   "The position of the next CHAR from FROM (:forward, at or after FROM) or the
 last before FROM (:backward), or NIL; NIL too once *TEXT-SCAN-LIMIT* has
-been looked through."
-  (if (single-octet-p char)
-      (let ((text (tuatara.buffer:buffer-text buffer)) (code (char-code char)))
-        (if (eq direction :forward)
-            (tuatara.text:rope-find-octet text code :start from
-                                          :end (min (tuatara.buffer:buffer-size buffer)
-                                                    (+ from *text-scan-limit*)))
-            (tuatara.text:rope-find-octet-backward text code :end from :start (max 0 (- from *text-scan-limit*)))))
-      (let ((steps 0))
-        (if (eq direction :forward)
-            (loop for p = from then (tuatara.buffer:buffer-forward-char buffer p)
-                  for c = (tuatara.buffer:buffer-char-at buffer p)
-                  while (and c (<= (incf steps) *text-scan-limit*))
-                  when (char= c char) return p)
-            (loop for p = from then q
-                  for q = (and (plusp p) (tuatara.buffer:buffer-forward-char buffer p -1))
-                  while (and q (<= (incf steps) *text-scan-limit*))
-                  when (char= (tuatara.buffer:buffer-char-at buffer q) char) return q)))))
+been looked through, and in a narrowed buffer for one not in the part shown."
+  (let* ((forward (eq direction :forward))
+         (found (find-char-occurrence buffer from char (if forward 1 -1) nil)))
+    (and (integerp found)
+         (if forward (tuatara.buffer:buffer-forward-char buffer found -1) found))))
 
 (defun char-end-after (buffer from char)
   "The position after the next CHAR at or after FROM of BUFFER (FIND-CHAR), or NIL."
@@ -429,17 +419,17 @@ opener, END after the closer; on an opener, that one's pair."
     (if on-opener
         (let ((end (pair-end-after buffer position open close)))
           (cond (end (cons position end))
-                ((not symmetric) (refuse "No matching '~a' found after cursor" close))
+                ((not symmetric) (refuse "No matching '~a' found after point" close))
                 (t (let ((start (find-char buffer position open :backward)))
                      (if start
                          (cons start (tuatara.buffer:buffer-forward-char buffer position))
-                         (refuse "No matching '~a' found before cursor" open))))))
+                         (refuse "No matching '~a' found before point" open))))))
         (let ((start (cond ((eql (tuatara.buffer:buffer-char-at buffer position) open) position)
                            (symmetric (find-char buffer position open :backward))
                            (t (scan-pair-backward buffer position open close)))))
-          (unless start (refuse "No '~a' found near cursor" open))
+          (unless start (refuse "No '~a' found near point" open))
           (let ((end (pair-end-after buffer start open close)))
-            (unless end (refuse "No matching '~a' found after cursor" close))
+            (unless end (refuse "No matching '~a' found after point" close))
             (cons start end))))))
 
 (defun pair-around-level (buffer position open close on-opener levels)

@@ -42,9 +42,11 @@ written as they were typed, without #:."
       (storage-condition () (format nil "~%;; the expansion is too deep to print~%"))
       (error (e) (format nil "~%;; the expansion cannot be printed: ~a~%" (tuatara.runtime:failure-words e :said t))))))
 
-(defun show-expansion (text)
-  "Show TEXT in *Macro expansion*, in Lisp mode, beside the window in use."
+(defun show-expansion (text origin)
+  "Show TEXT, the expansion of a macro call in the buffer ORIGIN, in *Macro
+expansion*, in Lisp mode, beside the window in use."
   (let ((b (find-or-make-buffer "*Macro expansion*" :mode 'lisp-mode)))
+    (tuatara.io:keep-text-as b origin)
     (setf (buffer-kind b) :macroexpansion)
     (tuatara.buffer:widen-buffer b)
     (tuatara.buffer:buffer-replace b 0 (tuatara.buffer:buffer-size b) (string-left-trim '(#\Newline) text))
@@ -251,7 +253,7 @@ prefix argument put it in after the call."
                               (if insert
                                   (goto (tuatara.buffer:buffer-insert
                                          b end (format nil "~%~a" (string-trim '(#\Newline) expansion))))
-                                  (show-expansion expansion)))))
+                                  (show-expansion expansion b)))))
                 ;; the settings put back said, whatever became of the expansion
                 (when result
                   (say-settings-put-back result)))))))))

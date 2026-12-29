@@ -68,15 +68,12 @@ for; none when there are none."
 written, roles and all: a property list, each attribute as the last setting
 of it leaves it."
   (let ((attributes '()))
-    (loop for depth below 16
-          for source = theme then (tuatara.display:theme-source source)
-          while source
-          do (dolist (setting (reverse (tuatara.display:theme-settings source)))
-               (when (eq (car setting) name)
-                 (loop for (key value) on (cdr setting) by #'cddr
-                       when (eq (getf attributes key :unset) :unset)
-                       do (setf attributes (append attributes (list key value)))))))
-    attributes))
+    (dolist (source (tuatara.display:theme-chain theme) attributes)
+      (dolist (setting (reverse (tuatara.display:theme-settings source)))
+        (when (eq (car setting) name)
+          (loop for (key value) on (cdr setting) by #'cddr
+                when (eq (getf attributes key :unset) :unset)
+                do (setf attributes (append attributes (list key value)))))))))
 
 (defparameter *face-attribute-words*
   '((:fg "Colour") (:bg "Ground") (:bold "Bold") (:italic "Italic") (:underline "Underlined")

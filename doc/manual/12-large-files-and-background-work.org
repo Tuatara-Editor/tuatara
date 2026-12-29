@@ -150,7 +150,8 @@ time:
   rewriting a column
 - a change at every row of a tall rectangle or at a great many cursors
 - a save that takes more than a moment
-- a count of words (~M-=~) and a checksum of a file (~M-x sha256-sum~)
+- a count of words (~M-=~) and a checksum of a file, or of all
+  the files marked in a list (~M-x sha256-sum~)
 - copying, moving and deleting files from a directory listing (chapter 11)
 - reading a file from another machine
 - making a list of many thousands of rows, such as a package's list of every
@@ -513,7 +514,8 @@ The undo history remembers every change so that ~u~ can take it back. A
 change to all of a large file is remembered in a compact way, but a long day
 of such changes adds up. As standard there is no limit. If memory runs
 short, =*undo-limit*= sets the most memory, in octets or words such as ="512M"=,
-that one buffer's history may hold.
+that one buffer's history may hold. A buffer that follows a file rewritten all
+the time keeps only two of the texts read (chapter 10).
 
 *** Collecting garbage
 

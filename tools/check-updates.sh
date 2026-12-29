@@ -198,8 +198,7 @@ github_advisories() {
   all='[]'
   next="https://api.github.com/$path"
   while [ -n "$next" ]; do
-    got="$(https_curl --max-time 60 -D "$work/headers" -H 'Accept: application/vnd.github+json' "$next" 2>/dev/null)" ||
-      return 1
+    got="$(github_curl "$next" -D "$work/headers")" || return 1
     all="$(json_arrays <<<"$all $got")" || return 1
     next="$(tr -d '\r' < "$work/headers" | sed -n 's/^[Ll]ink:.*<\([^>]*\)>; rel="next".*/\1/p')"
   done
@@ -411,7 +410,8 @@ fi
   if [ "$not_asked" -gt 0 ]; then
     echo
     echo "* Could not be asked ($not_asked)"
-    echo "| what | pinned | why |"; echo "|-"; cat "$work/tools" "$work/grammars" | unasked /dev/stdin | table /dev/stdin
+    echo "| what | pinned | why |"; echo "|-"
+    cat "$work/tools" "$work/grammars" | unasked /dev/stdin | table /dev/stdin
   fi
 } > "$work/report"
 

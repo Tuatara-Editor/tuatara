@@ -486,6 +486,17 @@ Only the items looked at are moved on (PLACED-ITEM). Complexity: O(log items)."
   (tuatara.runtime:bisect (mid 0 (length (placed-items placed)))
                           (not (funcall test (placed-item placed mid buffer)))))
 
+(defun placed-between (placed buffer from to)
+  "PLACED's items that take in some of BUFFER's text as it is now from byte FROM
+to byte TO, those left with no text out of it: a new list of the items
+themselves, which are read, never changed. PLACED's items are a vector in order
+of place. Complexity: O(log items + those there)."
+  (loop for i from (placed-first placed buffer (lambda (item) (> (second item) from)))
+          below (length (placed-items placed))
+        for item = (placed-item placed i buffer)
+        while (< (first item) to)
+        when (< (first item) (second item)) collect item))
+
 (defun keep-placed (buffer local key items &optional (version (tuatara.buffer:buffer-version buffer)))
   "Keep ITEMS, what a server said of places in BUFFER as PLACED keeps them,
 their offsets in the text of VERSION (BUFFER's as it is, unless given),

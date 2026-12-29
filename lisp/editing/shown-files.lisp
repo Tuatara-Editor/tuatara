@@ -35,19 +35,24 @@ one."
   "False: looking at a file shown is not shown as work under way in the mode line."
   nil)
 
+(defun buffer-text-for-job (buffer)
+  "BUFFER's text for a job to read: that of a file mapped from disk as a slice
+\(BUFFER-SLICE), which keeps the mapping while the job has it."
+  (if (tuatara.buffer:buffer-mapping buffer)
+      (tuatara.buffer:buffer-slice buffer 0 (tuatara.buffer:buffer-size buffer))
+      (tuatara.buffer:buffer-text buffer)))
+
 (defun start-shown-text-job (job key work &key (name "tuatara job") (slice t))
   "Start JOB, a SHOWN-TEXT-JOB of its buffer, on the buffer's text as it is
 now, kept under the buffer's local KEY, a look kept there before stopped:
 WORK, a function of JOB, gives its RESULT. With SLICE, the text of a file
-mapped from disk is read as a slice (BUFFER-SLICE), which keeps the mapping
-while the job reads it. Returns JOB."
+mapped from disk stays mapped while the job reads it (BUFFER-TEXT-FOR-JOB).
+Returns JOB."
   (let* ((buffer (tuatara.runtime:job-buffer job))
          (before (tuatara.buffer:buffer-local buffer key)))
     (when before (tuatara.runtime:job-stop before))
     (setf (shown-text-job-version job) (tuatara.buffer:buffer-version buffer)
-          (shown-text-job-rope job) (if (and slice (tuatara.buffer:buffer-mapping buffer))
-                                        (tuatara.buffer:buffer-slice buffer 0 (tuatara.buffer:buffer-size buffer))
-                                        (tuatara.buffer:buffer-text buffer)))
+          (shown-text-job-rope job) (if slice (buffer-text-for-job buffer) (tuatara.buffer:buffer-text buffer)))
     (setf (tuatara.buffer:buffer-local buffer key)
           (tuatara.runtime:start-job-thread job (lambda (job) (setf (shown-text-job-result job) (funcall work job)))
                                             :name name))))

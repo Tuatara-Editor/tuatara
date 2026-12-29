@@ -56,7 +56,7 @@ WORDS), WORDS what the menu says, named from START."
                     (list "monthly-day" (format nil "Monthly on day ~d" (nth-value 2 (day-date start))))
                     (and (< nth 5) (list "monthly-nth" (format nil "Monthly on the ~a ~a" ordinal weekday)))
                     (and last (list "monthly-last" (format nil "Monthly on the last ~a" weekday)))
-                    (list "yearly" (format-day "Yearly on %e %B" start))
+                    (list "yearly" (repeat-day-words "Yearly on %e %B" start))
                     '("custom" "Custom: every so many days, weeks, months or years"))))))
 
 (defparameter *repeat-units*
@@ -506,15 +506,18 @@ one of *ORG-AGENDA-AUTOSAVE-FILES*, and is drawn again.")
   "Call FUNCTION in BUFFER, point at POSITION, in the whole buffer, the place
 being perhaps outside the part shown; nothing when BUFFER is gone. POSITION
 may be an anchor of BUFFER's text (TUATARA.TEXT:MAKE-ANCHOR), for a place
-kept while the buffer changed: where it is now."
+kept while the buffer changed: where it is now. What FUNCTION changes there is
+one step to undo, as what a command changes in the current buffer is."
   (when (live-buffer-p buffer)
     (let ((*current-buffer* buffer)
+          (since (tuatara.buffer:buffer-undo-stack buffer))
           (position (if (integerp position)
                         position
                         (tuatara.text:anchor-position position (tuatara.buffer:buffer-version buffer)))))
       (tuatara.buffer:with-narrowing-lifted (buffer)
         (setf (tuatara.buffer:buffer-point buffer) (min position (tuatara.buffer:buffer-size buffer)))
-        (funcall function)))))
+        (multiple-value-prog1 (funcall function)
+          (tuatara.buffer:merge-undo-groups buffer since))))))
 
 (defun org-ask-date (prompt then &key several current (time t) (repeat t) later)
   "Ask PROMPT, such as Schedule:, for a day, then for its time with TIME
@@ -537,11 +540,11 @@ NIL, is the date the question starts from (READ-ORG-DATE)."
                                  :keymap (and menu **org-repeat-date-prompt-keymap**)
                                  :time-keymap (and menu **org-repeat-time-keymap**)
                                  :details (and menu
-                                               (list (cons (substitute-command-keys
-                                                            "\\[org-date-repeat-menu]"
-                                                            :keymap **org-repeat-date-prompt-keymap**)
-                                                           :help-key-binding)
-                                                     " opens the menu of a repeat"))))))
+                                               (list (list (cons (substitute-command-keys
+                                                                  "\\[org-date-repeat-menu]"
+                                                                  :keymap **org-repeat-date-prompt-keymap**)
+                                                                 :help-key-binding)
+                                                           " opens the menu of a repeat")))))))
     (if (first asked)
         (let* ((text (let ((typed (string-trim " " (or (second asked) "")))) (and (plusp (length typed)) typed)))
                (day (or (third asked) (and current (org-ts-day-number current)) (org-today)))

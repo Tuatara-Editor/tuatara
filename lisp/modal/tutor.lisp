@@ -9,7 +9,7 @@
 (define-face :tutor-arrow "The arrow before each line to practise on in the tutor." :inherit :builtin)
 
 (defparameter *tuatara-tutor-text*
-  #.(data-file-text "tutor.txt")
+  (data-file-text "tutor.txt")
   "The tutor as written: \\=\\[COMMAND] stands for the keys that run
 COMMAND, \\=\\`KEYS' for keys written as they are, and \\=\\= for the character
 after it as it is.")

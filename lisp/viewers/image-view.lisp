@@ -261,6 +261,10 @@ evidence, or from a list opened safely) are left until asked for."
     (image-view-start buffer view)
     buffer))
 
+(defun image-view-set-header (buffer words)
+  "Show WORDS in the line over BUFFER, a picture's view."
+  (setf (tuatara.display:buffer-header-line buffer) (static-header-line (format nil " ~a" words))))
+
 (defun image-view-show (buffer view result)
   "Give BUFFER, VIEW's, the picture in RESULT, (IMAGE . NOTES), what is said of
 it in its header. With no picture, or where pictures are not shown, the
@@ -271,7 +275,7 @@ shown, and the header says why."
   (destructuring-bind (image . notes) result
     (let ((words (format nil "~a~{~a~}" (image-view-header-words view) (mapcar #'car notes))))
       (cond ((and (null image) (plusp (image-view-index view)) (tuatara.buffer:buffer-local buffer :image))
-             (setf (tuatara.display:buffer-header-line buffer) (static-header-line (format nil " ~a" words))))
+             (image-view-set-header buffer words))
             ((null image)
              ;; its text shown, no picture on its way, while the octets are opened
              (setf (tuatara.buffer:buffer-local buffer :picture-pending) nil
@@ -279,10 +283,10 @@ shown, and the header says why."
              (let ((why (picture-not-shown-words notes)))
                (file-view-fall-to-octets buffer (format nil "The picture could not be drawn (~a)" words)
                                          :header (format nil "Picture not shown: ~a" (or why words)))))
-            ((not (and *editor* (tuatara.frontend:frontend-images-p (editor-frontend *editor*))))
+            ((not (pictures-shown-p))
              (file-view-fall-to-octets buffer "Pictures are not shown here"))
-            (t (setf (tuatara.display:buffer-header-line buffer) (static-header-line (format nil " ~a" words))
-                     (tuatara.buffer:buffer-local buffer :image) image))))))
+            (t (image-view-set-header buffer words)
+               (setf (tuatara.buffer:buffer-local buffer :image) image))))))
 
 (defun image-view-forget (buffer)
   "Forget BUFFER, killed, among the images shown; its drawing, a job of its, is stopped with it."

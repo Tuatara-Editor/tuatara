@@ -14,7 +14,7 @@ fonts, rich cells, windows and frames.")
   (:export #:buffer-header-line #:static-header-line #:add-replacements #:remove-replacements #:buffer-replacements-p
            #:buffer-replacements #:*replacements-generation*)
   (:export #:escape-controls #:shown-name)
-  (:export #:*direction-controls* #:in-ranges-p #:fit-columns #:pad-columns #:shorten-string
+  (:export #:*direction-controls* #:in-ranges-p #:fit-columns #:pad-columns #:shorten-string #:shorten-told
            #:fill-words #:*screen-column-reach*)
   (:export #:char-columns #:cluster-columns #:mark-code-p #:*mark-base* #:string-columns #:string-column-starts
            #:chars-in-columns #:docstring-paragraphs #:next-tab-stop #:char-display #:control-char-display
@@ -45,7 +45,7 @@ fonts, rich cells, windows and frames.")
            #:face-base #:face-name #:register-face
            #:theme #:define-theme #:register-theme #:apply-theme #:find-theme #:theme-names #:*themes* #:*current-theme*
            #:theme-name #:theme-doc #:theme-specs #:theme-settings #:theme-palette #:theme-faces-from #:theme-colourless
-           #:theme-role-colour #:face-attribute-in-theme #:theme-source #:role-p
+           #:theme-role-colour #:face-attribute-in-theme #:theme-source #:theme-chain #:role-p
            #:parse-hex-colour #:colour-hex #:mix-colours #:softer-shade #:readable-text-colour #:displayable
            #:colour-components #:relative-luminance #:contrast-ratio #:basic-colour-index
            #:nearest-palette-index #:palette-colour #:set-user-face #:*user-face-settings*
@@ -64,7 +64,7 @@ fonts, rich cells, windows and frames.")
            #:window-point #:window-point-anchor #:window-start-anchor #:window-divider #:window-use-time
            #:window-full-height
            #:window-header-rows #:window-text-top
-           #:window-kept #:window-quit-restore #:window-history #:*window-history-length*
+           #:window-kept #:window-quit-restore #:window-previewing #:window-history #:*window-history-length*
            #:set-window-buffer #:remember-window-buffer #:forget-window-buffer #:window-state #:set-window-state
            ;; the layout of windows
            #:area #:area-parent #:area-share #:area-left #:area-top #:area-width #:area-height

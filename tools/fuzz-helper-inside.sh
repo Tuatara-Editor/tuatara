@@ -1,5 +1,6 @@
 # tools/fuzz-helper-inside.sh --- Build and fuzz the syntax helper, inside the toolbox.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
+# shellcheck shell=bash source-path=SCRIPTDIR/..
 # Run by tools/fuzz-helper.sh, inside the container it names, in one of two
 # ways.
 #   build TREE-SITTER ROOT OUT [FLAGS...]
@@ -17,6 +18,7 @@ case "$kind" in
     ;;
   fuzz)
     helper=$1; grammars=$2; rounds=$3; seed=$4; log=$5; fuzzer=$6; connections=$7
+    # shellcheck source=tools/fuzz-limits.sh
     . "$(dirname "$0")/fuzz-limits.sh"
     fuzz_limits
     exec "${fuzz_held[@]}" python3 -I "$fuzzer" "$helper" "$grammars" "$rounds" "$seed" "$log" "$connections"

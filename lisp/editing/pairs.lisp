@@ -156,7 +156,7 @@ point, typing that half where it stands steps over it, and
 with a count is typed that many times and paired with none. With a count it is
 on when it is positive and off when it is zero or less."
   (setf *auto-close-mode* (switched-by-count *auto-close-mode*))
-  (message "Auto-close mode ~:[off~;on~]" *auto-close-mode*))
+  (message "Auto-close ~:[off~;on~]" *auto-close-mode*))
 
 ;;; Put around the region
 

@@ -259,7 +259,7 @@ agenda saves its files. With \\[universal-argument], go to the heading chosen in
                (lambda ()
                  (multiple-value-list
                   (org-read-refile-target
-                   "Refile to: " buffer :details (format nil "Refiling “~a”." (org-property headline :raw-value))
+                   "Refile to: " buffer :details (list (format nil "Refiling “~a”." (org-property headline :raw-value)))
                    :exclude (list parse (org-parse-octet parse (org-node-begin headline))
                                   (org-parse-octet parse (org-node-end headline))))))
                "The headline is no longer there: nothing refiled")

@@ -623,7 +623,8 @@ let go of is let go of then (LATE-LOOK-LOOP)."
           **late-looks**)
     (let ((thread **late-thread**))
       (unless (and thread (sb-thread:thread-alive-p thread))
-        (setf **late-thread** (tuatara.runtime:make-guarded-thread #'late-look-loop :name "tuatara letting go late")))))
+        (setf **late-thread** (tuatara.runtime:make-guarded-thread #'late-look-loop :kept t
+                                                                                 :name "tuatara letting go late")))))
   (sb-thread:signal-semaphore **late-wake**))
 
 (defun close-mapping-later (mapping)
@@ -898,5 +899,5 @@ holds no mapping alive while it waits."
         (let ((thread **read-ahead-thread**))
           (unless (and thread (sb-thread:thread-alive-p thread))
             (setf **read-ahead-thread**
-                  (tuatara.runtime:make-guarded-thread #'read-ahead-loop :name "tuatara reading ahead")))))))
+                  (tuatara.runtime:make-guarded-thread #'read-ahead-loop :name "tuatara reading ahead" :kept t)))))))
   (sb-thread:signal-semaphore **read-ahead-wake**))

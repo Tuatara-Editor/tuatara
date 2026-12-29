@@ -217,6 +217,24 @@ force; *compile* killed afterwards."
                        :width 100 :height 30)
     (is equal '(("b.txt" 1 0) ("b.txt" 1 5) "No more places in *compile*") (reverse *places-reached*))))
 
+(define-test (compiling line-stepped-to-tells-no-secret)
+  ;; the line a place is on is said cut to 200 columns: a secret the cut falls in is left out whole
+  (let ((*shown-probe* "kea nest under the moss and behind the old rain barrel, where nobody looks")
+        (tuatara.runtime::*secret-variables* '(*shown-probe*)))
+    (with-compile-session (dir (format nil "printf '%s/sub/b.txt:2:1: ~a ~a\\n' \"$PWD\"~%exit 1~%"
+                                       (make-string 100 :initial-element #\x) *shown-probe*))
+      (let ((heard '()))
+        (auto-save-session (compile-steps dir
+                                          (list :until #'compile-ended-p)
+                                          "M-g n" (reached '("b.txt" 1 0))
+                                          (list :until (lambda ()
+                                                         (push (tuatara.command:editor-message tuatara.command:*editor*)
+                                                               heard)
+                                                         (first heard))))
+                           :width 300 :height 30)
+        (true (search "xxxx" (first heard)) "~a" heard)
+        (false (cl-ppcre:scan "kea|nest|under" (first heard)) "~a" heard)))))
+
 (define-test (compiling counts-name-no-places)
   ;; grep -c's file:count lines, of files that are there, are no places
   (with-compile-session (dir (format nil "printf 'sub/b.txt:2\\na.c:1\\n'~%exit 0~%"))

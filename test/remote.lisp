@@ -28,16 +28,24 @@ the screen of a client in the tests."))
   (dolist (event events)
     (tuatara.frontend:queue-push (queued-typed local) event)))
 
-(defun connect-remote (local &key (run t) queue)
+(defun remote-with-frame (fd &key queue (frame :a-frame))
+  "A remote frontend on the socket FD, its events going into QUEUE when given,
+that paints FRAME, by default a keyword standing for one: until it has a frame
+it hands the editor no event."
+  (let ((remote (tuatara.frontend:make-remote-frontend fd :queue queue)))
+    (setf (tuatara.frontend:frontend-frame remote) frame)
+    remote))
+
+(defun connect-remote (local &key (run t) queue (frame :a-frame))
   "A remote frontend and a client painting it on LOCAL, a fake frontend
 started here, over a new local socket, once both have said hello; three
-values: the remote frontend, its events going into QUEUE when given, the
-client, and with RUN the thread running the client (RUN-REMOTE-CLIENT),
-which returns the client's exit code."
+values: the remote frontend, its events going into QUEUE when given and naming
+FRAME (REMOTE-WITH-FRAME), the client, and with RUN the thread running the
+client (RUN-REMOTE-CLIENT), which returns the client's exit code."
   (tuatara.frontend:frontend-start local)
   (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
     (let* ((maker (sb-thread:make-thread (lambda () (tuatara.frontend:make-remote-client theirs local))))
-           (remote (tuatara.frontend:make-remote-frontend mine :queue queue))
+           (remote (remote-with-frame mine :queue queue :frame frame))
            (client (sb-thread:join-thread maker)))
       (values remote client
               (and run (sb-thread:make-thread (lambda () (tuatara.frontend:run-remote-client client))))))))
@@ -286,6 +294,7 @@ its number, size, channels, pixels and place: lists EQUAL compares."
   ;; editor's questions are answered from what the client said or asked of it
   (let ((local (make-instance 'queued-fake-frontend :width 30 :height 6 :cell-pixels '(8 16) :font-steps 0
                                                     :fonts '("Mono A" "Mono B") :desktop-style :dark
+                                                    :desktop-style-words "the desktop is dark, as told"
                                                     :font-faces '(("Mono A" t (("Regular" "Mono A 11"))))))
         (image (tuatara.frontend:make-image 2 1 3 (coerce #(255 0 0 0 255 0) 'tuatara.text:octets))))
     (multiple-value-bind (remote client runner) (connect-remote local)
@@ -294,7 +303,8 @@ its number, size, channels, pixels and place: lists EQUAL compares."
       (is eql 256 (tuatara.frontend:frontend-colour-count remote))
       (is equal '(8 16) (multiple-value-list (tuatara.frontend:frontend-cell-pixels remote)))
       (true (tuatara.frontend:frontend-images-p remote))
-      (is eq :dark (tuatara.frontend:frontend-desktop-style remote))
+      (is equal '(:dark "the desktop is dark, as told")
+          (multiple-value-list (tuatara.frontend:frontend-desktop-style remote)))
       (is eql 0 (tuatara.frontend:frontend-font-steps remote))
       (is equal '("Mono A" "Mono B") (tuatara.frontend:frontend-fonts remote))
       (is equal '(("Mono A" t (("Regular" "Mono A 11")))) (tuatara.frontend:frontend-font-faces remote))
@@ -413,6 +423,58 @@ its number, size, channels, pixels and place: lists EQUAL compares."
       (true (tuatara.frontend::remote-ended remote))
       (tuatara.frontend:frontend-stop remote))))
 
+(define-test (remote floods-before-a-frame-wait)
+  ;; before a frontend has its frame, no more than so many events are read from its client and kept; once it has one,
+  ;; the reading goes on, and all of them come in order
+  (let ((local (make-instance 'queued-fake-frontend))
+        (typed (loop for i below 2500 collect (code-char (+ 97 (mod i 26)))))
+        (most tuatara.frontend::+most-waiting-events+))
+    (multiple-value-bind (remote client runner) (connect-remote local :frame nil)
+      (declare (ignore client))
+      (flet ((waiting () (length (tuatara.frontend::remote-early remote))))
+        (dolist (character typed)
+          (type-at local (tuatara.frontend:make-event :key :key (tuatara.frontend:make-key character))))
+        (true (wait-until (lambda () (= most (waiting))) 10))
+        (sleep 0.3)
+        (is = most (waiting))
+        (setf (tuatara.frontend:frontend-frame remote) :a-frame)
+        (is equal typed (loop repeat (length typed)
+                              for event = (tuatara.frontend:queue-pop (tuatara.frontend:frontend-queue remote) 5)
+                              while event
+                              collect (tuatara.frontend:key-base (tuatara.frontend:event-key event)))))
+      (tuatara.frontend:frontend-stop remote)
+      (client-done runner))))
+
+(define-test (remote connection-ends-with-its-client-whatever-waits)
+  ;; the client gone while more waits than is read ahead, or once it has sent what cannot be read: the connection ends
+  ;; and its thread with it, with no frame ever given and with an editor that takes nothing
+  (let ((keys (loop repeat 2500 collect (tuatara.frontend:make-event :key :key (tuatara.frontend:make-key #\x)))))
+    (dolist (frame '(nil :a-frame))
+      (dolist (spoilt '(nil t))
+        (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
+          (raw-peer theirs)
+          (let ((remote (remote-with-frame mine :frame frame)) (box (tuatara.frontend::make-outbox)))
+            ;; a stream not to be read is noticed as far as is read ahead; the client that sent it stays
+            (dolist (event (if spoilt (subseq keys 0 1000) keys)) (tuatara.frontend::put-event box event))
+            (when spoilt (tuatara.frontend::put-octets box (tuatara.text:make-octets 5)))
+            (tuatara.frontend::send-outbox theirs box 10)
+            (unless spoilt
+              (true (wait-until (lambda ()
+                                  (> (tuatara.frontend::remote-received remote) tuatara.frontend::+most-waiting-events+))
+                                10))
+              (sb-posix:close theirs))
+            (true (wait-until (lambda () (tuatara.frontend::remote-ended remote)) 5) "~a ~a" frame spoilt)
+            (true (wait-until (lambda () (not (sb-thread:thread-alive-p (tuatara.frontend::remote-reader remote)))) 5))
+            (true (<= (length (tuatara.frontend::remote-early remote)) 1))
+            ;; the editor finds all that was sent, and then that it went
+            (when frame
+              (let ((kinds (loop for event = (tuatara.frontend:queue-pop (tuatara.frontend:frontend-queue remote) 0)
+                                 while event collect (tuatara.frontend:event-kind event))))
+                (is = (if spoilt 1000 2500) (count :key kinds))
+                (is eq :detached (first (last kinds)))))
+            (tuatara.frontend:frontend-stop remote)
+            (when spoilt (sb-posix:close theirs))))))))
+
 (define-test (remote unanswered-questions-wait-no-longer)
   ;; a client that never answers: its clipboard is taken as none within a moment
   (let ((local (make-instance 'queued-fake-frontend)))
@@ -505,7 +567,7 @@ the editor is told no more events come within five seconds, and no error
 escaped."
   (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
     (raw-peer theirs)
-    (let ((remote (tuatara.frontend:make-remote-frontend mine)))
+    (let ((remote (remote-with-frame mine)))
       (funcall sent theirs)
       (prog1 (loop for event = (tuatara.frontend::queue-pop (tuatara.frontend:frontend-queue remote) 5)
                    while event
@@ -614,7 +676,7 @@ anywhere: every copy of it passed was closed. IN is closed after."
                           (tuatara.frontend::put-answer box 1 7))))
     (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
       (raw-peer theirs)
-      (let* ((remote (tuatara.frontend:make-remote-frontend mine))
+      (let* ((remote (remote-with-frame mine))
              (asker (sb-thread:make-thread
                      (lambda () (let ((tuatara.frontend::*answer-seconds* 2))
                                   (tuatara.frontend::ask-client remote :clipboard))))))
@@ -671,6 +733,18 @@ anywhere: every copy of it passed was closed. IN is closed after."
       (false (fake-measured local))
       (tuatara.frontend:frontend-stop remote)
       (client-done runner))))
+
+(define-test (remote drawing-not-measured-for-a-far-editor)
+  ;; an editor on another machine opens no window on the client's desktop: its question is answered with none, at once,
+  ;; whether or not the client's window has the keyboard, and the next question is answered
+  (let ((local (make-instance 'measured-fake-frontend :width 30 :height 6 :font-steps 0)))
+    (multiple-value-bind (remote client) (far-remote local)
+      (let ((runner (sb-thread:make-thread (lambda () (tuatara.frontend:run-remote-client client)))))
+        (false (tuatara.frontend:frontend-measure-drawing remote :gl))
+        (false (fake-measured local))
+        (is equal '(:gl :vulkan) (tuatara.frontend:frontend-renderers remote) "asked again, and answered")
+        (tuatara.frontend:frontend-stop remote)
+        (is eql 0 (client-done runner))))))
 
 (define-test (remote drawing-figures-read-as-words)
   ;; figures and ways of drawing come back as they were sent; anything else a client says is no figures
@@ -739,7 +813,7 @@ anywhere: every copy of it passed was closed. IN is closed after."
   (dolist (extra '(0 1))
     (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
       (raw-peer theirs)
-      (let* ((remote (tuatara.frontend:make-remote-frontend mine))
+      (let* ((remote (remote-with-frame mine))
              (text (make-string (+ tuatara.frontend::+most-text+ extra) :initial-element #\k))
              (sender (sb-thread:make-thread
                       (lambda ()
@@ -760,7 +834,7 @@ anywhere: every copy of it passed was closed. IN is closed after."
   ;; a client sending far more events than the editor takes is read only as fast as they are taken
   (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
     (raw-peer theirs)
-    (let* ((remote (tuatara.frontend:make-remote-frontend mine))
+    (let* ((remote (remote-with-frame mine))
            (sender (sb-thread:make-thread
                     (lambda ()
                       (let ((box (tuatara.frontend::make-outbox))
@@ -990,7 +1064,7 @@ cleanly or as malformed, else the error, in words."
 (define-modal-test (remote typed-at-the-client)
   ;; a session whose only screen is a client's: keys typed there edit the buffer, which shows there
   (let ((local (make-instance 'queued-fake-frontend :width 40 :height 8)))
-    (multiple-value-bind (remote client runner) (connect-remote local)
+    (multiple-value-bind (remote client runner) (connect-remote local :frame nil)
       (declare (ignore client))
       (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
         (when scratch (tuatara.buffer:kill-buffer scratch)))
@@ -1150,7 +1224,7 @@ read and let go of."
     (let* ((octets (subseq (tuatara.frontend::outbox-octets box) 0 (tuatara.frontend::outbox-fill box)))
            (inbox (tuatara.frontend::make-inbox nil :editor :octets octets :end (length octets))))
       (tuatara.frontend::read-message inbox)
-      (is = tuatara.frontend::+most-font-steps+ (nth-value 1 (tuatara.frontend::take-answer inbox))))))
+      (is = tuatara.frontend::+most-font-steps+ (nth-value 1 (tuatara.frontend::take-answer-message inbox))))))
 
 (define-test (remote dropped-names-refused)
   ;; a file dropped whose name is empty or holds a control character: a client never sends it, and the editor
@@ -1163,7 +1237,7 @@ read and let go of."
     (let* ((octets (subseq (tuatara.frontend::outbox-octets box) 0 (tuatara.frontend::outbox-fill box)))
            (inbox (tuatara.frontend::make-inbox nil :editor :octets octets :end (length octets))))
       (tuatara.frontend::read-message inbox)
-      (is equal '("/tmp/kiwi") (tuatara.frontend:event-files (tuatara.frontend::take-event inbox nil)))))
+      (is equal '("/tmp/kiwi") (tuatara.frontend:event-files (tuatara.frontend::take-event inbox)))))
   (dolist (name (list (format nil "a~cb" #\Nul) "" (format nil "~c[2J" #\Esc)))
     (true (ended-after (lambda (fd)
                          (send-raw fd (message-octets :event
@@ -1178,7 +1252,7 @@ read and let go of."
 that then went, in order but for its going."
   (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
     (raw-peer theirs)
-    (let* ((remote (tuatara.frontend:make-remote-frontend mine))
+    (let* ((remote (remote-with-frame mine))
            (sender (sb-thread:make-thread
                     (lambda ()
                       (let ((box (tuatara.frontend::make-outbox)))
@@ -1256,7 +1330,7 @@ that then went, in order but for its going."
   ;; once it takes them, every event comes
   (multiple-value-bind (mine theirs) (tuatara.io:socket-pair)
     (raw-peer theirs)
-    (let* ((remote (tuatara.frontend:make-remote-frontend mine))
+    (let* ((remote (remote-with-frame mine))
            (octets (key-octets 3000))
            (sender (sb-thread:make-thread
                     (lambda () (tuatara.io:with-octets-sap (sap octets)
@@ -2397,7 +2471,7 @@ as messages from an editor; the client."
     (let* ((octets (subseq (tuatara.frontend::outbox-octets box) 0 (tuatara.frontend::outbox-fill box)))
            (inbox (tuatara.frontend::make-inbox nil :editor :octets octets :end (length octets))))
       (tuatara.frontend::read-message inbox)
-      (let ((key (tuatara.frontend:event-key (tuatara.frontend::take-event inbox nil))))
+      (let ((key (tuatara.frontend:event-key (tuatara.frontend::take-event inbox))))
         (is equal '(-2 -3) (list (tuatara.frontend:key-column key) (tuatara.frontend:key-row key)))))))
 
 (define-test (remote request-past-its-bounds-cut)
@@ -2413,3 +2487,21 @@ as messages from an editor; the client."
       (let ((request (tuatara.frontend::take-request inbox)))
         (is = 128 (length (tuatara.frontend:request-environment request)))
         (is equal '("/a" "/b") (tuatara.frontend:request-diff request))))))
+
+(define-test (remote text-in-very-many-pieces)
+  ;; a client may send a text in as many pieces as it has characters, and empty ones without end: put together on a
+  ;; thread of the standard stack, the empty ones not kept
+  (let ((whole nil) (kept nil))
+    (sb-thread:join-thread
+     (sb-thread:make-thread
+      (lambda ()
+        (let ((gathered nil))
+          (dotimes (i 300000)
+            (setf gathered (tuatara.frontend::gather-text gathered "k" t))
+            (setf gathered (tuatara.frontend::gather-text gathered "" t)))
+          (setf kept (length (cdr gathered))
+                whole (nth-value 1 (tuatara.frontend::gather-text gathered "!" nil))))))
+     :default nil)
+    (is = 300000 kept)
+    (is eql 300001 (length whole))
+    (is eql #\! (and whole (char whole 300000)))))

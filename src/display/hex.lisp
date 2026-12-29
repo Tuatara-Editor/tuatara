@@ -70,10 +70,12 @@ an integer whose bit K is set for the octet at OFFSET + K."
 
 (defun hex-layout (rope start height &optional spares)
   "Lay out ROPE as a hex dump from byte START (a multiple of +HEX-ROW+) into at
-most HEIGHT rows (see this file's header). The hex digits and the text column
-of each octet map back to its offset (an octet not arrived yet shows as --
-and ?), other columns to none (-1), so that the
-cursor shows on an octet's hex digits; the rows are marked MIXED, their
+most HEIGHT rows. A row is the offset of its first octet, sixteen octets in
+hexadecimal, a wider gap after the eighth, and the text they make, a dot for
+an octet that is no printable ASCII character. The hex digits and the text
+column of each octet map back to its offset (an octet not arrived yet shows as
+-- and ?), other columns to none (-1), so that the cursor shows on an octet's
+hex digits; the rows are marked MIXED, their
 characters' offsets not in order, for APPLY-HIGHLIGHTS. Rows are taken from
 SPARES, rows no longer shown, while it has any (MAKE-ROW). Complexity:
 O(HEIGHT + holes), the holes before the rows passed over once."

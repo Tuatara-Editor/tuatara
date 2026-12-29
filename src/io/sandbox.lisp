@@ -299,7 +299,8 @@ from, in the program it starts: its own descriptor of it, handed over."
   "Find setpriv and try it holding a program by Landlock and the seccomp filter
 of programs started directly (SECCOMP-PROGRAM's DIRECT), given it as a sealed
 file in memory, as **LANDLOCK** keeps the answer; neither on a processor that
-filter does not know."
+filter does not know. It is given a directory to write in, as each program
+is, which the program tried leaves alone."
   (let ((setpriv (sandbox-find-program "setpriv"))
         (true (sandbox-find-program "true"))
         (octets (seccomp-program :direct t)))
@@ -311,7 +312,7 @@ filter does not know."
           ((and true (call-with-memory-file "tuatara-seccomp" octets
                        (lambda (filter)
                          (nth-value 1 (program-output (append (list setpriv)
-                                                              (landlock-arguments nil :filter
+                                                              (landlock-arguments "/tmp/" :filter
                                                                                   (landlock-filter-path filter))
                                                               (list "--" true))
                                                       :capture nil :seconds 5 :environment '()
@@ -694,6 +695,30 @@ the same: where drives and disk images are mounted.")
   "The directories in /tmp where programs of every session keep their sockets:
 the X server's and the session manager's.")
 
+(defun private-key-directories ()
+  "The directories your private keys are kept in, each where it really is:
+ssh's, .ssh in your home directory, and gpg's, .gnupg there and $GNUPGHOME. One
+that is or holds your home directory is left out: it is refused as that. A
+GNUPGHOME not named from the root is taken from the directory Tuatara was started
+in, ~/ in it from your home directory."
+  (let ((homes (home-directory-names))
+        (own (own-variable "GNUPGHOME")))
+    (remove-duplicates
+     (loop for directory in (append (loop for home in homes
+                                          collect (path-join (slash-ended home) ".ssh")
+                                          collect (path-join (slash-ended home) ".gnupg"))
+                                    (and own (plusp (length own))
+                                         (list (native (expand-path own :directory (uiop:getcwd))))))
+           for real = (string-right-trim "/" (real-path-so-far directory))
+           unless (some (lambda (home) (path-within-p (real-place home) real)) homes)
+             collect real)
+     :test #'string=)))
+
+(defvar *private-keys-shown* nil
+  "True while a program shut in may be shown the directories of your private
+keys (PRIVATE-KEY-DIRECTORIES) and what is in them: an archive program, given
+only what you chose to pack or the new directory it unpacks into.")
+
 (defun place-unshown-why (place)
   "Why PLACE, a file or directory, may not be shown to a program shut in, in
 words, or NIL when it may. It is looked at where it really is, its links
@@ -706,7 +731,10 @@ them, as a program reaching such a socket could have a program outside the
 sandbox act for it; the directories of the system's sockets, what is in them
 and what holds them (SYSTEM-SOCKET-PLACE-P), but where drives are mounted;
 your home directory or one holding it, where your private keys and more
-sockets are; the root, which holds all of them."
+sockets are; the root, which holds all of them. A directory your private keys
+are in, one in it or one holding it, a project of your settings that ~/.ssh is a
+link into (PRIVATE-KEY-DIRECTORIES), is refused too, unless
+*PRIVATE-KEYS-SHOWN* is true, but a file there may be shown alone."
   (let ((place (string-right-trim "/" (real-path-so-far place))))
     (cond ((zerop (length place)) "it is the root, which holds every file")
           ((or (member place *sandbox-own-directories* :test #'string=)
@@ -717,7 +745,12 @@ sockets are; the root, which holds all of them."
           ((system-socket-place-p place)
            "the system's services are reached through it")
           ((some (lambda (home) (path-within-p (real-place home) place)) (home-directory-names))
-           "it is your home directory, or holds it"))))
+           "it is your home directory, or holds it")
+          ((and (not *private-keys-shown*)
+                (some (lambda (keys) (or (path-within-p keys place) (path-within-p place keys)))
+                      (private-key-directories))
+                (eq :directory (path-kind place)))
+           "your private keys are kept there"))))
 
 (defun place-unshown-words (place program)
   "Words saying that PLACE, a file or directory, is not shown to PROGRAM (a
@@ -1101,7 +1134,9 @@ Each is stopped (SIGSTOP), again until no new one turns up, so that one
 starting others cannot outrun it, and then killed (SIGKILL), whatever its
 state: a process whose first thread has ended shows as ended while its other
 threads run. They are waited for, a second at most, until none runs. How many
-were killed. Elsewhere nothing is ended, and the debug log says why."
+were killed. One another program still running here left is ended too: whose it
+is cannot be told, and one let run could write where its program's output is
+being read. Elsewhere nothing is ended, and the debug log says why."
   (let ((self (sb-posix:getpid)))
     (if (and (eql 1 (process-parent self)) (string= "bwrap" (process-name 1)))
         (labels ((stray-p (pid)
@@ -1251,7 +1286,8 @@ and its directories of WRITABLE be given to another."
              (when (path-kind path :follow nil)
                (handler-case (delete-tree path)
                  (file-system-error (e)
-                   (tuatara.runtime:debug-report :job "sandbox: ~a left where a program shut in ran: ~a" path e))))))
+                   (tuatara.runtime:debug-report :job "sandbox: ~a left where a program shut in ran: ~a"
+                                                 path (tuatara.runtime:failure-words e)))))))
       (sb-thread:with-mutex (**shut-in-writable-lock**)
         (setf **shut-in-writable** (set-difference **shut-in-writable** claimed :test #'string=)))
       (when holding (sb-thread:signal-semaphore **shut-in-files**)))))
@@ -1440,6 +1476,13 @@ as (PLACE . LEAST), LEAST the octets its drive must keep free.")
               :documentation "The octets each drive must keep free as the caller gave them, or NIL.")
   (began 0 :documentation "When the program was about to start, in nanoseconds (NOW-NANOSECONDS).")
   (next 0 :documentation "When the drives are looked at again, an internal real time."))
+
+(defun drives-written (writable overlays held least-free)
+  "The DRIVES of a program SANDBOX-RUN runs with WRITABLE, OVERLAYS and
+LEAST-FREE as it has them, HELD true for one held by Landlock, whose home is in
+the cache; NIL when it writes on none, or LEAST-FREE is 0."
+  (and (or writable overlays held) (not (eql least-free 0))
+       (make-drives (append (mapcar #'alexandria:ensure-car writable) (mapcar #'second overlays)) least-free)))
 
 (defun begin-drives (drives home)
   "Note, as a program is about to be started, what each of DRIVES must keep
@@ -2030,10 +2073,10 @@ OUTCOME, the SECONDS it took, how many OCTETS it printed and what it SAID.
 When SECRET is true, or a secret is at hand (TUATARA.RUNTIME:*SECRET-AT-HAND*),
 the arguments and what it said, which may repeat what it read, are given by
 their lengths alone."
-  (let ((shown (if (or secret tuatara.runtime:*secret-at-hand*) #'tuatara.runtime:secret-free #'identity)))
+  (let ((tuatara.runtime:*secret-at-hand* (or tuatara.runtime:*secret-at-hand* (and secret t))))
     (tuatara.runtime:debug-report :job "sandbox: ~a ~{~a~^ ~}: ~(~a~) in ~,3f s, ~:d octets~@[: ~a~]"
-                                  program (funcall shown arguments) outcome seconds octets
-                                  (and (plusp (length said)) (funcall shown said)))))
+                                  (tuatara.runtime:safe-to-report program) arguments outcome seconds octets
+                                  (and (plusp (length said)) said))))
 
 (defun sandbox-run-given (bwrap program arguments input secret seconds memory output-limit cancel ended-well kept
                           &rest keys)
@@ -2041,9 +2084,9 @@ their lengths alone."
 has them, once it is known that it can be: given a sealed copy of the one or a
 pipe holding the other, let go of when it is done, a copy on the drive found
 changed then refused. The rest is as %SANDBOX-RUN has it."
-  (multiple-value-bind (copy second) (cond (secret (secret-pipe secret)) (input (sealed-for-program input)))
+  (multiple-value-bind (copy other) (cond (secret (secret-pipe secret)) (input (sealed-for-program input)))
     ;; decided once: the pipe's writing end, or the copy on the drive to check once the program is done
-    (let ((writer (and secret second)) (watched (and (not secret) second)))
+    (let ((writer (and secret other)) (watched (and (not secret) other)))
       (unwind-protect
            (let ((start (get-internal-real-time)))
              (multiple-value-bind (output outcome said code)
@@ -2144,14 +2187,17 @@ be UTF-8. DIRECTORY is where it starts, /tmp unless given.
 In a process shut in already, as a package's function run by SANDBOX-CALL, it
 runs in that same shut-in place, held to the same limits and to its own files
 as MARK-SHUT-IN says, WRITABLE empty and its own (CLAIM-SHUT-IN-WRITABLE),
-and with no LINKS.
+and :UNAVAILABLE with LINKS, which cannot be made for it alone there.
 With LANDLOCK, in a process not shut in, it is held by Landlock in place of
 bwrap, which is less than a sandbox (SANDBOX-RUN-STATUS says to what).
 :UNAVAILABLE, and why, when Landlock cannot hold it here."
   (let ((held (and landlock (not **shut-in**))))
     (multiple-value-bind (status detail bwrap) (sandbox-run-status landlock)
       (multiple-value-bind (memory total scope refusal)
-          (if (eq status :ready) (sandbox-run-memory memory bwrap held) (values nil nil nil detail))
+          (cond ((not (eq status :ready)) (values nil nil nil detail))
+                ((and links **shut-in**)
+                 (values nil nil nil "it is to be given symbolic links, which a process shut in already cannot make"))
+                (t (sandbox-run-memory memory bwrap held)))
         (if (or refusal (not (eq status :ready)))
             (values (make-array 0 :element-type '(unsigned-byte 8)) :unavailable refusal)
             (sandbox-run-given
@@ -2159,10 +2205,37 @@ bwrap, which is less than a sandbox (SANDBOX-RUN-STATUS says to what).
              :total total :scope scope :files files :environment environment :directories directories
              :writable writable :overlays overlays :links links :directory directory
              :file-limit file-limit :processes processes :on-output on-output :held held
-             :watch watch :drives (and (or writable overlays held) (not (eql least-free 0))
-                                       (make-drives (append (mapcar #'alexandria:ensure-car writable)
-                                                            (mapcar #'second overlays))
-                                                    least-free))))))))
+             :watch watch :drives (drives-written writable overlays held least-free)))))))
+
+(defun sandbox-outcome-words (outcome said &key (label "the program")
+                                                   (seconds-setting '*sandbox-seconds*)
+                                                   (seconds (symbol-value seconds-setting)))
+  "Why a program run shut in (SANDBOX-RUN) gave nothing, as a sentence
+beginning with LABEL, from how it went, OUTCOME, and what it SAID, as
+SANDBOX-RUN gives them. For :UNAVAILABLE, it cannot be shut in here as asked,
+and SAID says why. For :TIMEOUT, it was stopped after SECONDS, the seconds
+SECONDS-SETTING (a setting's symbol) holds unless given, the setting named
+when they are its; for :CANCELLED, you stopped it. For :TOO-MUCH, it printed
+more than it may; for :FILE-LIMIT, it wrote a file larger than it may; for
+:FULL, a drive it writes on has too little room left, which SAID names. For
+any other OUTCOME it failed, and the first line of SAID that is not blank is
+given. NIL for :DONE."
+  (case outcome
+    (:done nil)
+    (:unavailable (format nil "~a is not run here: ~a" label said))
+    (:timeout (format nil "~a was stopped after ~d second~:p~@[ (~(~a~))~]"
+                      label seconds (and (eql seconds (symbol-value seconds-setting)) seconds-setting)))
+    (:cancelled (format nil "~a was stopped" label))
+    (:too-much (format nil "~a printed more than it may" label))
+    (:file-limit (format nil "~a was stopped: it wrote a file larger than it may" label))
+    (:full (format nil "~a had too little room to write in~:[: ~a~;~]" label (string= said "") said))
+    (t (let* ((blanks '(#\Space #\Tab #\Newline #\Return))
+              ;; hidden before its first line is taken: a secret of several is found no more then
+              (said (string-left-trim blanks (tuatara.runtime:secrets-hidden (or said ""))))
+              (line (string-right-trim blanks (subseq said 0 (position #\Newline said)))))
+         (format nil "~a failed~@[: ~a~]" label
+                 (and (plusp (length line))
+                      (tuatara.runtime:escape-controls (subseq line 0 (min 300 (length line))))))))))
 
 (defun sandbox-run-on-file (path program arguments &rest keys)
   "Run PROGRAM with ARGUMENTS shut in, as SANDBOX-RUN does (KEYS are its own

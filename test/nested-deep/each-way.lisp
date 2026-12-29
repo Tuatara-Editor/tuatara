@@ -63,6 +63,15 @@ are read, those numbered from FROM below BELOW."
         count (tuatara.syntax:compile-pattern (format nil "~a~d" (nested "(?:" "(?=$^\\n)k" "){1,2}" 4) i)
                                               :untrusted t)))
 
+(defun look-alikes-listed (pattern regex)
+  "How many places of a short text look like PATTERN, a regular expression when
+REGEX is true, as the command that lists them finds them."
+  (let ((buffer (or (tuatara.buffer:find-buffer "deep") (tuatara.buffer:make-buffer "deep" :text "kiwi (( sss"))))
+    (nth-value 1 (tuatara.defaults::look-for-look-alikes
+                  buffer (tuatara.buffer:buffer-version buffer) 0 11 pattern regex
+                  (or (tuatara.defaults::make-pattern-matcher pattern :regex regex)
+                      (error "~a is not searched for" pattern))))))
+
 (defun case-tried (case)
   "A function that gives the reader CASE names its text once, and returns what came of it."
   (let* ((open (concatenate 'string "(" *letters*))
@@ -127,6 +136,27 @@ are read, those numbered from FROM below BELOW."
             ((is-p "look-alikes")
              ;; short, as a long pattern may be refused for its length alone
              (lambda () (tuatara.syntax:compile-look-alikes (nested "(abcdef" "a" ")" 400) nil)))
+            ;; as the command that lists what looks like the search does: found as it is written, not widened
+            ((is-p "look-alikes of a search")
+             (lambda () (look-alikes-listed (nested "(?:" "s" ")+" 12) t)))
+            ((is-p "look-alikes of literal brackets")
+             (lambda () (look-alikes-listed (repeated "(" 700) nil)))
+            ;; near the most that is taken, where the stack is fullest
+            ((is-p "look-alikes of the deepest groups")
+             (lambda () (look-alikes-listed (nested "(" "s" ")" 249) t)))
+            ((is-p "look-alikes of the longest row")
+             (lambda () (look-alikes-listed (repeated "1" 3100) nil)))
+            ;; what narrows a list is joined into one pattern to be lit, its groups counted and numbered anew
+            ((is-p "filter of a list")
+             (lambda ()
+               (string= groups (tuatara.defaults::shift-group-references (tuatara.defaults::pattern-closed groups) 1))))
+            ((is-p "filters lit as one")
+             (let ((filters (format nil "(?i:~a)|(?i:x)" (nested "(" "a" ")" 250))))
+               (lambda () (nth-value 1 (tuatara.defaults::make-pattern-matcher filters :regex t)))))
+            ((is-p "file names of a mode")
+             (lambda ()
+               (tuatara.modes::register-major-mode 'nested-deep-mode 'tuatara.defaults::text-mode "Deep."
+                                                   :patterns (list groups))))
             ((is-p "link") (lambda () (tuatara.defaults::follow-formatted-files-link few-letters)))
             ((is-p "block")
              (lambda () (tuatara.defaults::formatted-block-scanner (list :regexp few-letters) :regexp nil)))

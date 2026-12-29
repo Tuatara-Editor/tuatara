@@ -387,20 +387,22 @@ saved in: NAME-media beside NOTE."
 
 (defun template-import-commit (places files)
   "Write FILES, each (PATH . CONTENTS) as TEMPLATE-IMPORT-WRITE takes them, all
-made before; when one cannot be written, take away again each of PLACES, the
-files and directories the import makes, so that a failed import leaves nothing
-behind and can be tried again. PLACES are looked at once more first
-\(TEMPLATE-IMPORT-CHECK-FREE): one made since the import began is left as it is,
-and nothing is written."
+made before; when one cannot be written, or you stop it, take away again each
+of PLACES, the files and directories the import makes, so that a failed import
+leaves nothing behind and can be tried again. PLACES are looked at once more
+first (TEMPLATE-IMPORT-CHECK-FREE): one made since the import began is left as
+it is, and nothing is written."
   (template-import-check-free places)
-  (handler-bind ((error (lambda (condition)
-                          (declare (ignore condition))
-                          (dolist (place places)
-                            (when (tuatara.io:path-stamp place :follow nil :failure nil)
-                              (ignoring-errors-reported ("taking away ~a" (abbreviated-path place))
-                                                        (tuatara.io:delete-tree place)))))))
-    (loop for (path . contents) in files
-          do (template-import-write path contents))))
+  (let ((written nil))
+    (unwind-protect
+         (progn (loop for (path . contents) in files
+                      do (template-import-write path contents))
+                (setf written t))
+      (unless written
+        (dolist (place places)
+          (when (tuatara.io:path-stamp place :follow nil :failure nil)
+            (ignoring-errors-reported ("taking away ~a" (abbreviated-path place))
+              (tuatara.io:delete-tree place))))))))
 
 (defun template-import-title (part)
   "The title of the document being imported: its title field's, else the one its

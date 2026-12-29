@@ -88,6 +88,33 @@ for up to SECONDS; NIL when it is not called."
       (true (find file (tuatara.defaults::auto-save-copies)
                   :key (lambda (copy) (getf copy :file)) :test #'string=)))))
 
+(define-test (files-and-lists auto-saves-deleted-asked-with-names-escaped)
+  ;; the question before auto-saved copies are deleted shows a name holding a line end or a mark turning the text's
+  ;; direction as escapes, in both of its lists: the files, and those open here with changes not saved
+  (with-test-directory (dir)
+    (let* ((buffer (tuatara.defaults::buffer-in-mode "*Auto-saves*" 'tuatara.defaults::auto-saves-mode))
+           (file (format nil "~aplan~cb~ctxt" (namestring dir) #\Newline (code-char #x202E)))
+           (copy (list :file file :copy (format nil "~acopy" (namestring dir))))
+           (asked nil))
+      (flet ((given (value) (lambda (function &rest arguments) (declare (ignore function arguments)) value)))
+        (sb-int:encapsulate 'tuatara.defaults::list-entries-of 'given (given (list copy)))
+        (sb-int:encapsulate 'tuatara.defaults::auto-saves-in-use 'given
+                            (given (list (tuatara.defaults::auto-save-copy-key copy))))
+        (sb-int:encapsulate 'tuatara.command:yes-or-no-p* 'recorded
+                            (lambda (function prompt &key details)
+                              (declare (ignore function prompt))
+                              (setf asked details)
+                              nil))
+        (unwind-protect
+             (tuatara.defaults::delete-entries (tuatara.modes:buffer-major-mode buffer) buffer '() :deletion)
+          (sb-int:unencapsulate 'tuatara.defaults::list-entries-of 'given)
+          (sb-int:unencapsulate 'tuatara.defaults::auto-saves-in-use 'given)
+          (sb-int:unencapsulate 'tuatara.command:yes-or-no-p* 'recorded)
+          (tuatara.buffer:kill-buffer buffer)))
+      (true (search "plan^Jb<202E>txt" asked) "~a" asked)
+      (true (search "copied again soon: plan^Jb<202E>txt" asked) "~a" asked)
+      (false (find (code-char #x202E) asked)))))
+
 (define-test (files-and-lists auto-saves-listed-away-from-the-editor)
   ;; the copies are looked at on a thread of their own, so a drive not answering holds nothing up
   (with-test-directory (dir)
@@ -189,10 +216,24 @@ which gives the directory, or :FAILED when it is refused."
                            (handler-case (tuatara.defaults::unpacked-appimage program cancel)
                              (error () :failed)))))
 
-(defun forget-unpacked (name)
-  "Delete what the AppImage NAME was unpacked into in the cache."
-  (ignore-errors (tuatara.io:delete-tree (tuatara.defaults::private-cache-directory
-                                          (format nil "appimages/~a/" name)))))
+(defun forget-unpacked (program)
+  "Delete what the AppImage PROGRAM was unpacked into in the cache."
+  (ignore-errors (tuatara.io:delete-tree (tuatara.defaults::appimage-directory program))))
+
+(define-test (files-and-lists appimages-of-one-name-kept-apart)
+  ;; two AppImages of one name in two directories do not take away what the other was unpacked into
+  (with-test-directory (dir)
+    (let ((programs (loop for place in '("a/" "b/")
+                          for directory = (merge-pathnames place dir)
+                          do (ensure-directories-exist directory)
+                          collect (slow-unpacker directory "kea" 0))))
+      (unwind-protect
+           (let ((unpacked (loop for program in programs
+                                 collect (tuatara.defaults::unpacked-appimage program (list nil)))))
+             (false (apply #'string= unpacked))
+             (dolist (directory unpacked)
+               (true (probe-file (concatenate 'string directory "late")) "~a" directory)))
+        (mapc #'forget-unpacked programs)))))
 
 (define-test (files-and-lists appimage-unpacked-once-at-a-time)
   ;; two unpackings of one program at once: the second waits for all of the first, AppRun written
@@ -209,7 +250,7 @@ which gives the directory, or :FAILED when it is refused."
                (true (stringp a))
                (is equal a b)
                (true late)))
-        (forget-unpacked "slow-unpacker")))))
+        (forget-unpacked program)))))
 
 (define-test (files-and-lists appimage-wait-stopped)
   ;; a wait for another unpacking to end is stopped when the job is
@@ -225,7 +266,7 @@ which gives the directory, or :FAILED when it is refused."
                ;; a hang guard, not a budget: on the coarse clock so that it fails wherever it runs
                (true (< (- (get-internal-real-time) start) (* 2 internal-time-units-per-second))))
              (sb-thread:join-thread first :default nil :timeout 30))
-        (forget-unpacked "stopped-unpacker")))))
+        (forget-unpacked program)))))
 
 (define-test (files-and-lists session-point-on-a-character)
   ;; a point kept inside a character, the file changed since, opens on that character's start

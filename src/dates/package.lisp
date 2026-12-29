@@ -15,6 +15,7 @@ also reads dates and times where a text writes them.")
            #:iso-week-monday
            #:year-day #:leap-year-p #:month-length #:valid-date-p #:add-months
            #:day-universal-time #:time-day #:local-offset #:+unix-epoch+ #:mtime-universal-time
+           #:stamp-modified-time
            #:*weekday-names* #:*short-weekday-names* #:*month-names* #:*short-month-names* #:weekday-of-word
            #:month-of-word #:*ordinal-words* #:ordinal-of-word
            #:format-day #:format-time #:short-time-words #:read-date-text #:pdf-date-words #:iso-date-time

@@ -14,6 +14,24 @@
 network file system, where another machine's writes raise no inotify event
 here, or in a directory no inotify watch could be had for.")
 
+(defvar *inotify-asked-again* 60
+  "Seconds before the watcher, given no inotify instance as the account has as many as
+the system allows, asks for one again, while something is polled for want of it.")
+
+(defvar *inotify-missing-said* nil
+  "True once it was said that no inotify instance could be had (SAY-INOTIFY-MISSING).")
+
+(defun say-inotify-missing ()
+  "Say once, in *Messages* (TUATARA.RUNTIME:HOST-KEEP-NOTE), that files are looked at
+every few seconds as no inotify instance could be had. Returns NIL."
+  (unless (shiftf *inotify-missing-said* t)
+    (tuatara.runtime:host-keep-note
+     tuatara.runtime:*host*
+     (format nil "No inotify instance could be had (your programs may hold as many as ~
+                  fs.inotify.max_user_instances allows): files changed on disk are noticed by a look every ~
+                  ~d second~:p" *poll-interval*)))
+  nil)
+
 (defvar *settle-time* 1/5
   "Seconds a file being written must be left alone before it is looked at, so
 that a burst of writes makes one look.")
@@ -269,6 +287,27 @@ name. An event is then a look in two tables, however many files are watched."
     (dolist (watch watches table)
       (setf (gethash (directory-watch-directory watch) table) watch))))
 
+(defun burst-due (first now quiet)
+  "When to look at what changed at NOW, the first time in this burst of changes
+at FIRST, in internal real time: once nothing more changes for QUIET seconds,
+at most *SETTLE-LIMIT* after the first."
+  (min (+ now (seconds-units quiet)) (+ first (seconds-units *settle-limit*))))
+
+(defun note-directory-gone (names places directories now)
+  "Have the files of the directories NAMES, gone away, looked at at once, found
+in PLACES (ITEMS-BY-PLACE), and polled from then on, the directories no longer
+among DIRECTORIES, those watched."
+  (dolist (directory names)
+    (remhash directory directories)
+    (let ((in (gethash directory places)))
+      (when in
+        (maphash (lambda (file items)
+                   (declare (ignore file))
+                   (dolist (item items)
+                     (setf (watch-item-polled item) t
+                           (watch-item-due item) now)))
+                 in)))))
+
 (defun note-watch-event (items places event wds directories now &optional inotify)
   "Set when to look at the ITEMS inotify's EVENT (WD MASK NAME) concerns,
 found in PLACES (ITEMS-BY-PLACE). A file written to is looked at once its
@@ -279,36 +318,24 @@ events were lost. A directory's files are looked at when it went away, polled
 from then on (its watch ended in INOTIFY, which goes on watching a directory
 moved)."
   (destructuring-bind (wd mask name) event
-    (flet ((due-now (item) (setf (watch-item-due item) now)))
+    (let ((names (gethash wd wds)))
       (cond ((= wd -1)
-             (when (logtest mask +in-queue-overflow+) (mapc #'due-now items)))
-            (t
-             (let ((names (gethash wd wds)))
-               (when names
-                 (if (logtest mask +in-directory-gone+)
-                     (progn (remhash wd wds)
-                            (when inotify (inotify-unwatch inotify wd))
-                            (dolist (directory names)
-                              (remhash directory directories)
-                              (let ((in (gethash directory places)))
-                                (when in
-                                  (maphash (lambda (file its)
-                                             (declare (ignore file))
-                                             (dolist (item its)
-                                               (setf (watch-item-polled item) t)
-                                               (due-now item)))
-                                           in)))))
-                     (when name
-                       (let ((file (tuatara.text:octets-string name))
-                             (quiet (if (= mask +in-modify+) *settle-time* *burst-time*)))
-                         (dolist (directory names)
-                           (let ((in (gethash directory places)))
-                             (dolist (item (and in (gethash file in)))
-                               (let ((first (or (watch-item-first item) now)))
-                                 (setf (watch-item-first item) first
-                                       (watch-item-due item)
-                                       (min (+ now (seconds-units quiet))
-                                            (+ first (seconds-units *settle-limit*))))))))))))))))))
+             (when (logtest mask +in-queue-overflow+)
+               (dolist (item items) (setf (watch-item-due item) now))))
+            ((null names))
+            ((logtest mask +in-directory-gone+)
+             (remhash wd wds)
+             (when inotify (inotify-unwatch inotify wd))
+             (note-directory-gone names places directories now))
+            (name
+             (loop with file = (tuatara.text:octets-string name)
+                   with quiet = (if (= mask +in-modify+) *settle-time* *burst-time*)
+                   for directory in names
+                   for in = (gethash directory places)
+                   do (dolist (item (and in (gethash file in)))
+                        (let ((first (or (watch-item-first item) now)))
+                          (setf (watch-item-first item) first
+                                (watch-item-due item) (burst-due first now quiet))))))))))
 
 (defun note-directory-event (watches by-name event wds now)
   "Set when to look at the directories of WATCHES inotify's EVENT (WD MASK
@@ -322,8 +349,7 @@ every *POLL-INTERVAL* seconds until it can be watched again."
     (flet ((due (watch)
              (let ((first (or (directory-watch-first watch) now)))
                (setf (directory-watch-first watch) first
-                     (directory-watch-due watch) (min (+ now (seconds-units *burst-time*))
-                                                      (+ first (seconds-units *settle-limit*)))))))
+                     (directory-watch-due watch) (burst-due first now *burst-time*)))))
       (cond ((= wd -1) (when (logtest mask +in-queue-overflow+) (mapc #'due watches)))
             ((= mask +in-modify+))
             (t (dolist (directory (gethash wd wds))
@@ -382,11 +408,12 @@ returned as a second value."
                                (list result)))))))
      failed)))
 
-(defun tell-editor ()
+(defun tell-editor (buffers)
   "Wake the editor (HOST-WAKE), on the watcher's thread, to take in what the
-watcher found (TAKE-FILE-LOOKS)."
+watcher found (TAKE-FILE-LOOKS, TAKE-DIRECTORY-NEWS), of the files of
+BUFFERS."
   (tuatara.runtime:ignoring-errors-reported ("taking in what the file watcher found")
-    (tuatara.runtime:host-wake tuatara.runtime:*host*)))
+    (tuatara.runtime:host-wake tuatara.runtime:*host* buffers)))
 
 (defun soonest-due (items)
   "The soonest time any of ITEMS is due to be looked at, or NIL when none is."
@@ -396,12 +423,24 @@ watcher found (TAKE-FILE-LOOKS)."
         (when (and due (or (null soonest) (< due soonest)))
           (setf soonest due))))))
 
+(defun inotify-asker ()
+  "A function of the time now that returns an inotify instance (INOTIFY-OPEN), asked for
+when *INOTIFY-ASKED-AGAIN* seconds are over since this was called or it last asked.
+NIL when they are not, or none could be had, which it says once (SAY-INOTIFY-MISSING)."
+  (let ((due (+ (get-internal-real-time) (seconds-units *inotify-asked-again*))))
+    (lambda (now)
+      (or (when (>= now due)
+            (setf due (+ now (seconds-units *inotify-asked-again*)))
+            (inotify-open))
+          (say-inotify-missing)))))
+
 (defun watcher-loop ()
   "What the watcher thread does: take requests, read inotify's events, look at
 the files whose time has come, report what changed, and wait for the next of
 these, which may be a long time; no looking without cause but for polled files.
 A file or a listed directory polled for want of a watch has its watch asked
-for again as often as it is looked at. What goes wrong in one turn costs that
+for again as often as it is looked at. Without an inotify instance one is asked for
+now and then, while something waits for it (INOTIFY-ASKER). What goes wrong in one turn costs that
 turn, not the watcher (a failed look at a file costs that file alone): for
 *POLL-INTERVAL* after it no file or directory is looked at and the watcher is
 woken only by requests, so that a fault that comes back every turn is not met
@@ -417,6 +456,7 @@ inotify descriptor is closed when the thread ends."
         (watches '())
         (by-name (make-hash-table :test 'equal))
         (again 0)
+        (ask (inotify-asker))
         (quiet 0))
     (labels ((watch (wanted)
                (setf requests wanted
@@ -437,8 +477,11 @@ inotify descriptor is closed when the thread ends."
                      ;; the lists' first: the files' forgets a directory gone
                      (note-directory-event watches by-name event wds now)
                      (note-watch-event items places event wds directories now inotify)))
+                 ;; the interval may have been shortened since
+                 (setf again (min again (+ now (seconds-units *poll-interval*))))
                  (when (and (>= now again) (or (watch-wanted-p items) (some #'directory-watch-polled watches)))
                    (setf again (+ now (seconds-units *poll-interval*)))
+                   (unless inotify (setf inotify (funcall ask now)))
                    (watch requests)
                    (when (some #'directory-watch-polled watches)
                      (setf watches (rewatch-directories watches (mapcar #'directory-watch-directory watches)
@@ -450,11 +493,12 @@ inotify descriptor is closed when the thread ends."
                        (setf quiet (+ now (seconds-units *poll-interval*))))
                      (when found
                        (sb-concurrency:send-message *look-results* (cons :news found))
-                       (tell-editor)))
+                       (tell-editor (mapcar #'first found))))
                    (let ((changed (look-at-due-directories watches now)))
                      (when changed
                        (sb-concurrency:send-message *directory-news* changed)
-                       (tell-editor)))))
+                       ;; a list of a directory changed is read again, its text then another
+                       (tell-editor '())))))
                nil))
       (unwind-protect
            (loop
@@ -486,7 +530,7 @@ of those directories then told of, as any may have changed meanwhile."
   (unless (and *watcher* (sb-thread:thread-alive-p *watcher*))
     (when (and *watcher* *watched-directories*)
       (sb-concurrency:send-message *watcher-requests* (list :directories *watched-directories*)))
-    (setf *watcher* (tuatara.runtime:make-guarded-thread #'watcher-loop :name "tuatara file watcher"))
+    (setf *watcher* (tuatara.runtime:make-guarded-thread #'watcher-loop :name "tuatara file watcher" :kept t))
     (when *watched* (sb-concurrency:send-message *watcher-requests* (list :watch *watched*))))
   (sb-concurrency:send-message *watcher-requests* request)
   (wake *watcher-wake*))

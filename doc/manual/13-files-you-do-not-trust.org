@@ -39,7 +39,7 @@ found where they are on the machine at hand:
 - =:temporary=, the temporary directories =/tmp/= and =/var/tmp/=, where
   browsers and mail programs put what they open.
 
-Two more kinds of file are untrusted wherever they are. The copies of outside
+Three more kinds of file are untrusted wherever they are. The copies of outside
 files Tuatara keeps in its cache (those it hands to the desktop's programs,
 those read from other machines, those given to programs shut in, and what a
 package writes there, such as the messages of a mailbox) are untrusted. So is a
@@ -47,20 +47,40 @@ file marked as come from outside, or in a directory so marked. Firefox and
 Chromium give what they download the extended attribute =user.xdg.origin.url=,
 which stays with the file when you move it on the same drive. Tuatara gives it
 to what it makes from an untrusted file: what rimu copies, moves or hard-links
-out of your downloads, what it unpacks from an archive there, what it copies
+out of your downloads, what it unpacks from an archive there, an archive it
+packs of such a file or of a directory holding one at any depth, what it copies
 from another machine not on your list of trusted servers, a file saved out of
-such a PDF, what gpg decrypts or signs of such a file, and the directory a
-package's program shut in writes in. So an archive downloaded and unpacked into
+such a PDF, what gpg decrypts or signs of such a file, the copy that ~C-x C-w~
+writes of a file opened safely when the copy is kept safe, whether you answered
+so or it is kept so without a question, and the directory a package's program
+shut in writes in. So an archive downloaded and unpacked into
 =~/Work/= stays untrusted, and so does a project made of it or holding it at its
 top: its git, language servers and builds run nothing until you trust it. The
 top is not looked through when it holds more than 2000 entries; such a project
 is not trusted until you say so. Where the drive keeps no extended attributes,
 and for a hard link to evidence or evidence moved out, on which nothing is ever
 written, Tuatara remembers such a file in the list =from-outside= in its state
-directory instead, every one kept until you take its line out. Tuatara reads the
-mark without changing the file's times. To trust such a file, take the mark away
-with =setfattr -x user.xdg.origin.url FILE= (or from the directory holding it),
-or copy it with a program other than Tuatara that leaves the mark behind.
+directory instead, before the file has its name. A line stays until you take it
+out, also when the file is gone; Tuatara takes out only those it wrote for files
+it then did not make, and that of a file it replaces by one of your own. When a
+file of your own comes to such a name in another way, or in a directory that
+replaces one, it is untrusted until you take the line out. While another Tuatara
+is at the list, or the disk is slow to take it, a file is not given its name and
+you are told to try again. The line written for it is taken out as the next copy
+or renaming ends, if the file did not come by then. Tuatara reads the mark
+without changing the file's times. To trust such a file, take the mark away with
+=setfattr -x user.xdg.origin.url FILE= (or from the directory holding it), or
+copy it with a program other than Tuatara that leaves the mark behind.
+
+What you write from a file you chose to trust is your own, and gets no mark. So
+it is with a copy you answered ~n~ for, and after =M-x end-safe-visit=: the file
+~C-x C-w~ writes, the code tangled from a note and the document it is exported
+to are then trusted, though the file they came from is still marked.
+
+The third kind is what a copy, a renaming of several files, a packing or an
+unpacking leaves under a hidden name (=.tuatara-copy-...=,
+=.tuatara-rename-...=, =.NAME....part=, =.unpacking...part=) when Tuatara or the
+system ends in the midst of it.
 
 Clone or download what others made into one of these directories, or add the
 directory you keep such things in:
@@ -700,14 +720,18 @@ PDF sees the document's directory, the TeX installation and your own fonts, all
 read-only, and writes only in its own working directory; so do biber, bibtex and
 makeindex when they make the document's bibliography and index. A directory is
 shown where it really is, a link followed first, and some are never shown: your
-home directory, one that holds it, the places where programs outside the
-room keep the sockets they are reached through, with every directory in them,
-and =/run=, where the system's services keep theirs, but for =/run/media=,
-where drives are mounted. A network share or a telephone the desktop mounts
-under =/run/user/=, and the files of the document portal, are among those.
+home directory, one that holds it, the directories your private keys are in
+(=~/.ssh= and =~/.gnupg=), the places where programs outside the room keep the
+sockets they are reached through, with every directory in them, and =/run=,
+where the system's services keep theirs, but for =/run/media=, where drives are
+mounted. A network share or a telephone the desktop mounts under =/run/user/=,
+and the files of the document portal, are among those. The one exception is an
+archive you make of your keys, or unpack beside them.
 When a note's directory is left out so, TeX sees the note alone and its
-pictures named one by one, and a formatter runs from =/tmp=; the debug log, and
-a formatter's failure, say which directory was left out and why. For a formatter
+pictures named one by one, so that a file it reads with =\input= is not found;
+the echo area says which directory was left out and why, whether the PDF is made
+or not. A formatter then sees the file and the settings files of formatters
+alone (chapter 14). For a formatter
 that cannot work shut in, set =*format-in-sandbox*= to =nil=: formatters then
 run as any program does, and only for projects you trust.
 Language grammars run in it too, where a sandbox exists. Without a sandbox, the

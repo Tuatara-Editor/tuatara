@@ -29,6 +29,17 @@
     (false (tuatara.display:hex-view-p (session-buffer editor)))
     (is string= "Hello, world!" (string-right-trim " " (tuatara.frontend.fake:fake-screen-line f 0)))))
 
+(define-test (hex-and-sums hex-view-names-no-line-ending)
+  ;; octets are no lines: the mode line tells the file's line ending only while it is shown as text
+  (uiop:with-temporary-file (:pathname file :type "txt")
+    (alexandria:write-string-into-file (format nil "a~c~%b~c~%" #\Return #\Return) file :if-exists :supersede)
+    (let* ((editor (nth-value 1 (run-keys "" :file file)))
+           (buffer (session-buffer editor)))
+      (flet ((said () (or (tuatara.defaults::files-mode-line editor buffer) "")))
+        (true (search "CRLF" (said)))
+        (setf (tuatara.display:hex-view-p buffer) t)
+        (false (search "CRLF" (said)))))))
+
 (define-modal-test (hex-and-sums hex-motion)
   ;; NORMAL state's h j k l, g h, g l, g g and g e move by octets and rows of sixteen
   (flet ((hex-after (keys)
@@ -240,7 +251,7 @@
 (define-test (hex-and-sums sha256)
   ;; a buffer with no file: its whole text; the sum is shown, kept and put on the kill ring
   (multiple-value-bind (f editor) (run-keys "M-x s h a 2 5 6 - s u m RET" :text "abc" :width 140)
-    (true (tuatara.frontend.fake:fake-frame-showing f "SHA-256 of *scratch*'s text (3 octets): " *abc-sum*))
+    (true (tuatara.frontend.fake:fake-frame-showing f "SHA-256 of *scratch*'s text (3 octets), not of a file: " *abc-sum*))
     (is string= *abc-sum* (first (tuatara.command:editor-kill-ring editor)))
     (true (search *abc-sum* (tuatara.buffer:buffer-string (tuatara.buffer:find-buffer "*Messages*")))))
   ;; the selection only
@@ -261,8 +272,8 @@
                                       (run-keys "M-x s h a 2 5 6 - s u m RET" :text text :width 160))
       (declare (ignore editor))
       (true (tuatara.frontend.fake:fake-frame-showing f
-                                                      "Summing *scratch*'s text (3,000,000 octets) in the background"))
-      (true (tuatara.frontend.fake:fake-frame-showing f "SHA-256 of *scratch*'s text (3,000,000 octets): "
+                                                      "Summing *scratch*'s text (3,000,000 octets), not of a file in the background"))
+      (true (tuatara.frontend.fake:fake-frame-showing f "SHA-256 of *scratch*'s text (3,000,000 octets), not of a file: "
                                                       "2a152c894398719c0570f83fac34ac03a0f6e8e474b995c2403aa5434f7b9dd4")))))
 
 (define-test (hex-and-sums sha256-program)
@@ -270,12 +281,12 @@
   (let ((tuatara.defaults::*hash-library* nil))
     (multiple-value-bind (f editor) (run-keys "M-x s h a 2 5 6 - s u m RET" :text "abc" :width 140)
       (declare (ignore editor))
-      (true (tuatara.frontend.fake:fake-frame-showing f "SHA-256 of *scratch*'s text (3 octets): " *abc-sum*)))
+      (true (tuatara.frontend.fake:fake-frame-showing f "SHA-256 of *scratch*'s text (3 octets), not of a file: " *abc-sum*)))
     (let ((tuatara.defaults::*hash-piece* 1000) (text (make-string 3000000 :initial-element #\a)))
       (multiple-value-bind (f editor) (with-jobs-held-past-their-wait (tuatara.defaults::hash-job)
                                       (run-keys "M-x s h a 2 5 6 - s u m RET" :text text :width 160))
         (declare (ignore editor))
-        (true (tuatara.frontend.fake:fake-frame-showing f "SHA-256 of *scratch*'s text (3,000,000 octets): "
+        (true (tuatara.frontend.fake:fake-frame-showing f "SHA-256 of *scratch*'s text (3,000,000 octets), not of a file: "
                                                         "2a152c894398719c0570f83fac34ac03a0f6e8e474b995c2403aa5434f7b9dd4"))))))
 
 (define-test (hex-and-sums octets-sums-and-hashes)
@@ -312,7 +323,7 @@
         (let ((tuatara.defaults::*hash-library* library) (done (list 5)))
           (loop for (digest sum) in `((:sha256 ,*abc-sum*) (:sha1 "a9993e364706816aba3e25717850c26c9cd0d89d")
                                       (:md5 "900150983cd24fb0d6963f7d28e17f72"))
-                do (is equal (list sum 3) (multiple-value-list (tuatara:file-sum path digest :done done))))
+                do (is equal (list sum 3) (subseq (multiple-value-list (tuatara:file-sum path digest :done done)) 0 2)))
           (is = 14 (car done))))
       (sb-posix:symlink path link)
       (dolist (other (list link (tuatara.io:native dir) (tuatara.io:native (merge-pathnames "none" dir))))
@@ -359,7 +370,7 @@
   (let ((tuatara.defaults::*hash-library* nil) (tuatara.defaults::*hash-program* "false"))
     (multiple-value-bind (f editor) (run-keys "M-x s h a 2 5 6 - s u m RET" :text "abc" :width 140)
       (declare (ignore editor))
-      (true (tuatara.frontend.fake:fake-frame-showing f "Could not sum *scratch*'s text (3 octets): false failed"))))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Could not sum *scratch*'s text (3 octets), not of a file: false failed"))))
   ;; stopped at the start, nothing is summed
   (let ((job (tuatara.defaults::start-hash nil "nothing" 3 (tuatara.defaults::range-source (tuatara.text:string->rope "abc")
                                                                                              (list (cons 0 3))))))

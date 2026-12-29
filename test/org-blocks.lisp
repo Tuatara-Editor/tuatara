@@ -74,6 +74,46 @@
     (false (search "WAIT" replacement) "~s" replacement)
     (false (search "CANCELLED" replacement) "~s" replacement)))
 
+(define-test (org toc-of-headlines-too-deep-looks-at-few)
+  ;; headlines deeper than the table goes cost no work of their own, and the table is as if they were not there
+  (flet ((note (deep)
+           (with-output-to-string (s)
+             (format s "* Contents :TOC:~%")
+             (dolist (head '("Kea" "Moa :noexport_1:" "COMMENT Tui" "Weka"))
+               (format s "* ~a~%** Same~%" head)
+               (dotimes (i deep) (format s "*** Same [[a][~d]] :tag:~%" i))))))
+    (flet ((lines (text) (mapcar #'first (tuatara.defaults::toc-entries text)))
+           (work (text) (nth-value 1 (counting-calls (tuatara.defaults::org-links-as-labels)
+                                       (tuatara.defaults::toc-entries text)))))
+      (is equal (lines (note 0)) (lines (note 50)))
+      (is = 5 (length (lines (note 0))) "~s" (lines (note 0)))
+      (is = (work (note 0)) (work (note 50))))))
+
+(define-modal-test (org toc-not-made-is-said-with-the-save)
+  ;; why a save made no table is said beside the words of the save, which take its place
+  (with-test-directory (dir)
+    (let ((path (namestring (put-file (merge-pathnames "style.org" dir) (format nil "* C :TOC_2_plain:~%* Kea~%")))))
+      (let ((f (run-keys "j A ! ESC C-x C-s" :file path :width 160 :height 12)))
+        (true (message-says f "Wrote" "style.org; The table of contents is not made: no style \"plain\"")))
+      (forget-file-buffers))))
+
+(define-test (org line-ends-looked-up-only-where-they-differ)
+  ;; what is put in place of lines that end with newlines alone is put in as it is, however many lines there are; in a
+  ;; file with carriage returns each line keeps its end
+  (loop for (old crlf wanted calls) in (list (list "a~%b~%" nil "b~%c~%" 0)
+                                             (list "a^~%b^~%" t "b^~%c^~%" 1)
+                                             (list "a~%b^c~%" nil "b^c~%" 1))
+        do (flet ((text (control) (substitute #\Return #\^ (format nil control))))
+             (let ((buffer (org-internals-buffer (text old))))
+               (when crlf (setf (tuatara.buffer:buffer-line-ending buffer) :crlf))
+               (multiple-value-bind (kept looked)
+                   (counting-calls (tuatara.defaults::org-line-ends-matched)
+                     (tuatara.defaults::org-line-ends-kept buffer 0 (tuatara.buffer:buffer-size buffer)
+                                                           (text "b~%c~%")))
+                 (is string= (text wanted) kept "~s" old)
+                 (is = calls looked "~s" old))
+               (tuatara.buffer:kill-buffer buffer)))))
+
 (define-modal-test (org toc-in-markdown)
   ;; saving a Markdown file makes its table again; its links lead to their headings, RET and C-c C-o
   (with-test-directory (dir)

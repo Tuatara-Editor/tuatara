@@ -27,20 +27,30 @@ they stay the same."
 (defun call-with-question-details (details function)
   "Call FUNCTION, which asks a question at a short prompt, with DETAILS, the
 words a prompt has no room for: what its answers do, warnings, anything longer.
-DETAILS is a string or a list of pieces as PIECES-TEXT takes them, such as
-\(\"Warning\" . :warning); a key is shown as a key in a piece of its own, (KEY
-. :help-key-binding). Their text is shown as it is: marks of keys in it
-\(SUBSTITUTE-COMMAND-KEYS with :MARKS) are never read, so a name from a file
-shows every character it has. DETAILS may also be a function of the text typed
-so far giving those: they are shown again whenever it gives others (not EQ to
-the last), so that what is said can change as the answer is typed, a reason for
-a refusal gone once something is typed. It is called before each drawing and
-should be quick, giving the same object while nothing changes. They are shown
-in a window at the bottom of the frame, as tall as they need up to half of it,
-while the question is asked, and go when it ends, however it ends: answered,
-given up with \\`C-g', an error, the frame closed. With no DETAILS, or no
-editor running, FUNCTION alone. Every question function takes them as :DETAILS
-and calls this. FUNCTION's values."
+DETAILS is a list of lines, each shown on one line whatever it holds:
+- a string;
+- a piece, (TEXT . FACE), or a list of pieces and strings run together; a key is
+  a piece, (KEY . :help-key-binding);
+- (TEXT . :warning) alone on its line, a warning that is always in view, before
+  the question itself where the frame has no room for a window beside it;
+- (:answer KEY LINE ...), what the answer KEY, a string, does.
+A name from a file, a key or a server so shows every character it has: a line
+end or another control character in it is written out (ESCAPE-CONTROLS), and it
+can neither add a line nor pass for an answer, as the answers begin their lines
+with the key, coloured as one, and the other lines are then set in. DETAILS may
+also be a string, for words of the caller's own, taken as it is with its line
+ends: a name in it goes through ESCAPE-CONTROLS first. DETAILS may also be a
+function of the text typed so far giving those: they are shown again whenever
+it gives others (not EQ to the last), so that what is said can change as the
+answer is typed, a reason for a refusal gone once something is typed. It is
+called before each drawing and should be quick, giving the same object while
+nothing changes. They are shown in a window at the bottom of the frame, as tall
+as they need up to half of it, while the question is asked: where a warning or
+what an answer does would be out of view, the other lines are shortened in their
+middle, then left out and counted. They go when the question ends, however it
+ends: answered, given up with \\`C-g', an error, the frame closed. With no
+DETAILS, or no editor running, FUNCTION alone. Every question function takes them
+as :DETAILS and calls this. FUNCTION's values."
   (if (and details *editor*)
       (host-call-with-details tuatara.runtime:*host* details function)
       ;; the details of a question this one is asked inside are not this one's
@@ -49,37 +59,206 @@ and calls this. FUNCTION's values."
 
 (defun details-lines (&rest parts)
   "PARTS, each details as CALL-WITH-QUESTION-DETAILS takes them (a string or
-a list of pieces) or NIL, one after another, each part from a new line: one
-string when every part is a string, else one list of pieces; NIL when every
-part is NIL. Complexity: O(pieces)."
+a list of lines) or NIL, one after another, each part from a new line: one
+string when every part is a string, else one list of lines; NIL when every
+part is NIL. Complexity: O(size of the parts)."
   (let ((given (remove nil parts)))
     (if (every #'stringp given)
         (and given (format nil "~{~a~^~%~}" given))
-        (let ((pieces '()))
-          (dolist (part given)
-            (when pieces (push (string #\Newline) pieces))
-            (dolist (piece (if (listp part) part (list part)))
-              (push piece pieces)))
-          (nreverse pieces)))))
+        (loop for part in given
+              append (if (stringp part) (uiop:split-string part :separator '(#\Newline)) part)))))
 
-(defun details-with-words (details words)
-  "DETAILS as CALL-WITH-QUESTION-DETAILS takes them, or NIL, with WORDS, a
-string, after them past a blank line. For a function of the text typed, a
-function giving the same object while DETAILS gives the same."
-  (cond ((null details) words)
-        ((functionp details)
-         (let ((given nil) (joined nil))
-           (lambda (typed)
-             (let ((now (funcall details typed)))
-               (unless (and joined (eq now given))
-                 (setf given now joined (details-with-words now words)))
-               joined))))
-        (t (details-lines details "" words))))
+(defun details-with-answers (details answers)
+  "DETAILS as CALL-WITH-QUESTION-DETAILS takes them, or NIL, with ANSWERS, lines
+of the kind (:ANSWER KEY LINE ...), after them. For a function of the text
+typed, a function giving the same object while DETAILS gives the same."
+  (if (functionp details)
+      (let ((given nil) (joined nil))
+        (lambda (typed)
+          (let ((now (funcall details typed)))
+            (unless (and joined (eq now given))
+              (setf given now joined (details-with-answers now answers)))
+            joined)))
+      (details-lines details answers)))
+
+(defun answer-line-p (line)
+  "True when LINE, one of a question's details, says what an answer does:
+\(:ANSWER KEY LINE ...)."
+  (and (consp line) (eq (first line) :answer)))
+
+(defun details-line-pieces (line)
+  "LINE, one of a question's details but no answer, as pieces for PIECES-TEXT,
+their texts written so that they stay on one line and tell nothing that a
+variable marked secret holds (PROMPT-TOLD)."
+  (mapcar (lambda (piece)
+            (if (consp piece)
+                (cons (prompt-told (car piece)) (cdr piece))
+                (prompt-told piece)))
+          (if (or (stringp line) (and (stringp (car line)) (cdr line) (atom (cdr line))))
+              (list line)
+              line)))
+
+(defun warning-line-p (line)
+  "True when LINE, one of a question's details, is a warning: (TEXT . :WARNING)."
+  (and (consp line) (stringp (first line)) (eq (rest line) :warning)))
+
+(defun details-kept-p (details)
+  "True when DETAILS, as CALL-WITH-QUESTION-DETAILS takes them, have lines that are
+always in view: what an answer does (ANSWER-LINE-P), or a warning."
+  (and (listp details) (some (lambda (line) (or (answer-line-p line) (warning-line-p line))) details)))
+
+(defun details-shortened (details columns lines)
+  "DETAILS, a list of lines, for a window too low for them all: at most COLUMNS
+columns of each line, cut in its middle, the first line of each answer and the
+warnings whole; and only the first LINES of the others, then how many more there
+are; with LINES NIL the answers and the warnings alone. So a long name gives way,
+and never an answer or a warning."
+  (let ((left (or lines 0)) (more 0) (short '()))
+    (labels ((cut (line)
+               (let ((pieces (details-line-pieces line)))
+                 (list (cons (values (tuatara.display:fit-columns
+                                      (format nil "~{~a~}" (mapcar (lambda (p) (if (consp p) (car p) p)) pieces))
+                                      '() columns :middle t))
+                             ;; a line all in one face keeps it
+                             (and (null (rest pieces)) (consp (first pieces)) (cdr (first pieces)))))))
+             (say-more ()
+               (when (and lines (plusp more)) (push (format nil "and ~:d more" more) short))
+               (setf more 0)))
+      (dolist (line details)
+        (cond ((answer-line-p line)
+               (say-more)
+               (push (list* :answer (second line) (third line) (mapcar #'cut (nthcdr 3 line))) short))
+              ((warning-line-p line) (say-more) (push line short))
+              ((plusp left) (decf left) (push (cut line) short))
+              ((not (equal line "")) (incf more))))
+      (say-more))
+    (nreverse short)))
+
+(defun details-pieces (details)
+  "DETAILS, a string or a list of lines as CALL-WITH-QUESTION-DETAILS takes
+them, as pieces for PIECES-TEXT. The keys of its answers begin their lines, in
+their face and past a blank line; beside answers every other line is set in, so
+that none looks like one. What a variable marked secret holds is left out
+\(TUATARA.RUNTIME:SECRETS-HIDDEN). Complexity: O(size of DETAILS)."
+  (if (stringp details)
+      (list (tuatara.runtime:secrets-hidden details))
+      (let ((width (loop for line in details when (answer-line-p line) maximize (+ 2 (length (second line))) into most
+                         finally (return (and most (plusp most) most))))
+            (pieces '()) (answered nil))
+        (flet ((add (start line)
+                 (when pieces (push (string #\Newline) pieces))
+                 (when start (push start pieces))
+                 (setf pieces (revappend (details-line-pieces line) pieces))))
+          (dolist (line details)
+            (if (answer-line-p line)
+                (destructuring-bind (key first &rest more) (rest line)
+                  (when (and pieces (not answered)) (add nil ""))
+                  (add (cons key :help-key-binding)
+                       (list* (make-string (- width (length key)) :initial-element #\Space)
+                              (details-line-pieces first)))
+                  (dolist (further more) (add (make-string width :initial-element #\Space) further)))
+                (add (and width (not (equal line "")) "  ") line))
+            (setf answered (answer-line-p line))))
+        (nreverse pieces))))
 
 (defmacro asking-with-details ((details) &body body)
   "Run BODY, which asks a question, with DETAILS shown beside it
 \(CALL-WITH-QUESTION-DETAILS)."
   `(call-with-question-details ,details (lambda () ,@body)))
+
+(defvar *question-rows-over* 0
+  "How many rows the prompt of the question being asked takes over its last: the
+panel covers as many of the window its details are shown in, at the bottom of
+the frame.")
+
+(defun name-cut (prompt columns)
+  "PROMPT, a question, cut to take at most COLUMNS columns of the panel: its
+longest word, a name as a rule, in its middle, so that what is asked stays; the
+whole in its middle where that word is not what makes it long."
+  (let* ((word (reduce (lambda (a b) (if (> (length b) (length a)) b a))
+                       (uiop:split-string prompt :separator '(#\Space))))
+         (at (search word prompt))
+         (left (- columns (- (panel-columns prompt) (panel-columns word)))))
+    (flet ((fitted (text columns) (values (fit-panel-columns text '() columns :middle t))))
+      (cond ((<= (panel-columns prompt) columns) prompt)
+            ((>= left 12) (concatenate 'string (subseq prompt 0 at) (fitted word left)
+                                       (subseq prompt (+ at (length word)))))
+            (t (fitted prompt columns))))))
+
+(defun question-row-count (question room)
+  "How many rows of the panel QUESTION, a prompt, takes, ROOM columns left after
+it for an answer typed (PROMPT-BROKEN)."
+  (let ((width (max 10 (1- (editor-width *editor*)))))
+    (1+ (length (prompt-broken question width (- width room))))))
+
+(defun question-cut (before prompt end rows room)
+  "BEFORE, PROMPT and END, a question, as one text, PROMPT cut (NAME-CUT) by no more
+than it must be for the text to take at most ROWS rows (QUESTION-ROW-COUNT), and
+never to less than 45 columns, for what is asked to stay."
+  (flet ((question (columns) (concatenate 'string before (name-cut prompt columns) end)))
+    ;; from the most that could fit, as rows broken between words hold less
+    (loop for columns from (min (panel-columns prompt)
+                                (- (* rows (max 10 (1- (editor-width *editor*)))) room
+                                   (panel-columns before) (panel-columns end)))
+            downto 45
+          for question = (question columns)
+          when (<= (question-row-count question room) rows) return question
+          finally (return (question 45)))))
+
+(defun question-room (details)
+  "How many rows the prompt of a question with DETAILS may take, and as a second
+value whether there is room for a window with DETAILS too. With one, the prompt
+leaves it the rows of what must be in view (DETAILS-KEPT-P); without one, it may
+take all of the frame but three rows. As a third DETAILS, or what they give
+before anything is typed when they are a function."
+  (let* ((height (editor-height *editor*))
+         (most (max 1 (- height 3)))
+         (below (- height 1 (tuatara.display:area-least (tuatara.display:area-root (editor-window *editor*)) :stacked
+                                                        tuatara.display:*window-min-height*
+                                                        tuatara.display:*window-min-width*)))
+         (details (if (functionp details) (funcall details "") details)))
+    (cond ((null details) (values most nil nil))
+          ((< below tuatara.display:*window-min-height*) (values most nil details))
+          (t (let* ((width (max 10 (1- (editor-width *editor*))))
+                    (kept (and (details-kept-p details)
+                               (format nil "~{~a~}"
+                                       (mapcar (lambda (piece) (if (consp piece) (car piece) piece))
+                                               (details-pieces (details-shortened details width nil))))))
+                    (rows (reduce #'+ (tuatara.text:text-lines (or kept "."))
+                                  :key (lambda (line) (max 1 (ceiling (panel-columns line) width))))))
+               ;; the window's mode line is one of BELOW, and the prompt's last row none
+               (values (max 2 (min most (- below rows))) t details))))))
+
+(defun ask-until-answered (prompt keys details function &key typed)
+  "Ask PROMPT, ended by KEYS, the characters or key descriptions that answer it,
+with DETAILS beside it (CALL-WITH-QUESTION-DETAILS), until FUNCTION, called with
+what to show, which reads one answer, returns true: that. Asked again, it says
+first which answers it takes. With TYPED, for an answer ended with \\`RET', the
+prompt says so. In a small frame a long name in PROMPT is cut (NAME-CUT) where it
+does not fit beside KEYS and what must be in view of DETAILS; the warnings among
+these come before PROMPT where there is no room for a window."
+  (let* ((keys (answer-keys-words keys))
+         ;; before a long name in it is cut
+         (prompt (tuatara.runtime:secrets-hidden prompt))
+         (end (format nil " (~a~@[, then ~a~]) " keys
+                      (and typed (substitute-command-keys "\\<minibuffer>\\[minibuffer-finish]"))))
+         (again (format nil "Answer ~a. " keys))
+         ;; as much of the row as PROMPT-PIECES leaves for what is typed
+         (room (if (and typed *editor*) (floor (editor-width *editor*) 3) 0)))
+    (multiple-value-bind (rows window-p given) (if *editor* (question-room details) (values 1 t))
+      (let* ((warnings (if (and (not window-p) (listp given))
+                           (format nil "~{~a ~}" (mapcar (lambda (line) (prompt-told (first line)))
+                                                         (remove-if-not #'warning-line-p given)))
+                           ""))
+             (questions (mapcar (lambda (before)
+                                  (if *editor*
+                                      (question-cut before prompt end rows room)
+                                      (concatenate 'string before prompt end)))
+                                (list warnings (concatenate 'string again warnings))))
+             (*question-rows-over* (if *editor* (1- (question-row-count (second questions) room)) 0)))
+        (asking-with-details (details)
+          (loop for asked = (first questions) then (second questions)
+                  thereis (funcall function asked)))))))
 
 (defvar *answer-replay* nil
   "While one command runs at many places in turn, a cons: the answers to give
@@ -121,7 +300,9 @@ once it has handed it on. Every copy not returned is wiped, the question given u
       (if (not confirm)
           first
           (unwind-protect
-               (let ((second (read-string (password-prompt "Again: ") :update update)))
+               ;; its keys follow the first's at once
+               (let ((second (let ((*typed-ahead-answers* t))
+                               (read-string (password-prompt "Again: ") :update update))))
                  (unwind-protect
                       (if (string= first second)
                           (setf returned first)
@@ -309,17 +490,17 @@ be handled after the choice waiting for all the candidates is made."
     (case (tuatara.frontend:event-kind event)
       (:quit (keyboard-quit-signal))
       (:tick (when completion (funcall take-in)) nil)
-      (:said (setf (editor-deferred editor) (append (editor-deferred editor) (list event))) nil)
+      (:said (defer-event editor event) nil)
       ((:close :drop :detached)
        ;; the window closed, its screen gone or files dropped: the question ends as C-g ends it
-       (setf (editor-deferred editor) (append (editor-deferred editor) (list event)))
+       (defer-event editor event)
        (keyboard-quit-signal))
       (:key
        (let ((key (tuatara.frontend:event-key event)))
          (cond ((and (member (tuatara.frontend:key-base key) '(:down-mouse-1 :mouse-2))
                      (mouse-key-window editor key))
                 ;; a click in a window's text leaves the question, as C-g does, and then acts there
-                (setf (editor-deferred editor) (append (editor-deferred editor) (list event)))
+                (defer-event editor event)
                 (keyboard-quit-signal))
                ((and completion (completion-done-pending completion) (not (quit-key-p key)))
                 t)
@@ -392,63 +573,52 @@ forward with \\[minibuffer-next-history].
 COMPLETION, a COMPLETION, makes it a completing read (COMPLETING-READ).
 With FRESH, for a question that comes unasked, only keys pressed once it is
 shown count (CALL-ASKED-UNASKED): keys typed before never become part of it.
+With FRESH :TYPED those are thrown away alike, but keys being played answer it
+and what is typed is recorded. Without FRESH the work asking decides
+\(QUESTION-FRESH): so it is for every question asked once work in the background
+is done.
 With TRIM, the spaces and tabs at either end of the answer are left out.
 DETAILS, what the answer does, warnings and anything longer than the prompt
 should hold, are shown beside it while it is asked (CALL-WITH-QUESTION-DETAILS).
 While one command runs at many places, as at every cursor, the question is
 asked at the first and its answer given at the rest (*ANSWER-REPLAY*),
 CHANGED called once with it there."
-  (when details
-    (return-from read-string
-      (call-with-question-details details (lambda () (apply #'read-string prompt :details nil arguments)))))
-  (when trim
-    (return-from read-string
-      (string-trim '(#\Space #\Tab) (apply #'read-string prompt :trim nil arguments))))
-  (when fresh
-    (return-from read-string
-      ;; a question that comes unasked is never answered for it
-      (let ((*answer-replay* nil))
-        (call-asked-unasked prompt (lambda () (apply #'read-string prompt :fresh nil arguments))))))
-  ;; one command at many places: answered at the first, the answer given at the rest, as typing it would
+  (declare (ignore initial complete select-initial changed rewrite update keymap history completion))
+  (labels ((ask () (apply #'ask-in-minibuffer prompt :allow-other-keys t arguments))
+           ;; a question that comes unasked is never answered for it
+           (ask-fresh () (if (eq (question-fresh fresh) t)
+                             (let ((*answer-replay* nil)) (call-asked-unasked prompt #'ask))
+                             (ask)))
+           (ask-trimmed () (if trim (string-trim '(#\Space #\Tab) (ask-fresh)) (ask-fresh))))
+    (if details
+        (call-with-question-details details #'ask-trimmed)
+        (ask-trimmed))))
+
+(defun ask-in-minibuffer (prompt &key (initial "") complete select-initial changed rewrite update keymap history
+                                   completion fresh)
+  "Ask the question PROMPT in the minibuffer and return the text answered, or
+give the answer kept for it while one command runs at many places
+\(REPLAYED-ANSWER), CHANGED called with it. The keys are READ-STRING's."
   (multiple-value-bind (replayed found) (replayed-answer :text prompt)
     (when found
       (when changed (funcall changed replayed))
-      (return-from read-string replayed)))
+      (return-from ask-in-minibuffer replayed)))
   (let ((editor *editor*)
         (held '())
         (answered nil)
         (working nil)
+        (discard (eq :typed (question-fresh fresh)))
         (*minibuffer-initial-selected* (and select-initial (plusp (length initial))))
         (*minibuffer-deletion-mark* nil)
         (*question-last-command* nil)
         (*minibuffer-question-keymap* keymap)
         (*minibuffer-history* (and history (list history -1 nil))))
-    (when (editor-minibuffer-active editor) (refuse "The minibuffer is already in use"))
-    ;; a list of completions in a buffer closes when the minibuffer asks something
-    (close-popup editor)
-    (setf (editor-minibuffer-prompt editor) (values (escape-controls prompt))
-          (editor-minibuffer-text editor) (copy-seq initial)
-          (editor-minibuffer-point editor) (length initial)
-          (editor-minibuffer-count editor) nil
-          (editor-minibuffer-active editor) :reading
-          (editor-minibuffer-completer editor) complete
-          (editor-completion editor) completion
-          ;; what was said before the question is not shown in it
-          (editor-message editor) nil)
-    (unwind-protect
-         (prog1 (block reading
-                  (let ((*minibuffer-finish* (lambda (answer) (return-from reading (note-answer :text prompt answer)))))
-                    (flet ((take-in ()
-                             ;; what came in the background; a choice held back is made once all has come
-                             (take-in-source editor)
-                             (let ((completion (editor-completion editor)))
-                               (when (and completion (completion-done-pending completion)
-                                          (not (completion-working completion)))
-                                 (setf (completion-done-pending completion) nil)
-                                 ;; the keys typed while it waited: handled after it, as typed
-                                 (put-back-events editor held)
-                                 (setf held '())
-                                 (choose-minibuffer-answer editor)))))
+    (open-minibuffer editor prompt initial complete completion)
+    (flet ((take-in () (setf held (take-in-candidates editor held))))
+      (unwind-protect
+           (prog1 (block reading
+                    (let ((*minibuffer-finish* (lambda (answer)
+                                                 (return-from reading (note-answer :text prompt answer)))))
                       (take-in-source editor)
                       (loop
                         (when update
@@ -456,55 +626,93 @@ CHANGED called once with it there."
                             (setf working going
                                   (editor-minibuffer-count editor) count)
                             (when prompt
-                              (setf (editor-minibuffer-prompt editor) (values (escape-controls prompt))))))
+                              (setf (editor-minibuffer-prompt editor) (prompt-told prompt)))))
                         (refresh-question-details (editor-minibuffer-text editor))
                         (redisplay-or-say editor)
-                        (let* ((completion (editor-completion editor))
-                               (source (and completion (completion-source completion))))
-                          ;; what was asked for while the candidates were worked out may have started
-                          ;; work: whether more is coming, asked again before waiting; all come, shown so
-                          ;; first
-                          (when source
-                            (let ((was (completion-working completion)))
-                              (take-in)
-                              (when (and was (not (completion-working completion)))
-                                (redisplay-or-say editor))))
-                          (let ((event (if source
-                                           ;; candidates come from the background: woken for them, and
-                                           ;; looking again shortly while more may come
-                                           (let ((*background-work* (or *background-work*
-                                                                        (completion-working completion))))
-                                             (read-event editor :ticks t :pastes t
-                                                                :timeout (and (completion-working completion) 1/20)))
-                                           ;; UPDATE looks at each wake, its work done or not: what
-                                           ;; it shows may have changed, as a text searched does
-                                           (read-event editor :ticks (and update t) :pastes t
-                                                              :timeout (and (realp working) working))))
-                                (before (editor-minibuffer-text editor)))
-                            ;; what a key said is shown until the next one is typed
-                            (when (member (tuatara.frontend:event-kind event) '(:key :paste))
-                              (setf (editor-message editor) nil))
-                            ;; a choice waits for all to come: what is typed meanwhile is for after it
-                            (when (answer-event editor event #'take-in)
-                              (setf held (append held (list event))))
-                            (after-minibuffer-change editor before rewrite changed)))))))
-           (setf answered t))
-      (let ((popup (editor-popup editor)))
-        (when (and popup (eq (popup-target popup) :minibuffer))
-          (close-popup editor)))
-      ;; a secret given up: wiped here, as the one taking it wipes it once it is handed on
-      (when (and *minibuffer-hidden* (not answered))
-        (wipe-string (editor-minibuffer-text editor)))
-      (setf (editor-minibuffer-active editor) nil
-            (editor-minibuffer-prompt editor) nil
-            (editor-minibuffer-text editor) nil
-            (editor-minibuffer-count editor) nil
-            (editor-minibuffer-completer editor) nil
-            (editor-completion editor) nil
-            ;; a key sequence begun in the question ends with it
-            (editor-pending editor) '())
-      ;; the rows the candidates took go back to the windows before the command goes on
-      (fit-windows editor))))
+                        (when (shiftf discard nil) (discard-unless-playing editor))
+                        (let ((event (minibuffer-event editor #'take-in (and update t) working))
+                              (before (editor-minibuffer-text editor)))
+                          ;; what a key said is shown until the next one is typed
+                          (when (member (tuatara.frontend:event-kind event) '(:key :paste))
+                            (setf (editor-message editor) nil)
+                            (note-key-answered))
+                          ;; a choice waits for all to come: what is typed meanwhile is for after it
+                          (when (answer-event editor event #'take-in)
+                            (setf held (append held (list event))))
+                          (after-minibuffer-change editor before rewrite changed)))))
+             (setf answered t))
+        (close-minibuffer editor answered)))))
+
+(defun open-minibuffer (editor prompt initial complete completion)
+  "Begin the question PROMPT in EDITOR's minibuffer, INITIAL typed in it,
+COMPLETE and COMPLETION as READ-STRING takes them; refused while another is
+asked there."
+  (when (editor-minibuffer-active editor) (refuse "The minibuffer is already in use"))
+  ;; a list of completions in a buffer closes when the minibuffer asks something
+  (close-popup editor)
+  (setf (editor-minibuffer-prompt editor) (prompt-told prompt)
+        (editor-minibuffer-text editor) (copy-seq initial)
+        (editor-minibuffer-point editor) (length initial)
+        (editor-minibuffer-count editor) nil
+        (editor-minibuffer-active editor) :reading
+        (editor-minibuffer-completer editor) complete
+        (editor-completion editor) completion
+        ;; what was said before the question is not shown in it
+        (editor-message editor) nil))
+
+(defun close-minibuffer (editor answered)
+  "End the question in EDITOR's minibuffer, ANSWERED or given up."
+  (let ((popup (editor-popup editor)))
+    (when (and popup (eq (popup-target popup) :minibuffer))
+      (close-popup editor)))
+  ;; a secret given up: wiped here, as the one taking it wipes it once it is handed on
+  (when (and *minibuffer-hidden* (not answered))
+    (wipe-string (editor-minibuffer-text editor)))
+  (setf (editor-minibuffer-active editor) nil
+        (editor-minibuffer-prompt editor) nil
+        (editor-minibuffer-text editor) nil
+        (editor-minibuffer-count editor) nil
+        (editor-minibuffer-completer editor) nil
+        (editor-completion editor) nil
+        ;; a key sequence begun in the question ends with it
+        (editor-pending editor) '())
+  ;; the rows the candidates took go back to the windows before the command goes on
+  (fit-windows editor))
+
+(defun take-in-candidates (editor held)
+  "Take in the candidates that came in the background for the question in
+EDITOR's minibuffer. A choice that waited for them is made once all have come,
+the events HELD meanwhile put back to be handled after it, as typed. Returns
+those still held."
+  (take-in-source editor)
+  (let ((completion (editor-completion editor)))
+    (cond ((and completion (completion-done-pending completion) (not (completion-working completion)))
+           (setf (completion-done-pending completion) nil)
+           (put-back-events editor held)
+           (choose-minibuffer-answer editor)
+           '())
+          (t held))))
+
+(defun minibuffer-event (editor take-in ticks working)
+  "The next event for the question in EDITOR's minibuffer. While its
+candidates come from the background, TAKE-IN, a function of no arguments, takes
+in those there first, and the editor looks for more shortly. For any other
+question a :TICK comes back when the editor is woken with TICKS, and after
+WORKING seconds when that is a number (READ-STRING's UPDATE)."
+  (let* ((completion (editor-completion editor))
+         (source (and completion (completion-source completion))))
+    (cond (source
+           ;; what was asked for while the candidates were worked out may have started work: whether more is
+           ;; coming, asked again before waiting; all come, shown so first
+           (let ((was (completion-working completion)))
+             (funcall take-in)
+             (when (and was (not (completion-working completion)))
+               (redisplay-or-say editor)))
+           (let ((*background-work* (or *background-work* (completion-working completion))))
+             (read-event editor :ticks t :pastes t :timeout (and (completion-working completion) 1/20))))
+          ;; UPDATE looks at each wake, its work done or not: what it shows may have changed, as a text
+          ;; searched does
+          (t (read-event editor :ticks ticks :pastes t :timeout (and (realp working) working))))))
 
 (defun quit-key-p (key)
   "True when KEY is \\`C-g', the key that stops what the editor is doing, or
@@ -513,22 +721,25 @@ Escape while *ESCAPE-QUITS* says it does the same."
     (or (equal spec '(:ctrl #\g))
         (and tuatara-user:*escape-quits* (equal spec '(:escape))))))
 
-(defun wait-interruptibly (thread &key (message "Working...") (grace 1/10) stop seconds)
+(defun wait-interruptibly (thread &key (message "Working...") (grace *wait-grace*) stop seconds)
   "Wait for THREAD, work done for a command, to end, while the editor keeps
 reading keys, as WAIT-WHILE-INTERRUPTIBLY waits: MESSAGE shown once it has run
 GRACE seconds; \\`C-g' stops the waiting, and with STOP, a function of THREAD
 that should make it end soon, the work too; with SECONDS, the waiting stops
-after that long. True when THREAD ended by itself; else NIL and, as a second
-value, :RUNNING when it had not ended: never ended outright (which could cut
-it short inside a library, holding what others need), but left to end on its
-own."
+after that long, at once when none is left. True when THREAD ended by itself;
+else NIL and, as a second value, :RUNNING when it had not ended: never ended
+outright (which could cut it short inside a library, holding what others need),
+but left to end on its own."
   (let ((deadline (and seconds (tuatara.runtime:deadline-in seconds))))
     (multiple-value-bind (ended running)
         (wait-while-interruptibly (lambda (wait)
                                      (let ((wait (if deadline
                                                      (max 0 (min wait (tuatara.runtime:seconds-left deadline)))
                                                      wait)))
-                                       (and (eq :running (sb-thread:join-thread thread :timeout wait :default :running))
+                                       ;; a wait of no time is refused for a thread still running
+                                       (and (or (not (plusp wait))
+                                                (eq :running (sb-thread:join-thread thread :timeout wait
+                                                                                           :default :running)))
                                             (sb-thread:thread-alive-p thread)
                                             (or (null deadline) (< (get-internal-real-time) deadline)))))
                                   :message message :grace grace :stop (and stop
@@ -542,10 +753,6 @@ own."
   "The commands, symbols, that end the editor or close its client, once their
 question is answered: one typed while the editor waits for work ends the
 waiting, and runs then (ENDING-ASKED-P).")
-
-(defvar *ending-under-way* nil
-  "True while the editor does what is left to do as it is ended with no one to
-ask: that is waited for as ever, for as long as it is given.")
 
 (defgeneric host-ending-asked-p (host editor)
   (:documentation "True when something other than what is typed in EDITOR asked it to end, and it
@@ -601,11 +808,13 @@ told to stop (HOST-ENDING-ASKED-P). NIL once EDITOR is being ended."
 does what is left): nothing is then waited for long."
   (or *ending-under-way* (and editor (not (editor-running editor)))))
 
-(defun give-up-waiting ()
-  "Signal QUIT for a command whose waiting \\`C-g' ended, or that EDITOR was
-asked to end meanwhile (ENDING-ASKED-P), which is then said in place of Quit."
-  (keyboard-quit-signal (and *editor* (ending-asked-p *editor*)
-                             "Given up, not done: Tuatara was asked to end while this was waited for")))
+(defun give-up-waiting (&optional words)
+  "Signal QUIT for a command whose waiting \\`C-g' ended, saying WORDS, when
+given, in place of Quit; or that EDITOR was asked to end meanwhile
+\(ENDING-ASKED-P), which is then said instead."
+  (keyboard-quit-signal (if (and *editor* (ending-asked-p *editor*))
+                            "Given up, not done: Tuatara was asked to end while this was waited for"
+                            words)))
 
 (defun run-and-wait-interruptibly (work &key (message "Working...") (name "tuatara work"))
   "What WORK gives: a function of no arguments run on a thread of its own
@@ -618,7 +827,7 @@ the work left to end on its own. NIL when the work went wrong."
         (values (tuatara.runtime:thread-result thread 0))
         (give-up-waiting))))
 
-(defun wait-until-interruptibly (ready-p &key (message "Working...") (grace 1/10) wake)
+(defun wait-until-interruptibly (ready-p &key (message "Working...") (grace *wait-grace*) wake)
   "Wait until READY-P, a function of no arguments, is true, as
 WAIT-WHILE-INTERRUPTIBLY waits: the editor reading keys, MESSAGE shown after
 GRACE seconds, \\`C-g' stopping the waiting, the work going on. With WAKE, a
@@ -636,7 +845,7 @@ ready; else NIL, and :RUNNING as a second value."
                                             (sleep (min left 1/50)))))))
                             :message message :grace grace))
 
-(defun wait-while-interruptibly (running-p &key (message "Working...") (grace 1/10) stop thread)
+(defun wait-while-interruptibly (running-p &key (message "Working...") (grace *wait-grace*) stop thread)
   "Wait while RUNNING-P, a function of the seconds to wait at most, answers
 true, the work waited for going on, the editor reading keys all the while.
 Once the wait has gone GRACE seconds the echo area shows MESSAGE, a string or
@@ -653,7 +862,8 @@ with after the command. True when the work ended; else NIL and, as a second
 value, :RUNNING when it had not. Work told to stop that does not end within
 TUATARA.RUNTIME:*STOP-WAIT* seconds is left to end on its own, the echo area
 saying so, and THREAD, when given, the debug log. With no editor showing, it
-simply waits."
+simply waits. No key typed meanwhile answers what the command asks next
+\(*TYPED-AHEAD-ANSWERS*)."
   (let* ((editor *editor*)
          (frontend (and editor (frame-frontend (editor-frame editor))))
          (shown nil)
@@ -703,6 +913,12 @@ files dropped, text pasted."
           (append (remove :key (editor-unread editor) :key #'tuatara.frontend:event-kind)
                   (nreverse kept)))))
 
+(defun discard-unless-playing (editor)
+  "Throw away the keys typed to EDITOR and not read yet (DISCARD-TYPED-AHEAD),
+unless recorded keys play: those answer the question."
+  (unless (editor-keys-playing editor)
+    (discard-typed-ahead editor)))
+
 (defun read-key (prompt &key fresh)
   "Show PROMPT in the echo area, redisplay, and return the next key pressed,
 the cursor standing after PROMPT meanwhile (*KEY-QUESTION*). With FRESH, the
@@ -712,13 +928,16 @@ answer it, the key pressed is not recorded, and \\`C-g' there leaves the
 recording going; it is for a question no key typed ahead may answer, asked by
 Tuatara of itself. With FRESH :TYPED, for a question of a command you gave that
 no key typed ahead may answer, those keys are thrown away alike, but keys being
-played answer it and the key pressed is recorded. Signals QUIT when the
+played answer it and the key pressed is recorded. Without FRESH the work asking
+decides (QUESTION-FRESH): keys typed ahead answer what a key asks for at once,
+not what comes once work in the background is done. Signals QUIT when the
 frontend has nothing more to deliver. PROMPT leaves the echo area once the key
 is pressed, unless the key said something in its place."
   (multiple-value-bind (replayed found) (if (eq fresh t) (values nil nil) (replayed-answer :key prompt))
     (if found
         replayed
-        (let ((editor *editor*) (*key-question* t) (shown nil) (typed (eq fresh :typed)) (fresh (eq fresh t)))
+        (let* ((editor *editor*) (*key-question* t) (shown nil)
+               (how (question-fresh fresh)) (typed (eq how :typed)) (fresh (eq how t)))
           (when (editor-this-command editor)
             (pushnew (editor-this-command editor) *commands-reading-keys*))
           (flet ((answer ()
@@ -733,8 +952,9 @@ is pressed, unless the key said something in its place."
                        (call-asked-unasked prompt #'answer)
                        (progn (echo "~a" prompt)
                               (redisplay-or-say editor)
-                              (when (and typed (not (editor-keys-playing editor))) (discard-typed-ahead editor))
+                              (when typed (discard-unless-playing editor))
                               (answer)))
+              (note-key-answered)
               ;; the question goes once it is answered, unless the answer said something else
               (when (eq (editor-message editor) shown)
                 (setf (editor-message editor) nil))))))))
@@ -777,21 +997,20 @@ question Tuatara asks of itself rather than one a command you gave asks, the
 key is one pressed once the question is shown (READ-KEY with FRESH): keys
 typed before are thrown away, keys being recorded or played have no part in
 it, and \\`C-g' leaves a recording of keys going on. With FRESH :TYPED only the
-keys typed before are thrown away."
+keys typed before are thrown away. Without FRESH the work asking decides
+(QUESTION-FRESH)."
   (let* ((keys (mapcar (lambda (choice) (string (car choice))) choices))
-         (question (format nil "~a (~a) " prompt (answer-keys-words keys)))
-         (width (reduce #'max keys :key #'length :initial-value 0))
-         (lines (loop for (key . words) in choices
-                      when words collect (format nil "~va  ~a" width key words))))
-    (asking-with-details ((if lines (details-with-words details (format nil "~{~a~^~%~}" lines)) details))
-      (loop for asked = question then (format nil "Answer ~a. ~a" (answer-keys-words keys) question)
-            do (let ((key (read-key asked :fresh fresh)))
-                 (when (quit-key-p key) (quit-asking (eq fresh t)))
-                 (let* ((described (tuatara.frontend:key-description (tuatara.frontend:key-spec key)))
-                        (typed (if (and fold-case (= 1 (length described))) (string-downcase described) described))
-                        (typed (or (cdr (assoc typed aliases :test #'string=)) typed))
-                        (choice (find typed choices :key (lambda (choice) (string (car choice))) :test #'string=)))
-                   (when choice (return (car choice)))))))))
+         (answers (loop for (key . words) in choices
+                        when words collect (list :answer (string key) words))))
+    (ask-until-answered
+     prompt keys (if answers (details-with-answers details answers) details)
+     (lambda (asked)
+       (let ((key (read-key asked :fresh fresh)))
+         (when (quit-key-p key) (quit-asking (eq (question-fresh fresh) t)))
+         (let* ((described (tuatara.frontend:key-description (tuatara.frontend:key-spec key)))
+                (typed (if (and fold-case (= 1 (length described))) (string-downcase described) described))
+                (typed (or (cdr (assoc typed aliases :test #'string=)) typed)))
+           (car (find typed choices :key (lambda (choice) (string (car choice))) :test #'string=))))))))
 
 (defun y-or-n-p* (prompt &key fresh details)
   "Ask PROMPT, a question whose answer is easily undone, answered by one
@@ -799,7 +1018,8 @@ key, y or n, no RET (READ-KEY-CHOICE): true for y, false for n, in either
 case; any other key says which keys answer and asks again; \\`C-g' signals
 QUIT. With FRESH, for a question that comes without a command of yours asking
 it (a language server's, one while you type), only a key pressed once it is
-shown answers it (READ-KEY-CHOICE's FRESH, and its :TYPED). A question whose
+shown answers it (READ-KEY-CHOICE's FRESH, and its :TYPED); so it is by itself
+for a question asked once work in the background is done. A question whose
 yes destroys or writes over what cannot be had back asks for a typed answer
 instead (YES-OR-NO-P*). DETAILS are shown beside it while it is asked
 \(CALL-WITH-QUESTION-DETAILS)."
@@ -893,17 +1113,19 @@ up their rows while the question is open; again, as many as usual
 
 (define-command minibuffer-next-candidate (:interactive nil)
   "Select the next completion candidate."
-  (let ((c (editor-completion *editor*)))
-    (when (and c (plusp (length (completion-candidates c))))
-      (setf (completion-index c) (step-selection c 1)
-            (completion-moved c) t))))
+  (select-candidate-beside 1))
 
 (define-command minibuffer-previous-candidate (:interactive nil)
   "Select the previous completion candidate; above the first, the line typed,
 where what is typed can be taken."
+  (select-candidate-beside -1))
+
+(defun select-candidate-beside (step)
+  "Select the candidate STEP (1 or -1) from the selected one in the completing
+read of the minibuffer, when it has any (STEP-SELECTION)."
   (let ((c (editor-completion *editor*)))
     (when (and c (plusp (length (completion-candidates c))))
-      (setf (completion-index c) (step-selection c -1)
+      (setf (completion-index c) (step-selection c step)
             (completion-moved c) t))))
 
 (defun step-selection (completion step)
@@ -1159,20 +1381,17 @@ its word, in any case and with spaces around; any other answer, none at all
 too, says which answers it takes and asks again; \\`C-g' signals QUIT. A
 question whose answer is easily undone is answered by one key instead
 \(READ-KEY-CHOICE). DETAILS are shown beside it while it is asked, the
-answers given again included (CALL-WITH-QUESTION-DETAILS). FRESH is for a
-question asked once work in the background is done: keys typed before it was
-shown do not answer it (READ-STRING)."
-  (asking-with-details (details)
-    (let* ((keys (mapcar #'first answers))
-           (question (format nil "~a (~a, then ~a) " prompt (answer-keys-words keys)
-                             (substitute-command-keys "\\<minibuffer>\\[minibuffer-finish]"))))
-      (loop for asking = question then (format nil "Answer ~a. ~a" (answer-keys-words keys) question)
-            do (let* ((typed (read-string asking :trim t :fresh fresh))
-                      (answer (find-if (lambda (answer)
-                                         (or (string-equal typed (string (first answer)))
-                                             (string-equal typed (second answer))))
-                                       answers)))
-                 (when answer (return (first answer))))))))
+answers given again included (CALL-WITH-QUESTION-DETAILS). With FRESH, keys
+typed before it was shown do not answer it, as they never do for a question
+asked once work in the background is done (READ-STRING)."
+  (ask-until-answered
+   prompt (mapcar #'first answers) details
+   (lambda (asked)
+     (let ((typed (read-string asked :trim t :fresh fresh)))
+       (first (find-if (lambda (answer)
+                         (or (string-equal typed (string (first answer))) (string-equal typed (second answer))))
+                       answers))))
+   :typed t))
 
 (defun yes-or-no-p* (prompt &key details fresh)
   "Ask PROMPT in the minibuffer, an answer typed and ended with \\`RET': for a
@@ -1183,5 +1402,6 @@ with spaces around; any other answer, none at all too, says which answers it
 takes and asks again; \\`C-g' signals QUIT (READ-TYPED-ANSWER). A question
 whose answer is easily undone is answered by one key instead (Y-OR-N-P*).
 DETAILS are shown beside it while it is asked (CALL-WITH-QUESTION-DETAILS).
-With FRESH, keys typed before it was shown do not answer it."
+With FRESH, keys typed before it was shown do not answer it, as they never do
+once work in the background had to be waited for (READ-STRING)."
   (eql #\y (read-typed-answer prompt '((#\y "yes") (#\n "no")) :details details :fresh fresh)))

@@ -60,10 +60,8 @@ text's last line, with no line end after it."
   "The most characters of a headline line the table of contents reads: a longer
 line is taken as its beginning, its tags past that unseen.")
 
-(defun toc-line-tags (line)
-  "The tags at the end of the headline LINE: the words between colons of the
-last run of characters with no space in it, which ends with a colon (a \" -->\"
-after it left out); NIL when the line ends in none."
+(defun toc-tags-ending (line)
+  "The tags of the headline LINE as TOC-LINE-TAGS gives them, of a line that may end in some."
   (let* ((trimmed (string-right-trim '(#\Space #\Tab) line))
          (trimmed (if (uiop:string-suffix-p trimmed "-->")
                       (string-right-trim '(#\Space #\Tab) (subseq trimmed 0 (- (length trimmed) 3)))
@@ -74,6 +72,13 @@ after it left out); NIL when the line ends in none."
          (end (1- (length run))))
     (and first (< first end) (char= (char run end) #\:)
          (cl-ppcre:split ":" (subseq run (1+ first) end) :limit most-positive-fixnum))))
+
+(defun toc-line-tags (line)
+  "The tags at the end of the headline LINE: the words between colons of the
+last run of characters with no space in it, which ends with a colon (a \" -->\"
+after it left out); NIL when the line ends in none."
+  (let ((last (position-if-not #'space-or-tab-char-p line :from-end t)))
+    (and last (find (char line last) ":>") (toc-tags-ending line))))
 
 (defun toc-tag-of (line)
   "The tag of LINE that marks the table of contents, TOC, TOC_3, TOC_2_org
@@ -142,9 +147,13 @@ when there are any, in upper or lower case."
             (setf (toc-line-text line)
                   (concatenate 'string (subseq text 0 start) (string-left-trim " " (subseq text end))))))))))
 
-(defun toc-stars (line)
-  "The run of stars LINE begins with."
-  (subseq line 0 (or (position #\* line :test #'char/=) (length line))))
+(defun toc-level (line)
+  "How many stars the headline LINE begins with."
+  (or (position #\* line :test #'char/=) (length line)))
+
+(defun toc-title-start (line)
+  "Where the title of the headline LINE begins, past its stars and the spaces after them."
+  (or (position #\Space line :start (toc-level line) :test #'char/=) (length line)))
 
 (defun toc-drop-subtrees (lines keep-depth)
   "LINES without those KEEP-DEPTH, a function of a line's text, gives a depth
@@ -157,22 +166,24 @@ again."
                     (depth (funcall keep-depth (toc-line-text line))))
                (if (null depth)
                    (push line out)
-                   (let* ((under (concatenate 'string (toc-stars (toc-line-text line)) "*"))
-                          (skip (concatenate 'string under (make-string (max (1- depth) 0) :initial-element #\*)))
-                          (kept '()))
+                   (let ((level (toc-level (toc-line-text line))) (kept '()))
                      (when (plusp depth) (push line out))
-                     (loop while (and lines (uiop:string-prefix-p under (toc-stars (toc-line-text (first lines)))))
+                     (loop while (and lines (> (toc-level (toc-line-text (first lines))) level))
                            do (let ((next (pop lines)))
-                                (unless (or (zerop depth) (uiop:string-prefix-p skip (toc-stars (toc-line-text next))))
+                                (unless (or (zerop depth) (>= (toc-level (toc-line-text next)) (+ level depth)))
                                   (push next kept))))
                      (setf lines (append (nreverse kept) lines))))))
     (nreverse out)))
 
-(defun toc-edit (lines scanner replacement)
-  "LINES with each one's first match of SCANNER replaced by REPLACEMENT, as
-cl-ppcre takes it (\\\\1 its first group)."
-  (dolist (line lines lines)
-    (setf (toc-line-text line) (cl-ppcre:regex-replace scanner (toc-line-text line) replacement))))
+(defun toc-edit (lines scanner)
+  "Take out of each of LINES what SCANNER matches at its start, but for the match's first group,
+which begins it."
+  (dolist (line lines)
+    (multiple-value-bind (start end starts ends) (cl-ppcre:scan scanner (toc-line-text line))
+      (declare (ignore starts))
+      (when start
+        (setf (toc-line-text line) (concatenate 'string (subseq (toc-line-text line) 0 (aref ends 0))
+                                                (subseq (toc-line-text line) end)))))))
 
 (defun toc-gh-anchor (heading taken)
   "HEADING as a GitHub anchor: spaces made dashes, in lower case, all but
@@ -180,9 +191,14 @@ letters, digits, _ and - left out, after a #; -1, -2 and on added until it is
 none of TAKEN, which it is put in. TAKEN is a hash table (EQUAL) from each
 anchor given to the number to try first after it, so that the hundredth
 heading of one title costs no more than the second."
-  (let* ((base (concatenate 'string "#"
-                            (remove-if-not (lambda (c) (or (alphanumericp c) (find c "_-")))
-                                           (string-downcase (substitute #\- #\Space heading)))))
+  (let* ((base (let ((letters (make-string (1+ (length heading)) :initial-element #\#)) (length 1))
+                 ;; in one pass: it is done for every headline listed each time a note is saved
+                 (loop for c across heading
+                       for new = (if (char= c #\Space) #\- (char-downcase c))
+                       when (or (alphanumericp new) (find new "_-"))
+                         do (setf (char letters length) new)
+                            (incf length))
+                 (subseq letters 0 length)))
          (anchor base)
          (next (gethash base taken 1)))
     (loop while (gethash anchor taken)
@@ -211,41 +227,40 @@ as Markdown links, the quote a fenced block."
                             (t *org-toc-max-depth*)))
                (style (string-downcase (if (and tag (>= (length tag) 4)) (subseq tag 3) *org-toc-style*)))
                (quoted (member "quote" (toc-line-tags (toc-line-text tagged)) :test #'string-equal))
-               (lines (remove tagged lines :count 1))
+               ;; those too deep to be listed left out first, before the work each line costs: what goes with a
+               ;; headline left out below is deeper than it
+               (lines (remove-if (lambda (line)
+                                   (or (eq line tagged) (> (toc-level (toc-line-text line)) depth)))
+                                 lines))
                (leave-states (some (lambda (k) (cl-ppcre:scan "(?i)^#\\+OPTIONS:.* todo:t[ \\n]"
                                                               (format nil "~a~%" (cdr k))))
                                    keywords)))
           (unless leave-states (toc-without-states lines keywords))
-          (setf lines (toc-drop-subtrees lines (lambda (text) (and (cl-ppcre:scan "^\\*+ +COMMENT +" text) 0))))
+          (setf lines (toc-drop-subtrees lines (lambda (text)
+                                                 (and (string-at-p "COMMENT " text (toc-title-start text)) 0))))
           (setf lines (toc-drop-subtrees lines (lambda (text)
                                                  (let ((tag (find-if (lambda (tag)
                                                                        (cl-ppcre:scan "(?i)^noexport([@_][0-9])?$" tag))
                                                                      (toc-line-tags text))))
                                                    (and tag (if (> (length tag) 8) (digit-char-p (char tag 9)) 0))))))
-          (toc-edit lines (cl-ppcre:create-scanner "^(\\*+ +)\\[#.\\] +") "\\1")
+          (toc-edit lines (load-time-value (cl-ppcre:create-scanner "^(\\*+ +)\\[#.\\] +")))
           (dolist (line lines)
             (setf (toc-line-text line) (org-links-as-labels (toc-without-tags (toc-line-text line)))))
-          (setf lines (remove-if (lambda (line) (> (length (toc-stars (toc-line-text line))) depth)) lines))
           (let ((taken (make-hash-table :test 'equal)))
             (values
              (loop with cookie = (load-time-value (cl-ppcre:create-scanner
                                                    (format nil " *~a *" *org-statistics-cookie-re*)))
                    for line in lines
                    for text = (toc-line-text line)
-                   for stars = (length (toc-stars text))
-                   for spaces = (or (position #\Space text :start stars :test #'char/=) (length text))
-                   for heading = (string-right-trim '(#\Space #\Tab) (subseq text spaces))
-                   for visible = (cl-ppcre:regex-replace-all cookie heading "")
+                   for title = (toc-title-start text)
+                   for heading = (string-right-trim '(#\Space #\Tab) (subseq text title))
+                   for visible = (if (find #\[ heading) (cl-ppcre:regex-replace-all cookie heading "") heading)
                    for target = (if (string= style "org") visible (toc-gh-anchor heading taken))
+                   for bullet = (let ((stars (toc-level text)))
+                                  (concatenate 'string (spaces (* 2 (1- stars))) "-" (subseq text stars title)))
                    collect (list (if markdown
-                                     (format nil
-                                             "~a-~a[~a](~a)"
-                                             (spaces (* 2 (1- stars)))
-                                             (subseq text stars spaces) visible target)
-                                     (format nil
-                                             "~a-~a[[~a][~a]]"
-                                             (spaces (* 2 (1- stars)))
-                                             (subseq text stars spaces) target visible))
+                                     (concatenate 'string bullet "[" visible "](" target ")")
+                                     (concatenate 'string bullet "[[" target "][" visible "]]"))
                                  target (toc-line-position line) (toc-line-last line)))
              (toc-line-position tagged)
              (cond ((not quoted) "") (markdown (format nil "```~%")) (t (format nil "#+BEGIN_QUOTE~%")))
@@ -362,7 +377,7 @@ written with #s."
           ((not (member style '("gh" "org") :test #'string=)) (values :style style))
           (t (let ((new (toc-text entries before after)))
                (multiple-value-bind (start end lead open) (toc-place text headline (if markdown #\# #\*))
-                 (if (and (not open) (string= lead "") (string= (subseq text start end) new))
+                 (if (and (not open) (string= lead "") (string= text new :start1 start :end1 end))
                      :same
                      (values start end (concatenate 'string lead new (if open (string #\Newline) ""))
                              (length entries)))))))))
@@ -373,7 +388,8 @@ written with #s."
 
 (defun toc-update (buffer &key quiet)
   "Make BUFFER's table of contents again, as on saving; true when there is one.
-A table as it should be already is left alone. QUIET says nothing of it. The
+A table as it should be already is left alone. QUIET, as before a save, says
+only why it is not made, and that again beside the save's own words. The
 buffer is searched first, in place, for a headline line with a :TOC: tag in
 it, and its text taken and read, nothing parsed, only when there is one: the
 word in prose takes no more time. A buffer in Markdown mode has it written as
@@ -386,7 +402,9 @@ Markdown."
       (case start
         ((nil) nil)
         (:same (unless quiet (message "The table of contents is up to date")) t)
-        (:style (message "The table of contents is not made: no style ~s (gh or org)" end) t)
+        (:style (let ((control "The table of contents is not made: no style ~s (gh or org)"))
+                  (if quiet (say-with-save buffer control end) (message control end)))
+         t)
         (t (let ((p (org-parse-point parse)))
              (org-replace-chars parse start end replacement
                                 :point (cond ((<= p start) p)
@@ -416,7 +434,10 @@ with *markdown-toc-on-save*."
   "Before BUFFER is saved: when it is an Org file of no more than
 *ORG-TOC-LARGEST* octets with a headline tagged :TOC: and *ORG-TOC-ON-SAVE*
 is true, or such a Markdown file and *MARKDOWN-TOC-ON-SAVE*, make its table of
-contents again."
+contents again, before the save goes on. With one headline in ten listed that
+takes about 10 ms in a file of 1 MB and 70 ms in one of 7.5 MB when the table is
+right already, 20 and 80 when it is put in; with every one listed, a headline
+every 70 octets, 40 and 340 ms, and as much when it is put in."
   (when (and (or (and *org-toc-on-save* (typep (buffer-major-mode buffer) 'org-mode))
                  (and *markdown-toc-on-save* (toc-markdown-p buffer)))
              (<= (tuatara.buffer:buffer-size buffer) *org-toc-largest*)

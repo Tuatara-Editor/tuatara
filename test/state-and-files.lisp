@@ -143,6 +143,231 @@ nothing read yet."
                                                 collect (namestring (merge-pathnames (format nil "d~d/" n) dir))))
         (true (tuatara.defaults::untrusted-path-p first))))))
 
+;;; What comes from outside, where no mark can be kept
+
+(defmacro with-no-marks (&body body)
+  "Run BODY as on a drive that keeps no extended attributes."
+  `(with-functions-replaced ((tuatara.io:set-path-xattr (constantly nil)))
+     ,@body))
+
+(defun kept-from-outside-on-disk ()
+  "The places in the file of what is remembered as from outside, as another session reads them, no / at their ends."
+  (mapcar (lambda (entry) (string-right-trim "/" entry))
+          (tuatara.defaults::state-list-entries (another-session tuatara.defaults::*from-outside*))))
+
+(defun call-looking-at-names (function)
+  "Call FUNCTION, which gives files new names by renames and links. Returns each new name for which nothing on the disk
+said, as it was about to be given, that what has it comes from outside, how many names were given, and how many times
+the file saying so was written."
+  (let ((bare '()) (names 0) (writes 0) (here sb-thread:*current-thread*))
+    (flet ((look (original &rest arguments)
+             ;; a rename or a hard link has the new name second, a symbolic link too
+             (let ((to (tuatara.io:native (second arguments))))
+               (when (and (eq here sb-thread:*current-thread*) (not (search "/state/" to)))
+                 (incf names)
+                 (let ((real (tuatara.defaults::place-kept-from-outside to)))
+                   (unless (some (lambda (place) (or (string= place real)
+                                                     (uiop:string-prefix-p (concatenate 'string place "/") real)))
+                                 (kept-from-outside-on-disk))
+                     (push to bare)))))
+             (apply original arguments))
+           (count-write (original list &rest arguments)
+             (when (eq list tuatara.defaults::*from-outside*) (incf writes))
+             (apply original list arguments)))
+      (sb-int:encapsulate 'tuatara.io::rename-checked 'looking #'look)
+      (sb-int:encapsulate 'tuatara.io:make-hard-link 'looking #'look)
+      (sb-int:encapsulate 'tuatara.io:make-symbolic-link 'looking #'look)
+      (sb-int:encapsulate 'tuatara.defaults::write-state-file 'counting #'count-write)
+      (unwind-protect (progn (funcall function)
+                             (tuatara.defaults::finish-state-list tuatara.defaults::*from-outside*))
+        (sb-int:unencapsulate 'tuatara.io::rename-checked 'looking)
+        (sb-int:unencapsulate 'tuatara.io:make-hard-link 'looking)
+        (sb-int:unencapsulate 'tuatara.io:make-symbolic-link 'looking)
+        (sb-int:unencapsulate 'tuatara.defaults::write-state-file 'counting)))
+    (values bare names writes)))
+
+(define-test (state-and-files remembered-on-the-disk-before-the-name)
+  ;; many files from outside copied, moved, linked or put in the trash together where no mark is kept: that each comes
+  ;; from outside is on the disk before it has its name, by one write for all of them, and one more once they are made
+  ;; for what is not needed any more; names not given are not remembered
+  (dolist (verb '(:copy :move :hardlink :trash))
+    (dolist (apart '(nil t))
+      (unless (and apart (member verb '(:hardlink :trash)))
+        (with-fresh-state
+          (with-operations-tree (dir)
+            (let* ((root (tuatara.io:native dir))
+                   (tuatara-user:*untrusted-directories* (list (concatenate 'string root "in/")))
+                   (pairs (loop for n below 20
+                                for from = (format nil "~ain/f~2,'0d" root n)
+                                do (put-file (ensure-directories-exist from) "text")
+                                collect (cons from (and (not (eq verb :trash)) (format nil "~aout/f~2,'0d" root n)))))
+                   (operation (tuatara.defaults::make-rimu-operation verb pairs nil nil nil)))
+              ;; one that cannot be made
+              (unless (eq verb :trash) (put-file (ensure-directories-exist (cdr (nth 7 pairs))) "another's"))
+              (sleep 0.15)
+              (with-no-marks
+                (multiple-value-bind (bare names writes)
+                    (call-looking-at-names
+                     (lambda ()
+                       (flet ((work () (tuatara.defaults::rimu-operate operation pairs)))
+                         (if apart (call-as-between-drives #'work) (work)))))
+                  (is equal '() bare "~(~a~)" verb)
+                  (true (>= names 19))
+                  (true (<= 1 writes 2) "~(~a~): written ~d times" verb writes)))
+              (is = (if (eq verb :trash) 0 1) (length (tuatara.defaults::rimu-operation-failed operation)))
+              (let ((kept (kept-from-outside-on-disk)))
+                (is = (if (eq verb :trash) 20 19) (length kept) "~(~a~): ~a" verb kept)
+                (true (every (lambda (place) (tuatara.io:path-stamp place)) kept)))
+              (unless (eq verb :trash)
+                (false (tuatara.defaults::untrusted-path-p (cdr (nth 7 pairs))) "another's file")))))))))
+
+(define-test (state-and-files marks-need-no-list)
+  ;; where marks are kept nothing is written in the list, but for links, which take none, by one write
+  (with-fresh-state
+    (with-operations-tree (dir)
+      (let* ((root (tuatara.io:native dir))
+             (tuatara-user:*untrusted-directories* (list (concatenate 'string root "in/"))))
+        (flet ((copied (names to)
+                 (let ((pairs (loop for name in names collect (cons (format nil "~ain/~a" root name)
+                                                                    (format nil "~a~a/~a" root to name)))))
+                   (ensure-directories-exist (format nil "~a~a/" root to))
+                   (multiple-value-list
+                    (call-looking-at-names
+                     (lambda ()
+                       (tuatara.defaults::rimu-operate (tuatara.defaults::make-rimu-operation :copy pairs nil nil nil)
+                                                       pairs)))))))
+          (dolist (name '("a" "b" "c")) (put-file (ensure-directories-exist (format nil "~ain/~a" root name)) "text"))
+          (dolist (name '("l" "m")) (sb-posix:symlink "a" (format nil "~ain/~a" root name)))
+          (is = 0 (third (copied '("a" "b" "c") "one")))
+          (is equal '() (kept-from-outside-on-disk))
+          (destructuring-bind (bare names writes) (copied '("a" "l" "b" "m" "c") "two")
+            (is = 5 names)
+            ;; those that carry the mark have it already
+            (is equal '() (remove-if (lambda (name) (member (file-namestring name) '("a" "b" "c") :test #'string=))
+                                         bare))
+            (true (<= 1 writes 2) "~d" writes))
+          (is equal (list (format nil "~atwo/l" root) (format nil "~atwo/m" root))
+              (sort (kept-from-outside-on-disk) #'string<))
+          (dolist (name '("one/a" "two/a" "two/c" "two/l"))
+            (true (tuatara.defaults::untrusted-path-p (concatenate 'string root name)) name)))))))
+
+(define-test (state-and-files what-a-directory-holds-remembered-with-it)
+  ;; places remembered within directories, one of them within another, all copied by one operation, and files renamed
+  ;; in two steps: remembered at every new name
+  (with-fresh-state
+    (with-operations-tree (dir)
+      (let ((root (tuatara.io:native dir)) (tuatara-user:*untrusted-directories* '()))
+        (flet ((at (name) (concatenate 'string root name)))
+          (dolist (name '("d/e/x" "d/y" "p/z" "p/own")) (put-file (ensure-directories-exist (at name)) "text"))
+          (ensure-directories-exist (at "to/"))
+          (tuatara.defaults::state-list-put tuatara.defaults::*from-outside* (list (at "d/e/x/") (at "p/z/")))
+          (tuatara.defaults::finish-state-list tuatara.defaults::*from-outside*)
+          (let ((pairs (list (cons (at "d") (at "to/d")) (cons (at "d/e") (at "to/e")) (cons (at "d/y") (at "to/y")))))
+            (multiple-value-bind (bare names writes)
+                (call-looking-at-names
+                 (lambda ()
+                   (tuatara.defaults::rimu-operate (tuatara.defaults::make-rimu-operation :copy pairs nil nil nil)
+                                                   pairs)))
+              (declare (ignore bare))
+              (is = 3 names)
+              (is = 1 writes)))
+          (dolist (name '("to/d/e/x" "to/e/x")) (true (tuatara.defaults::untrusted-path-p (at name)) name))
+          (dolist (name '("to/d/y" "to/y" "to/e")) (false (tuatara.defaults::untrusted-path-p (at name)) name))
+          (tuatara.defaults::rimu-rename-in-two-steps root '(("p" . "q") ("d" . "p")))
+          (dolist (name '("q/z" "p/e/x")) (true (tuatara.defaults::untrusted-path-p (at name)) name))
+          (dolist (name '("q/own" "p/y")) (false (tuatara.defaults::untrusted-path-p (at name)) name))
+          ;; the names between the two steps are taken out in the background
+          (tuatara.defaults::finish-state-list tuatara.defaults::*from-outside*)
+          (false (find ".tuatara" (kept-from-outside-on-disk) :test #'search)))))))
+
+(define-test (state-and-files unpacked-in-step-with-their-number)
+  ;; an archive from outside unpacked where no mark is kept: remembered by one write whatever it holds, on the disk
+  ;; before the names, and for thousands of files in a time that grows with their number alone
+  (with-fresh-state
+    (with-operations-tree (dir)
+      (let* ((root (tuatara.io:native dir)) (tuatara-user:*untrusted-directories* '()) (count 4000)
+             (from (format nil "~afrom/" root)) (to (format nil "~ato/" root)) (archive (format nil "~aa.tar" root)))
+        (flet ((at (name) (concatenate 'string root name)))
+          (dolist (name '("src/one" "src/d/two" "src/shared/three" "src/shared/four" "out/shared/four"))
+            (put-file (ensure-directories-exist (at name)) "text"))
+          (sb-posix:symlink "one" (at "src/link"))
+          (tuatara.defaults::write-archive (loop for name in '("one" "d" "shared" "link")
+                                                 collect (at (format nil "src/~a" name)))
+                                           archive)
+          (with-no-marks
+            (setf tuatara-user:*untrusted-directories* (list archive))
+            (multiple-value-bind (bare names writes)
+                (call-looking-at-names (lambda () (tuatara.defaults::extract-archive archive (at "out/"))))
+              (is equal '() bare)
+              (is = 4 names)
+              (true (<= 1 writes 2) "~d" writes))
+            (setf tuatara-user:*untrusted-directories* '())
+            (dolist (name '("out/one" "out/d/two" "out/shared/three" "out/link"))
+              (true (tuatara.defaults::untrusted-path-p (at name)) name))
+            (dolist (name '("out/shared/four" "out/shared" "out"))
+              (false (tuatara.defaults::untrusted-path-p (at name)) name))
+            (dotimes (n count) (put-file (ensure-directories-exist (format nil "~af~d" from n)) "x"))
+            (ensure-directories-exist to)
+            (let ((start (monotonic-seconds)))
+              (tuatara.defaults::call-with-outside-names
+               (tuatara.defaults::pieces-to-place from to) (lambda () (tuatara.defaults::move-into-place from to))
+               :origin-of (constantly archive))
+              (true (< (- (monotonic-seconds) start) (* 4 (machine-slowdown))) "~,1f s" (- (monotonic-seconds) start)))
+            (is = count (count-if (lambda (place) (uiop:string-prefix-p to place)) (kept-from-outside-on-disk)))))))))
+
+(define-test (state-and-files copy-or-unpacking-cut-short-is-untrusted)
+  ;; what an end in the midst of a copy or an unpacking leaves under its hidden name is not trusted, marks or none
+  (with-fresh-state
+    (with-operations-tree (dir)
+      (let ((root (tuatara.io:native dir)) (tuatara-user:*untrusted-directories* '()) (seen '()))
+        (flet ((at (name) (concatenate 'string root name))
+               (look (original from &rest arguments)
+                 (when (search ".tuatara-copy" from)
+                   (push (list (tuatara.defaults::untrusted-path-p from)
+                               (tuatara.defaults::untrusted-path-p (concatenate 'string from "/f")))
+                         seen))
+                 (apply original from arguments)))
+          (put-file (ensure-directories-exist (at "mine/f")) "text")
+          (sb-int:encapsulate 'tuatara.io::rename-checked 'looking #'look)
+          (unwind-protect (tuatara.defaults::rimu-work :copy (cons (at "mine") (at "copy")) (list nil))
+            (sb-int:unencapsulate 'tuatara.io::rename-checked 'looking))
+          (is equal '((t t)) seen)
+          (false (tuatara.defaults::untrusted-path-p (at "copy/f")))
+          (tuatara.defaults::write-archive (list (at "mine")) (at "a.tar"))
+          (setf seen '())
+          (sb-int:encapsulate 'tuatara.defaults::unpack-archive 'looking
+                              (lambda (original program kind archive copy directory &rest arguments)
+                                (multiple-value-prog1 (apply original program kind archive copy directory arguments)
+                                  (push (tuatara.defaults::untrusted-path-p (concatenate 'string directory "mine/f"))
+                                        seen))))
+          (unwind-protect (tuatara.defaults::extract-archive (at "a.tar") (at "unpacked/"))
+            (sb-int:unencapsulate 'tuatara.defaults::unpack-archive 'looking))
+          (is equal '(t) seen)
+          (false (tuatara.defaults::untrusted-path-p (at "unpacked/mine/f")))
+          (true (search "cut short" (tuatara.defaults::untrusted-reason (at ".tuatara-copy-x/f")))))))))
+
+(define-test (state-and-files archive-of-something-from-outside)
+  ;; an archive holding a file from outside at any depth is from outside, and so what is unpacked of it: the file
+  ;; marked, remembered, or in a directory of untrusted files; one holding none is not
+  (with-fresh-state
+    (with-operations-tree (dir)
+      (let ((root (tuatara.io:native dir)) (tuatara-user:*untrusted-directories* '()))
+        (flet ((at (name) (concatenate 'string root name)))
+          (dolist (name '("marked/k/l/f" "remembered/k/l/f" "place/in/f" "own/k/l/f" "gone/k/f"))
+            (put-file (ensure-directories-exist (at name)) "text"))
+          (true (tuatara.defaults::mark-from-outside (at "marked/k/l/f") "/elsewhere/f"))
+          (tuatara.defaults::state-list-put tuatara.defaults::*from-outside*
+                                            (list (at "remembered/k/l/f/") (at "gone/k/moved-away/")))
+          (setf tuatara-user:*untrusted-directories* (list (at "place/in/")))
+          (dolist (ending '("tar.gz" "zip"))
+            (loop for (name wanted) in '(("marked" t) ("remembered" t) ("place" t) ("own" nil) ("gone" nil))
+                  for archive = (at (format nil "~a.~a" name ending))
+                  for out = (at (format nil "out-~a-~a/" name ending))
+                  do (tuatara.defaults::write-archive (list (at name)) archive)
+                     (is eq wanted (tuatara.defaults::untrusted-path-p archive) "~a" archive)
+                     (tuatara.defaults::extract-archive archive out)
+                     (is eq wanted (tuatara.defaults::untrusted-path-p (format nil "~a~a" out name)) "~a" out))))))))
+
 (define-test (state-and-files temporary-files-kept-to-the-run)
   ;; what a test writes to the temporary directory lands in the run's own directory, removed with it
   (let ((tmp (uiop:temporary-directory)))
@@ -184,8 +409,7 @@ nothing read yet."
                   ("\\**/x" "*a/b/x" nil) ("\\**/x" "*a/x" t) ("a\\**/x" "a*b/c/x" nil)
                   ("a[*]*/x" "a*b/c/x" nil) ("a[*]*/x" "a*b/x" t)))
     (destructuring-bind (glob name expected) case
-      (is eq expected (tuatara.defaults::glob-match glob name) "glob-match ~s ~s" glob name)
-      (is eq expected (tuatara.defaults::glob-match glob name :braces t) "glob-match :braces ~s ~s" glob name)))
+      (is eq expected (tuatara.defaults::glob-match glob name) "glob-match ~s ~s" glob name)))
   ;; any case, as rimu's name search asks for a pattern of small letters: a range too
   (true (tuatara.defaults::glob-match "[a-c]*.PDF" "B-report.pdf" :test #'char-equal))
   (false (tuatara.defaults::glob-match "[a-c]*.pdf" "B-report.pdf"))
@@ -561,7 +785,8 @@ file of text; their native names, as two values."
   (false (tuatara.defaults::uri-path (format nil "file://~a/x" (machine-instance))))
   (is string= "/x" (tuatara.defaults::uri-path "FILE:///x"))
   (false (tuatara.defaults::uri-path "file://elsewhere/x" :hosts (list (machine-instance))))
-  (true (tuatara.defaults::glob-match "**/*.{ts,js}" "src/a/b.js" :braces t))
+  (true (some (lambda (glob) (tuatara.defaults::glob-match glob "src/a/b.js"))
+              (tuatara.defaults::glob-alternatives "**/*.{ts,js}")))
   (false (tuatara.defaults::glob-match "**/*.{ts,js}" "src/a/b.js"))
   (true (tuatara.defaults::glob-match "a\\*b" "a*b"))
   (with-test-directory (dir)
@@ -743,8 +968,7 @@ file of text; their native names, as two values."
                   ("[a\\]]x" "bx" nil) ("[\\\\]x" "\\x" t) ("[\\\\]x" "ax" nil) ("[a^]x" "^x" t) ("[a-]x" "-x" t)
                   ("[[]x" "[x" t) ("[z-a]x" "mx" nil) ("[.]x" "ax" nil)))
     (destructuring-bind (glob name expected) case
-      (is eq expected (tuatara.defaults::glob-match glob name) "glob-match ~s ~s" glob name)
-      (is eq expected (tuatara.defaults::glob-match glob name :braces t) "glob-match :braces ~s ~s" glob name)))
+      (is eq expected (tuatara.defaults::glob-match glob name) "glob-match ~s ~s" glob name)))
   (true (tuatara.defaults::glob-match "[^A-C]*" "d.txt" :test #'char-equal))
   (false (tuatara.defaults::glob-match "[^A-C]*" "b.txt" :test #'char-equal)))
 
@@ -1757,6 +1981,8 @@ saying why there is none."
             (ignore-errors (tuatara.defaults::rename-path-following (under "incoming/f.txt") (under to) :tell nil))
             (true (probe-file (under "incoming/f.txt")))
             (false (tuatara.io:path-xattr-p (under to) tuatara.defaults::*origin-mark*) "~a" to)
+            (false (tuatara.io:path-xattr-p (under "incoming/f.txt") tuatara.defaults::*origin-mark*) "~a" to)
+            (is equal '() (tuatara.defaults::state-list-entries tuatara.defaults::*from-outside*))
             (false (tuatara.defaults::source-untrusted-p (under to)) "~a" to)))))))
 
 (define-test (state-and-files directories-of-a-wrong-name-told-once)

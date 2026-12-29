@@ -11,6 +11,7 @@
                 #:*backtrace-on-error*)
   (:import-from #:tuatara.buffer #:live-buffer-p)
   (:import-from #:tuatara.display #:escape-controls #:shown-name)
+  (:import-from #:tuatara.io #:sandbox-outcome-words)
   (:documentation "Events, keymaps and key-sequence reading in precedence order, interactive calls,
 hooks, the minibuffer core, the modal state slot.")
   (:export #:escape-controls #:escape-format-tildes)
@@ -36,8 +37,9 @@ hooks, the minibuffer core, the modal state slot.")
            #:host-visit-standard-input #:command-loop #:redisplay #:redisplay-or-say
            #:quit-key-p #:*keys-as-typed* #:wait-interruptibly #:wait-until-interruptibly #:wait-while-interruptibly
            #:run-and-wait-interruptibly #:wait-for-clipboard-text #:give-up-waiting #:*commands-reading-keys*
-           #:ending-p #:host-ending-asked-p #:*ending-commands* #:*ending-under-way*
-           #:editor-unread #:editor-deferred #:running-editor #:defer-action #:call-with-editor-held
+           #:ending-p #:host-ending-asked-p #:frame-closing-p #:*ending-commands* #:*ending-under-way*
+           #:question-unanswerable-p
+           #:editor-unread #:editor-deferred #:running-editor #:defer-action #:note-work-goes-on #:call-with-editor-held
            #:away-from-editor-p #:on-editor-thread-p #:wake-editor #:later #:later-p #:take-answer
            #:editor-frontend #:editor-window #:editor-global-keymap #:editor-state-keymap #:editor-minibuffer-keymap
            #:editor-message #:editor-kill-ring #:editor-running #:editor-last-command #:editor-this-command
@@ -70,6 +72,7 @@ hooks, the minibuffer core, the modal state slot.")
            #:*job-highlight-functions*
            #:*syntax-highlight-functions* #:*text-highlight-functions* #:window-highlights-for #:window-syntax
            #:read-key #:read-key-choice #:discard-typed-ahead #:read-event #:*tick-functions* #:*last-input-time*
+           #:seconds-idle
            #:*after-tick-functions*
            #:save-now-words
            #:*title-functions* #:*background-work* #:*tick-interval* #:run-tick-functions
@@ -87,6 +90,8 @@ hooks, the minibuffer core, the modal state slot.")
            #:client-number #:client-directory #:client-environment #:client-began #:client-ended
            #:client-startup-buffers #:client-exit-code #:client-exit-words #:client-endings #:add-client #:end-client
            #:client-frames #:client-buffers #:client-sees-buffer-p #:buffer-clients #:join-client
+           #:client-shown-buffer-p #:client-heir #:hand-buffer-over #:call-for-frame #:carrying-work #:work-unseen-p
+           #:*work-of-no-one* #:*ended-client-work-functions*
            #:keep-for-every-client #:buffer-for-every-client-p #:client-own-buffer-p
            #:*buffers-for-every-client* #:*client-end-functions* #:editor-idle-frontend #:idle-frame-p
            #:keep-idle-frame #:client-group-words #:*client-variables* #:client-variable-p #:client-far-p
@@ -111,7 +116,8 @@ hooks, the minibuffer core, the modal state slot.")
            #:*show-completion-count* #:*prompt-above-candidates* #:completion-count-prefix #:*panel-max-rows*
            #:define-menu #:open-menu #:keep-menu-open #:menu-named #:menu-entry-argument #:menu-entry-command
            #:menu-groups #:menu-entries #:menu-arguments #:menu-open-p #:host-show-help
-           #:host-call-with-details #:call-with-question-details #:*question-details-refresh* #:details-lines
+           #:host-call-with-details #:call-with-question-details #:*question-details-refresh*
+           #:details-lines #:details-pieces #:details-kept-p #:details-shortened #:*question-rows-over*
            #:*question-last-command* #:editor-menu
            #:set-transient-map #:clear-transient-map #:editor-transient-map #:editor-transient-keep
            #:editor-transient-exit #:editor-pre-command-functions #:rectangle-rows

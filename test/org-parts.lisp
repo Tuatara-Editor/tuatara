@@ -15,7 +15,7 @@ more than one octet in it, and once with its lines ending in CR LF."
 (defun org-parts-buffer (text crlf)
   "A new buffer holding TEXT, its lines ending in CR LF when CRLF is true."
   (let ((buffer (org-internals-buffer text)))
-    (when crlf (setf (tuatara.buffer:buffer-local buffer :line-ending) :crlf))
+    (when crlf (setf (tuatara.buffer:buffer-line-ending buffer) :crlf))
     buffer))
 
 (defun org-parts-summary (buffer)

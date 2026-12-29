@@ -378,7 +378,7 @@ were before MAP-LINE-SLICES: (LINE START END START-COLUMN END-COLUMN LINE-END)."
                                                                                         (*)))))))
           (unwind-protect
                (progn
-                 (when crlf (setf (tuatara.buffer:buffer-local b :line-ending) :crlf))
+                 (when crlf (setf (tuatara.buffer:buffer-line-ending b) :crlf))
                  (loop for left from 0 to 5
                        do (loop for right from left to 7
                                 do (let ((found '()))
@@ -696,6 +696,18 @@ cd")
       (is = 200003 (tuatara.text:rope-line-start rope (1- (length text))))
       (is = (length text) (tuatara.text:rope-line-end rope (1- (length text)))))))
 
+(define-test (rope lone-line-end-found-wherever-it-stands)
+  ;; eight octets without a line end are passed at once: one of either kind is found at each place of the eight, also
+  ;; where the search begins in the middle of them
+  (dolist (end '(#\Newline #\Return))
+    (loop for at from 0 below 24
+          for rope = (let ((text (make-string 40 :initial-element #\a)))
+                       (setf (char text at) end)
+                       (tuatara.text:string->rope text))
+          do (loop for start from 0 to at
+                   do (is eql at (tuatara.text:rope-find-line-end rope :start start) "~s at ~d from ~d" end at start))
+             (is eql nil (tuatara.text:rope-find-line-end rope :start (1+ at)) "~s after ~d" end at))))
+
 (define-test (rope octet-lengths-counted)
   ;; counted without making the octets, the same as making them: raw bytes one, other lone surrogates three
   (let ((pieces (list "a" "é" "€" "😀"
@@ -824,7 +836,6 @@ cd")
   ;; the same blanks whether asked of characters or octets; the form feed separates, yet makes no line blank
   (is equal '(9 10 12 13 32) (loop for o below 256 when (tuatara.text:separating-octet-p o) collect o))
   (is equal '(9 10 12 13 32) (loop for o below 256 when (tuatara.text:blank-char-p (code-char o)) collect o))
-  (is equal '(9 10 12 13 32) (loop for o below 256 when (tuatara.defaults::org-space-p (code-char o)) collect o))
   (is = (- 256 (length tuatara.text:*blank-octets*)) (length tuatara.text:*text-octets*))
   (true (notany (lambda (o) (member o tuatara.text:*blank-octets*)) tuatara.text:*text-octets*))
   (is equal '(40 91 123 41 93 125) tuatara.text:*bracket-octets*)

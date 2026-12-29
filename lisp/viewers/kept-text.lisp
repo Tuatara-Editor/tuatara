@@ -793,3 +793,40 @@ its start is given whatever it says."
                                                    :start (if text-p (length text) (min 5 (length text))))
                                       (length text)))))
         (values (if (> (length text) 60) (subseq text 0 60) text) at)))))
+
+;;; Lines of a note
+
+(defun metadata-line (text)
+  "TEXT, words of a file (its name, a value in it), as a line of a note shows
+them: each character that hides, or turns text round, as its code
+\(ESCAPE-CONTROLS), and none read as markup (ORG-SAFE-LINE). All words of a file
+go into the notes on it through here."
+  (org-safe-line (escape-controls text)))
+
+(defun metadata-value (text)
+  "TEXT, a value a file holds, as the note shows it: its first
+*METADATA-VALUE-MOST* characters, on one line, each that hides or turns text
+round shown as its code and kept from being read as markup (METADATA-LINE), and
+how many characters it has when they are more. It is cut first, so that a long
+value is never escaped whole and the cut never falls within what keeps a
+character from markup."
+  (let ((text (string-trim '(#\Space #\Tab #\Nul) (or text "")))
+        (most *metadata-value-most*))
+    (flet ((shown (text)
+             ;; line ends become a space, which is how a value of several lines is shown
+             (metadata-line (if (find-if (lambda (c) (member c '(#\Return #\Newline #\Tab))) text)
+                                (cl-ppcre:regex-replace-all "[\\r\\n\\t]+" text " ")
+                                text))))
+      (if (> (length text) most)
+          (format nil "~a... (~:d characters)" (shown (subseq text 0 most)) (length text))
+          (shown text)))))
+
+(defun metadata-lines (fields out)
+  "Write to OUT a line - LABEL :: VALUE for each of FIELDS, each (LABEL .
+VALUE), both as METADATA-VALUE shows them; those with no value left out.
+Two colons or more in a label, which a file names itself, are written as
+one, so that the line's first :: always ends its label, for Org and for a
+program reading the note."
+  (loop for (label . value) in fields
+        when (plusp (length value))
+        do (format out "- ~a :: ~a~%" (org-safe-term (metadata-value label) :escaped t) (metadata-value value))))

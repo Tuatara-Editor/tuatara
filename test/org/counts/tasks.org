@@ -1,0 +1,37 @@
+#+title: Tasks and what counts them
+
+* Plain [1/2] [50%]
+** TODO kea
+*** DONE deeper [0/0]
+** DONE moa
+** no task
+* Levels [0/1]
+** TODO kea [1/2]
+*** DONE one
+*** TODO two
+* All of them [2/5]
+:PROPERTIES:
+:COOKIE_DATA: todo recursive
+:END:
+** TODO kea [1/3]
+*** DONE one
+*** TODO two [0/1]
+**** TODO deep
+** no task [1/1]
+*** DONE three
+* Inherited
+:PROPERTIES:
+:COOKIE_DATA: recursive
+:END:
+** TODO kea [1/2]
+*** DONE one [0/1]
+**** TODO deep
+*** no task
+**** no task
+* Boxes asked for [0/1]
+:PROPERTIES:
+:COOKIE_DATA: checkbox
+:END:
+- [ ] kea
+** TODO moa
+** DONE tui

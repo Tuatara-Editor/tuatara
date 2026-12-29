@@ -1,5 +1,6 @@
 # tools/fuzz-lisp-inside.sh --- Run a Lisp fuzzer, inside the toolbox.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
+# shellcheck shell=bash source-path=SCRIPTDIR/..
 # Run by tools/fuzz-lisp.sh, inside the toolbox when there is one, as
 # tools/fuzz-lisp-inside.sh ROOT HOME KIND ROUNDS SEED DEADLINE. It runs the
 # fuzzer tools/fuzz-KIND.lisp of the tree ROOT, held to its limits, its caches

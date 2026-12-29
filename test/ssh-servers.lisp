@@ -487,7 +487,7 @@ starting nothing: the gpg's native name, for *GPG-PROGRAM*."
                                                                         (setf sent paths)
                                                                         (list "/home/me/Dropped/a.txt"))))))))
            (queue (tuatara.frontend:make-event-queue))
-           (remote (tuatara.frontend:make-remote-frontend mine :queue queue))
+           (remote (remote-with-frame mine :queue queue))
            (client (sb-thread:join-thread maker))
            (runner (sb-thread:make-thread (lambda () (tuatara.frontend:run-remote-client client)))))
       (is string= "the desk's copy" (tuatara.frontend:frontend-clipboard remote) "the clipboard is shared")

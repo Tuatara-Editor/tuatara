@@ -201,30 +201,64 @@ own host, none may.")
     (declare (ignore name))
     nil))
 
+(sb-ext:defglobal **grammars-loading** (make-hash-table :test 'equal :synchronized t)
+  "The names of the grammars being loaded in the background (LOAD-GRAMMAR-SOON), each with true.")
+
+(defun load-and-keep-grammar (name)
+  "Load the grammar NAME (LOAD-GRAMMAR) and keep it for FIND-GRAMMAR, or that it
+is missing; what there was no answer for is not kept, to be asked for again."
+  (let ((grammar (load-grammar name)))
+    (unless (eq grammar :unknown)
+      (setf (gethash name **grammars**) (or grammar :missing)))))
+
+(defun load-grammar-soon (name)
+  "Load the grammar NAME in the background, for a thread that must not wait, and
+wait for it no longer than +QUICK-ANSWER-WAIT+, in which nearly every one is
+loaded; the editor is woken (HOST-WAKE) once a slower one is. Nothing is begun
+while NAME is being loaded already, nor while the program loading grammars is not
+running, which is then started in the background (KEPT-HELPER)."
+  (when (and (kept-helper :rules)
+             (not (sb-ext:with-locked-hash-table (**grammars-loading**)
+                    (shiftf (gethash name **grammars-loading**) t))))
+    (let ((ended (sb-thread:make-semaphore :name "a grammar loaded")))
+      (start-in-background (lambda () (load-and-keep-grammar name))
+                           (lambda ()
+                             (remhash name **grammars-loading**)
+                             (sb-thread:signal-semaphore ended))
+                           ;; any buffer may be in that language
+                           t)
+      (sb-thread:wait-on-semaphore ended :timeout +quick-answer-wait+))))
+
 (defun find-grammar (name)
   "The grammar called NAME (a string such as \"rust\"), loaded the first time it
 is asked for; NIL when there is none, or NAME cannot name one (GRAMMAR-NAME-P).
 A grammar that could not be asked for, the program parsing having ended, is
-asked for again next time. A grammar you added (USER-GRAMMAR-P) is loaded
+asked for again next time. On a thread that must not wait (WAITING-ALLOWED-P),
+one slow to load is loaded in the background (LOAD-GRAMMAR-SOON), NIL until it
+is had (GRAMMAR-PENDING-P). A grammar you added (USER-GRAMMAR-P) is loaded
 only when HOST-USER-GRAMMAR-ALLOWED-P allows it, its kept copy then, and asked
 about again next time when not."
   (when (grammar-name-p name)
+    (unless (or (gethash name **grammars**)
+                (and (user-grammar-p name)
+                     (not (host-user-grammar-allowed-p tuatara.runtime:*host* name))))
+      (cond ((null (find-grammar-file (format nil "~a.so" name)))
+             (setf (gethash name **grammars**) :missing))
+            ((waiting-allowed-p) (load-and-keep-grammar name))
+            (t (load-grammar-soon name))))
     (let ((known (gethash name **grammars**)))
-      (if known
-          (and (grammar-p known) known)
-          (let* ((refused (and (user-grammar-p name)
-                               (not (host-user-grammar-allowed-p tuatara.runtime:*host* name))))
-                 (file (and (not refused) (find-grammar-file (format nil "~a.so" name))))
-                 (grammar (cond (refused :unknown)
-                                (file (load-grammar name)))))
-            (unless (eq grammar :unknown)
-              (setf (gethash name **grammars**) (or grammar :missing)))
-            (and (grammar-p grammar) grammar))))))
+      (and (grammar-p known) known))))
+
+(defun grammar-answered-p (name)
+  "True once it is known of the grammar NAME whether it can be had: it was
+loaded, or found missing, so that FIND-GRAMMAR answers without loading anything.
+Complexity: O(1)."
+  (and (gethash name **grammars**) t))
 
 (defun grammar-pending-p (name)
-  "True when the grammar NAME is there but not loaded yet, the program loading
-grammars not running (it is started in the background): asked for again, it
-may be had."
+  "True when the grammar NAME is there but not loaded yet, as while the program
+loading grammars is not running (it is started in the background) or while NAME
+is still being loaded: asked for again, it may be had."
   (and (grammar-name-p name)
        (null (gethash name **grammars**))
        (not (helpers-refused-p :rules))
@@ -593,7 +627,7 @@ scanned."
         (handler-case (with-file-pattern (string *rule-pattern-length-most*)
                         (let ((tree (engine-tree string)))
                           (and (not (nested-repeat-tree-p tree :alternations t))
-                               (cl-ppcre:create-scanner tree))))
+                               (every-start-scanner tree))))
           ((or cl-ppcre:ppcre-syntax-error pattern-refused) () nil)))
       (constantly nil)))
 
@@ -867,7 +901,8 @@ are for (colouring, indentation), for the reports of debug mode."
   (let ((began (get-internal-real-time)))
     (handler-bind ((query-error (lambda (e)
                                   (tuatara.runtime:debug-report :rules "~a ~@[~a ~]rules do not compile: ~a"
-                                                                (grammar-name grammar) what e))))
+                                                                (grammar-name grammar) what
+                                                                (tuatara.runtime:failure-words e)))))
       (prog1 (compile-query-text grammar source)
         (tuatara.runtime:debug-report :rules "~a ~@[~a ~]rules, ~:d characters, compiled in ~,1f ms"
                                       (grammar-name grammar) what (length source)
@@ -946,7 +981,8 @@ compiling rules, as the query numbered NUMBER (COMPILE-QUERY-TEXT)."
     (multiple-value-bind (own-captures own-patterns)
         (handler-case (read-query-source source)
           (tuatara.runtime:refusal (why)
-            (error 'query-error :grammar grammar :kind "Error" :line 0 :text (princ-to-string why)))
+            (error 'query-error :grammar grammar :kind "Error" :line 0
+                                :text (tuatara.runtime:failure-words why :said t)))
           ;; the helper read it: the editor's own reader is what fails, the helper left alone
           (query-source-error ()
             (error 'query-error :grammar grammar :kind "Error" :line 0

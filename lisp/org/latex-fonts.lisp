@@ -206,7 +206,7 @@ begins with; NIL when none does."
   (let ((found nil))
     (maphash (lambda (key family)
                (declare (ignore key))
-               (when (and (> (length family) (length found)) (fixed-width-family-p name (list family)))
+               (when (and (> (length family) (length found)) (begins-with-family-p name (list family)))
                  (setf found family)))
              installed)
     found))

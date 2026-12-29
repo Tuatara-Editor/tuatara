@@ -229,7 +229,8 @@ turned into its colour in THEME's palette. Only FACE's settings when FACE is
 given. Linear in the settings times the palette."
   (let ((settings (loop for source in (reverse (theme-chain theme))
                         append (if face-p
-                                   (remove face (theme-settings source) :key #'car :test-not #'eq)
+                                   (remove-if-not (lambda (setting) (eq (car setting) face))
+                                                  (theme-settings source))
                                    (theme-settings source)))))
     (mapcar (lambda (setting)
               (cons (car setting)

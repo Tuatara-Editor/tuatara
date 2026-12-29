@@ -9,10 +9,11 @@ never into the file; a save deletes the copy, quitting without one keeps it, the
 so and M-x recover-file takes it back as one edit; nothing opened safely is copied; a name too
 long is kept beside its copy.")
 
-(defvar *session-messages-start* 0
-  "Where in *Messages* what was said since the step before the one
-AUTO-SAVE-SESSION waits on now began starts: a message said as a step's work
-went on is there for the step after, however soon another followed it.")
+(defvar *session-messages-start* nil
+  "The mark in *Messages* (MESSAGES-MARK) where what was said since the step
+before the one AUTO-SAVE-SESSION waits on now began starts: a message said as a
+step's work went on is there for the step after, however soon another followed
+it.")
 
 (defvar *until-bound* 120
   "The most seconds a step (:until FUNCTION) of AUTO-SAVE-SESSION waits when
@@ -30,9 +31,8 @@ waits are. CELL-PIXELS has the frontend show pictures. Returns the frontend
 and the editor."
   (let* ((tuatara.command:*messages-kept* most-positive-fixnum)
          (f (tuatara.frontend.fake:make-fake-frontend :width width :height height :cell-pixels cell-pixels))
-         (log (lambda () (tuatara.buffer:buffer-size (tuatara.command::messages-buffer))))
          (begun nil)
-         (step-start (funcall log)))
+         (step-start (messages-mark)))
     (when pending
       (setf (tuatara.frontend.fake:fake-pending f) (lambda (f) (tuatara.frontend.fake::fake-events f))))
     (setf *session-messages-start* step-start)
@@ -41,7 +41,7 @@ and the editor."
                  (unless (eq steps begun)
                    (setf begun steps
                          *session-messages-start* step-start
-                         step-start (funcall log)))
+                         step-start (messages-mark)))
                  (cond ((null steps))
                        ((and (consp step) (eq (first step) :wait))
                         (if (> (- (get-internal-real-time) start) (* (second step) internal-time-units-per-second))
@@ -68,10 +68,9 @@ and the editor."
 
 (defun messages-since-step ()
   "What *Messages* says since the step before the one AUTO-SAVE-SESSION waits
-on began (*SESSION-MESSAGES-START*, an octet position); after the session,
+on began (*SESSION-MESSAGES-START*, a MESSAGES-MARK); after the session,
 since its last step but one began."
-  (let ((log (tuatara.command::messages-buffer)))
-    (tuatara.buffer:buffer-string log :start (min *session-messages-start* (tuatara.buffer:buffer-size log)))))
+  (messages-since *session-messages-start*))
 
 (defun recovered-p ()
   "True once notes.txt has been recovered, its buffer changed by the copy taken in."
@@ -148,7 +147,13 @@ since its last step but one began."
           (let ((buffer (tuatara.buffer:find-buffer "notes.txt")))
             (is string= "first line kea" (tuatara.buffer:buffer-string buffer))
             (true (tuatara.buffer:buffer-modified-p buffer))
-            (tuatara.buffer:kill-buffer buffer)))
+            ;; undone and killed: the copy found is there as it was, the buffer's own, made as the session ended, gone
+            (tuatara.buffer:buffer-undo buffer)
+            (is string= "first line" (tuatara.buffer:buffer-string buffer))
+            (false (tuatara.buffer:buffer-modified-p buffer))
+            (tuatara.buffer:kill-buffer buffer)
+            (copies-gone-p)
+            (is = 1 (length (uiop:directory-files copies)))))
         (auto-save-session (list (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed file))
                                  (format nil "M-x ~{~a~^ ~} RET y" (map 'list #'string "recover-file"))
                                  (list :until #'recovered-p)
@@ -235,6 +240,22 @@ since its last step but one began."
               "the preview gone once P is pressed again")
         (let ((list (tuatara.buffer:find-buffer "*Auto-saves*"))) (when list (tuatara.buffer:kill-buffer list)))))))
 
+(define-test (auto-save copies-asked-about-with-their-names-written-out)
+  ;; a newline or a character turning the text's direction in a name is written out in the question whether to delete
+  ;; copies, wherever the name is said, so that the names are what they seem
+  (let ((asked nil) (file (format nil "/nowhere/a~%b~ctxt.exe" (code-char #x202e))))
+    (with-functions-replaced ((tuatara.defaults::list-entries-of
+                               (constantly (list (list :file file :copy "/nowhere/copy-1")
+                                                 (list :file "/nowhere/plain.txt" :copy "/nowhere/copy-2"))))
+                              (tuatara.defaults::auto-saves-in-use (constantly '("/nowhere/copy-1")))
+                              (tuatara.defaults::auto-save-copy-key (lambda (copy) (getf copy :copy)))
+                              (tuatara.defaults::yes-or-no-p*
+                               (lambda (prompt &key details) (declare (ignore prompt)) (setf asked details) nil)))
+      (tuatara.defaults::delete-entries (make-instance 'tuatara.defaults::auto-saves-mode) nil '("1" "2") nil))
+    (is string= (format nil "/nowhere/a^Jb<202E>txt.exe~%/nowhere/plain.txt~%~%~
+                             Open here with changes not saved, copied again soon: a^Jb<202E>txt.exe")
+        (details-text asked))))
+
 (define-test (auto-save following-the-file)
   ;; renamed, the copy follows the name; written as another file, saved, or its changes thrown away by a revert: gone
   (with-test-directory (dir)
@@ -295,6 +316,8 @@ since its last step but one began."
         (save "/w/unit.path" (format nil "/etc/shadow~%changes of unit.path"))
         (save long "changes of a long name")
         (is equal (sort (list "/w/unit" "/w/unit.path" long) #'string<) (listed))
+        (is equal (list (tuatara.defaults::auto-save-path "/w/unit")) (tuatara.defaults::auto-save-files-of "/w/unit")
+            "what a wipe takes")
         (delete-copy-of "/w/unit")
         (is equal (sort (list "/w/unit.path" long) #'string<) (listed))
         (delete-copy-of long)
@@ -455,9 +478,14 @@ since its last step but one began."
   ;; than one octet said before the step moves nothing
   (let ((tuatara.command:*messages-kept* most-positive-fixnum))
     (tuatara.command:log-message "Fichier écrit — ā")
-    (let ((*session-messages-start* (tuatara.buffer:buffer-size (tuatara.command::messages-buffer))))
+    (let ((*session-messages-start* (messages-mark)))
       (tuatara.command:log-message "said after")
       (is string= (format nil "said after~%") (subseq (messages-since-step) 27)))))
+
+(defun written-by-buffer (text file copy buffer)
+  "Write TEXT as the auto-saved copy of FILE at COPY, as a job of BUFFER's does."
+  (tuatara.defaults::write-own-copy (tuatara.defaults::kept-copy copy) (tuatara.text:string->rope text) file buffer
+                                    nil))
 
 (define-test (auto-save copy-of-a-buffer-killed-meanwhile-deleted)
   ;; a copy whose writing ends after its buffer, with nothing to save, was killed is deleted, not left newer than
@@ -470,7 +498,7 @@ since its last step but one began."
            (buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "notes.txt"))))
       (alexandria:write-string-into-file "the file" file)
       (tuatara.io:ensure-private-directory copies)
-      (alexandria:write-string-into-file "older words" copy)
+      (written-by-buffer "older words" file copy buffer)
       (let ((job (tuatara.defaults::make-auto-save-job buffer 1 copy)))
         (setf (tuatara.runtime:job-status job) :done
               (tuatara.defaults::kept-copy-newest (tuatara.defaults::kept-copy copy)) job)
@@ -492,7 +520,7 @@ since its last step but one began."
            (progn
              (alexandria:write-string-into-file "the file" file)
              (tuatara.io:ensure-private-directory copies)
-             (alexandria:write-string-into-file "older words" copy)
+             (written-by-buffer "older words" file copy buffer)
              (setf (tuatara.buffer:buffer-file buffer) other)
              (let ((job (tuatara.defaults::make-auto-save-job buffer 1 copy)))
                (setf (tuatara.runtime:job-status job) :done
@@ -532,7 +560,7 @@ saved, its auto-saved copies going to copies/ there."
 
 (defun auto-saved-text (buffer)
   "The text of BUFFER's auto-saved copy, or NIL when it has none."
-  (let ((copy (tuatara.defaults::auto-save-path (tuatara.io:native (tuatara.buffer:buffer-file buffer)))))
+  (let ((copy (tuatara.defaults::auto-save-path (tuatara.defaults::buffer-visited-name buffer))))
     (and (probe-file copy) (file-text copy))))
 
 (define-test (auto-save copy-deleted-made-again)
@@ -553,6 +581,463 @@ saved, its auto-saved copies going to copies/ there."
         (delete-file copy)
         (is = 1 (tuatara.defaults::auto-save-every-change))
         (is string= "changed text" (auto-saved-text b))))))
+
+(defmacro with-copy-found ((file copy directory) &body body)
+  "Run BODY with FILE, a file in DIRECTORY holding \"text\", and COPY, a copy of changes to
+it newer than it, \"found\", that no buffer here wrote."
+  `(let* ((tuatara-user:*auto-save* t)
+          (tuatara-user:*auto-save-directory* (namestring (merge-pathnames "copies/" ,directory)))
+          (,file (put-file (namestring (merge-pathnames "kaka.txt" ,directory)) "text"))
+          (,copy (tuatara.defaults::auto-save-path ,file)))
+     (sb-posix:utimes ,file 1000 1000)
+     (tuatara.io:ensure-private-directory (tuatara.defaults::auto-save-directory))
+     (tuatara.defaults::write-auto-save (tuatara.text:string->rope "found") ,file ,copy)
+     ,@body))
+
+(defun copy-states ()
+  "Of each auto-saved copy its text and its state, sorted by the text."
+  (sort (loop for copy in (tuatara.defaults::auto-save-copies)
+              collect (list (file-text (getf copy :copy)) (getf copy :state)))
+        #'string< :key #'first))
+
+(define-test (auto-save copy-found-stays-when-the-buffer-is-killed)
+  ;; a copy the buffer did not write, of a session before or a second Tuatara: a visit, a safe one too, a kill and a
+  ;; reading again leave it
+  (with-test-directory (dir)
+    (with-copy-found (file copy dir)
+      (dolist (visit (list (lambda (b) (declare (ignore b)))
+                           #'tuatara.defaults::auto-save-killed
+                           (lambda (b) (tuatara.defaults::auto-save-reverted b))
+                           (lambda (b) (tuatara.defaults::auto-save-saved b))))
+        (with-visited (b file) (funcall visit b))
+        (copies-gone-p)
+        (true (probe-file copy)))
+      (let ((safe (tuatara.io:visit-file file :safe t)))
+        (tuatara.defaults::auto-save-killed safe)
+        (tuatara.buffer:kill-buffer safe))
+      (copies-gone-p)
+      (is equal '(("found" :newer)) (copy-states)))))
+
+(define-test (auto-save copy-found-never-written-over)
+  ;; declined, and the file edited on: the buffer's own changes go beside the copy found, only they go with the save,
+  ;; and the copy found, older than the file now, is told of no more but listed
+  (with-test-directory (dir)
+    (with-copy-found (file copy dir)
+      (with-visited (b file)
+        (tuatara.buffer:buffer-insert b 0 "more ")
+        (is = 1 (tuatara.defaults::auto-save-every-change))
+        (is equal '(("found" :newer) ("more text" :newer)) (copy-states))
+        (is equal (list file file) (mapcar (lambda (c) (getf c :file)) (tuatara.defaults::auto-save-copies)))
+        (is equal (list copy (concatenate 'string copy "~2") (concatenate 'string copy "~2.path"))
+            (sort (tuatara.defaults::auto-save-files-of file) #'string<))
+        (is equal copy (first (funcall (tuatara.defaults::auto-save-newer-look b))) "the one found, not its own")
+        (tuatara.buffer:buffer-insert b 0 "still ")
+        (is = 1 (tuatara.defaults::auto-save-every-change))
+        (is equal '(("found" :newer) ("still more text" :newer)) (copy-states) "its own written over")
+        (true (tuatara.defaults::save-buffer-with-care b))
+        (true (tuatara.defaults::wait-for-saving tuatara.runtime:*jobs*))
+        (tuatara.defaults::auto-save-saved b)
+        (copies-gone-p))
+      (is string= "still more text" (file-text file))
+      (is equal '(("found" :older)) (copy-states))
+      (with-visited (b file) (false (funcall (tuatara.defaults::auto-save-newer-look b)))))))
+
+(define-test (auto-save copy-another-tuatara-wrote-since-stays)
+  ;; two on one file: what the other wrote where this buffer had its copy is neither written over nor deleted; a
+  ;; copy of a buffer killed with its changes is not the next buffer's; one a person deletes goes whoever wrote it
+  (with-test-directory (dir)
+    (with-changed-buffer (b dir)
+      (let* ((file (tuatara.io:native (tuatara.buffer:buffer-file b))) (copy (tuatara.defaults::auto-save-path file)))
+        (is = 1 (tuatara.defaults::auto-save-every-change))
+        (tuatara.defaults::write-auto-save (tuatara.text:string->rope "of the other") file copy)
+        (tuatara.defaults::delete-auto-save b)
+        (copies-gone-p)
+        (is equal '("of the other") (mapcar #'first (copy-states)))
+        (tuatara.buffer:buffer-insert b 0 "again ")
+        (is = 1 (tuatara.defaults::auto-save-every-change))
+        (is equal '("again changed text" "of the other") (mapcar #'first (copy-states)))
+        (tuatara.defaults::delete-auto-save b)
+        (copies-gone-p)
+        (is equal '("of the other") (mapcar #'first (copy-states)))
+        (delete-copy-of file)
+        (is equal '() (copy-states))
+        (is = 1 (tuatara.defaults::auto-save-every-change))
+        (tuatara.buffer:kill-buffer b)
+        (with-visited (next file)
+          (tuatara.buffer:buffer-insert next 0 "next ")
+          (is = 1 (tuatara.defaults::auto-save-every-change))
+          (is equal '("again changed text" "next text") (mapcar #'first (copy-states)))
+          (tuatara.defaults::delete-auto-save next)
+          (copies-gone-p)
+          (is equal '("again changed text") (mapcar #'first (copy-states)))
+          (tuatara.buffer:buffer-mark-saved next))))))
+
+(defun take-copy-in (buffer copy)
+  "Put the changes in the auto-saved COPY into BUFFER, as after a yes to M-x recover-file."
+  (let ((taking nil))
+    (with-functions-replaced ((tuatara.defaults::defer-action
+                               (lambda (function &key without-screen)
+                                 (declare (ignore without-screen))
+                                 (setf taking function))))
+      (tuatara.defaults::recover-in-background buffer copy 1000)
+      (true (wait-until (lambda () taking) 10)))
+    (funcall taking)))
+
+(define-test (auto-save copy-recovered-goes-once-saved)
+  ;; the copy whose changes were taken in goes with the save that writes them, and not when they were undone first or
+  ;; thrown away by reading the file again, nor when something was written to it since
+  (with-test-directory (dir)
+    (dolist (case '(:saved :undone :read-again :written-anew))
+      (with-copy-found (file copy dir)
+        (with-visited (b file)
+          (take-copy-in b copy)
+          (is string= "found" (tuatara.buffer:buffer-string b))
+          (case case
+            (:undone (tuatara.buffer:buffer-undo b))
+            (:read-again (tuatara.defaults::auto-save-reverted b))
+            (:written-anew (tuatara.defaults::write-auto-save (tuatara.text:string->rope "found since") file copy)))
+          (tuatara.buffer:buffer-insert b 0 "and ")
+          (true (tuatara.defaults::save-buffer-with-care b))
+          (true (tuatara.defaults::wait-for-saving tuatara.runtime:*jobs*))
+          (tuatara.defaults::auto-save-saved b)
+          (copies-gone-p))
+        (is equal (ecase case
+                    (:saved '())
+                    ((:undone :read-again) '("found"))
+                    (:written-anew '("found since")))
+            (mapcar #'first (copy-states)))
+        (tuatara.defaults::delete-auto-save-copies (list copy))
+        (copies-gone-p)))))
+
+(define-test (auto-save copy-taken-in-offered-no-more)
+  ;; with its changes in the buffer a copy is not offered to it again, an earlier one of other changes is; undone, it is
+  (with-test-directory (dir)
+    (with-copy-found (file copy dir)
+      (let ((earlier (concatenate 'string copy "~2")))
+        (with-visited (b file)
+          (flet ((offered () (first (funcall (tuatara.defaults::auto-save-newer-look b)))))
+            (take-copy-in b copy)
+            (is eq nil (offered))
+            (tuatara.defaults::write-auto-save (tuatara.text:string->rope "earlier") file earlier)
+            (sb-posix:utimes earlier 2000 2000)
+            (is equal earlier (offered))
+            (tuatara.buffer:buffer-undo b)
+            (is equal copy (offered)))
+          (tuatara.buffer:buffer-mark-saved b))))))
+
+(define-test (auto-save copy-wanted-is-not-deleted)
+  ;; a deletion asked for before a newer text was to be written does nothing, by the buffer or a person; once no text
+  ;; is to be there both delete it
+  (with-test-directory (dir)
+    (with-changed-buffer (b dir)
+      (is = 1 (tuatara.defaults::auto-save-every-change))
+      (let* ((copy (tuatara.defaults::auto-save-path (tuatara.io:native (tuatara.buffer:buffer-file b))))
+             (kept (tuatara.defaults::kept-copy copy)))
+        (setf (tuatara.defaults::kept-copy-newest kept) (list :apart b))
+        (is eq nil (tuatara.defaults::unwanted-copy kept b))
+        (is eq nil (tuatara.defaults::unwanted-copy kept copy))
+        (setf (tuatara.defaults::kept-copy-newest kept) nil)
+        (is equal copy (tuatara.defaults::unwanted-copy kept b))
+        (is equal copy (tuatara.defaults::unwanted-copy kept copy))
+        (tuatara.defaults::delete-auto-save b)
+        (copies-gone-p)))))
+
+(define-test (auto-save copy-written-by-another-at-the-same-time-stays)
+  ;; another Tuatara writes where this buffer is about to, after it looked: at a place that was free, then at the
+  ;; buffer's own; both texts are kept
+  (with-test-directory (dir)
+    (with-changed-buffer (b dir)
+      (let ((file (tuatara.io:native (tuatara.buffer:buffer-file b))) (other nil))
+        (sb-int:encapsulate 'tuatara.defaults::write-auto-save 'first
+                            (lambda (write rope file copy &rest expected)
+                              (when other
+                                (funcall write (tuatara.text:string->rope (shiftf other nil)) file copy))
+                              (apply write rope file copy expected)))
+        (unwind-protect
+             (progn
+               (setf other "other one")
+               (is = 1 (tuatara.defaults::auto-save-every-change))
+               (is equal '("changed text" "other one") (mapcar #'first (copy-states)))
+               (setf other "other two")
+               (tuatara.buffer:buffer-insert b 0 "again ")
+               (is = 1 (tuatara.defaults::auto-save-every-change))
+               (is equal '("again changed text" "other one" "other two") (mapcar #'first (copy-states))))
+          (sb-int:unencapsulate 'tuatara.defaults::write-auto-save 'first))
+        (tuatara.defaults::delete-auto-save b)
+        (tuatara.defaults::delete-auto-save-copies (tuatara.defaults::auto-save-files-of file))
+        (copies-gone-p)))))
+
+(defun gathered-copies (file copy count)
+  "Write COUNT auto-saved copies of FILE, whose first is COPY, \"copy 1\" and on, as sessions
+before left them, the fourth the oldest by the time of its text."
+  (loop for number from 1 to count
+        for place = (tuatara.defaults::numbered-copy copy number)
+        for time = (if (= number 4) 2000 (+ 3000 number))
+        do (tuatara.defaults::write-auto-save (tuatara.text:string->rope (format nil "copy ~d" number)) file place)
+           (sb-posix:utimes place time time)))
+
+(defmacro with-copies-long-unused ((directory) &body body)
+  "Run BODY with the auto-saved copies there now last used when their text was written: no test
+can set the change time (ctime) that tells it. One used from now on, after a file made in
+DIRECTORY now, is known by that."
+  (let ((since (gensym "SINCE")))
+    `(let ((,since (progn (sleep 1/50) (tuatara.io:stamp-ctime
+                                        (tuatara.io:path-stamp (put-file (merge-pathnames "now" ,directory) ""))))))
+       (with-functions-replaced ((tuatara.defaults::copy-last-used
+                                  (lambda (stamp)
+                                    (tuatara.dates:mtime-universal-time
+                                     (if (>= (tuatara.io:stamp-ctime stamp) ,since)
+                                         (tuatara.io:stamp-ctime stamp)
+                                         (tuatara.io:stamp-mtime stamp))))))
+         ,@body))))
+
+(defun said-at-visit (buffer)
+  "What *Messages* says as the file of BUFFER is visited."
+  ;; said by the visit itself too, the second time would be kept as a count
+  (tuatara.command:log-message "between")
+  (with-messages-said (said)
+    (with-functions-replaced ((tuatara.defaults::defer-action
+                               (lambda (function &key without-screen)
+                                 (declare (ignore without-screen))
+                                 (funcall function))))
+      (tuatara.defaults::auto-save-visited buffer)
+      (wait-until (lambda () (plusp (length (said)))) 2))
+    (said)))
+
+(define-test (auto-save copies-of-a-file-gather-to-a-limit)
+  ;; with many copies, some of them old, the visit says that the oldest goes next, and how many earlier ones there are
+  ;; to take back; the changes made then are copied in place of the oldest alone, which is said once
+  (with-test-directory (dir)
+    (with-copy-found (file copy dir)
+      (gathered-copies file copy 9)
+      (with-copies-long-unused (dir)
+        (with-visited (b file)
+          (let ((said (said-at-visit b)))
+            (true (search "8 earlier copies too: M-x auto-saves-manager" said) "~a" said)
+            (true (search "kaka.txt has changes: M-x recover-file; next copy replaces the oldest of 9" said) "~a" said))
+          (true (search "There are 8 earlier copies of other changes" (tuatara.defaults::recover-details b 0 1 nil 8)))
+          (true (search "There is 1 earlier copy of other changes" (tuatara.defaults::recover-details b 0 1 nil 1)))
+          (false (search "earlier" (tuatara.defaults::recover-details b 0 1 nil 0)))
+          (sb-posix:utimes file 5000 5000)
+          (let ((said (said-at-visit b)))
+            (true (search "kaka.txt: next auto-save replaces the oldest of 9: M-x auto-saves-manager" said) "~a" said)
+            (false (search "has changes" said) "~a" said))
+          (with-messages-said (said)
+            (dolist (words '("more " "still "))
+              (tuatara.buffer:buffer-insert b 0 words)
+              (is = 1 (tuatara.defaults::auto-save-every-change))
+              (is = 1 (occurrences "made way" (said)))
+              (is equal '("copy 1" "copy 2" "copy 3" "copy 5" "copy 6" "copy 7" "copy 8" "copy 9")
+                  (remove (tuatara.buffer:buffer-string b) (mapcar #'first (copy-states)) :test #'string=))
+              (is = 9 (length (copy-states)))))
+          (tuatara.defaults::delete-auto-save b)
+          (copies-gone-p)
+          (tuatara.buffer:buffer-mark-saved b)
+          (is string= "" (said-at-visit b) "one fewer: nothing to say"))))))
+
+(define-test (auto-save copy-of-a-tuatara-left-alone-is-kept)
+  ;; nine copies, the oldest by its text that of a second Tuatara left with changes not saved: another copy is made
+  ;; beside them all; so also when that text is older than a week, that Tuatara marking its copy as used
+  (with-test-directory (dir)
+    (dolist (long-ago '(nil t))
+      (with-copy-found (file copy dir)
+        (gathered-copies file copy 9)
+        (flet ((edited ()
+                 (with-visited (b file)
+                   (tuatara.buffer:buffer-insert b 0 "more ")
+                   (is = 1 (tuatara.defaults::auto-save-every-change))
+                   (true (member "copy 4" (copy-states) :key #'first :test #'string=))
+                   (true (member "more text" (copy-states) :key #'first :test #'string=))
+                   (tuatara.defaults::delete-auto-save b)
+                   (copies-gone-p)
+                   (tuatara.buffer:buffer-mark-saved b))))
+          (if long-ago
+              (with-copies-long-unused (dir)
+                (let* ((other (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "of the other")))
+                       (place (tuatara.defaults::numbered-copy copy 4))
+                       (kept (tuatara.defaults::kept-copy (tuatara.defaults::auto-save-path "/w/other"))))
+                  (setf (tuatara.defaults::kept-copy-written kept)
+                        (tuatara.defaults::make-written-copy (sb-ext:make-weak-pointer other) place
+                                                             (tuatara.io:path-stamp place)))
+                  (unwind-protect
+                       (progn
+                         (let ((tuatara.defaults::*private-directories-touched* 0)
+                               (before (tuatara.io:path-stamp place)))
+                           (tuatara.defaults::keep-private-directories-fresh nil)
+                           (true (wait-until (lambda () (> (tuatara.io:stamp-ctime (tuatara.io:path-stamp place))
+                                                           (tuatara.io:stamp-ctime before)))
+                                             10))
+                           (true (tuatara.io:same-content-p before (tuatara.io:path-stamp place))))
+                         (edited))
+                    (setf (tuatara.defaults::kept-copy-written kept) nil)
+                    (tuatara.buffer:kill-buffer other))))
+              (edited)))
+        (tuatara.defaults::delete-auto-save-copies (tuatara.defaults::auto-save-files-of file))
+        (copies-gone-p)))))
+
+(define-test (auto-save copy-looked-at-is-kept)
+  ;; the oldest of nine copies taken in, looked at, undone, and the buffer killed: it is there as before, also when
+  ;; it is older than a week, the next oldest then making way
+  (with-test-directory (dir)
+    (flet ((look-at (file place)
+             (with-visited (b file)
+               (take-copy-in b place)
+               (is string= "copy 4" (tuatara.buffer:buffer-string b))
+               (is = 1 (tuatara.defaults::auto-save-every-change))
+               (tuatara.buffer:buffer-undo b)
+               (is string= "text" (tuatara.buffer:buffer-string b))
+               (tuatara.defaults::auto-save-killed b))
+             (copies-gone-p)
+             (mapcar #'first (copy-states))))
+      (dolist (long-ago '(nil t))
+        (with-copy-found (file copy dir)
+          (gathered-copies file copy 9)
+          (let ((place (tuatara.defaults::numbered-copy copy 4)))
+            (if long-ago
+                (is equal '("copy 2" "copy 3" "copy 4" "copy 5" "copy 6" "copy 7" "copy 8" "copy 9")
+                    (with-copies-long-unused (dir) (look-at file place)))
+                (is equal (loop for number from 1 to 9 collect (format nil "copy ~d" number)) (look-at file place))))
+          (tuatara.defaults::delete-auto-save-copies (tuatara.defaults::auto-save-files-of file))
+          (copies-gone-p))))))
+
+(define-test (auto-save copy-not-known-to-be-old-is-kept)
+  ;; one taken into a buffer here stays whatever its times say, the next oldest making way; on a drive that keeps no
+  ;; change times, or where the mark of a use fails, nothing makes way and the new copy is made beside them
+  (with-test-directory (dir)
+    (dolist (case '(:taken-in :no-change-times))
+      (with-copy-found (file copy dir)
+        (gathered-copies file copy 9)
+        (with-functions-replaced ((tuatara.defaults::copy-last-used
+                                   (lambda (stamp)
+                                     (tuatara.dates:mtime-universal-time (tuatara.io:stamp-mtime stamp)))))
+          ;; a change time takes a moment to differ
+          (sleep 1/50)
+          (with-visited (b file)
+            (ecase case
+              (:taken-in
+               (take-copy-in b (tuatara.defaults::numbered-copy copy 4))
+               (tuatara.buffer:buffer-undo b)
+               (tuatara.buffer:buffer-insert b 0 "more ")
+               (is = 1 (tuatara.defaults::auto-save-every-change))
+               (is equal '("copy 2" "copy 3" "copy 4" "copy 5" "copy 6" "copy 7" "copy 8" "copy 9" "more text")
+                   (mapcar #'first (copy-states))))
+              (:no-change-times
+               (tuatara.buffer:buffer-insert b 0 "more ")
+               (with-functions-replaced ((tuatara.defaults::mark-copy-used (constantly nil)))
+                 (is = 1 (tuatara.defaults::auto-save-every-change)))
+               (is = 10 (length (copy-states)))))
+            (tuatara.defaults::delete-auto-save b)
+            (copies-gone-p)
+            (tuatara.buffer:buffer-mark-saved b)))
+        (tuatara.defaults::delete-auto-save-copies (tuatara.defaults::auto-save-files-of file))
+        (copies-gone-p)))))
+
+(define-test (auto-save copy-whose-place-was-taken-is-written-again)
+  ;; another Tuatara wrote over a buffer's copy, as after a long sleep: when the copies are marked next, the text counts
+  ;; as not copied and the tick writes it again, beside what is there
+  (with-test-directory (dir)
+    (with-changed-buffer (b dir)
+      (let* ((file (tuatara.io:native (tuatara.buffer:buffer-file b))) (actions '()))
+        (is = 1 (tuatara.defaults::auto-save-every-change))
+        (with-functions-replaced ((tuatara.defaults::defer-action
+                                   (lambda (function &key without-screen)
+                                     (declare (ignore without-screen))
+                                     (push function actions))))
+          (tuatara.defaults::mark-copies-used)
+          (is equal '() actions "there as written")
+          (tuatara.defaults::write-auto-save (tuatara.text:string->rope "of the other") file
+                                             (tuatara.defaults::auto-save-path file))
+          (true (tuatara.defaults::text-copied-p b))
+          (tuatara.defaults::mark-copies-used))
+        (mapc #'funcall actions)
+        (false (tuatara.defaults::text-copied-p b))
+        (let ((tuatara-user:*auto-save-idle* 0))
+          (tuatara.defaults::auto-save-tick nil)
+          (is eq t (tuatara.defaults::auto-save-tick nil)))
+        (let ((job (tuatara.buffer:buffer-local b 'tuatara.defaults::auto-save-job)))
+          (true (wait-until (lambda () (not (tuatara.runtime:job-running-p job))) 10))
+          (tuatara.runtime:take-in-jobs (lambda (taken) (eq taken job))))
+        (is equal '("changed text" "of the other") (mapcar #'first (copy-states)))
+        (tuatara.defaults::delete-auto-save b)
+        (copies-gone-p)))))
+
+(define-test (auto-save warning-names-the-file-and-fits)
+  ;; both forms take less than 80 columns with a long name and 99 copies, the start and the end of the name kept
+  (with-test-directory (dir)
+    (with-visited (b (put-file (namestring (merge-pathnames "a-long-name-of-a-letter-to-the-council.txt" dir)) ""))
+      (dolist (newer '(nil t))
+        (let ((said (tuatara.defaults::warn-of-old-copy b newer 99)))
+          (true (< (tuatara.display:string-columns said) 80) "~a" said)
+          (true (uiop:string-prefix-p "a-" said) "~a" said)
+          (true (search (if newer ".txt has changes: M-x recover-file; next" ".txt: next auto-save") said) "~a" said)
+          (true (search "replaces the oldest of 99" said) "~a" said))))))
+
+(define-test (auto-save no-place-for-a-copy-is-said-each-time)
+  ;; 99 copies and none old: none is written over, and that the text is not auto-saved is said at each try, not once;
+  ;; nor does what writes copies while the editor is not heard count it as kept
+  (with-test-directory (dir)
+    (with-copy-found (file copy dir)
+      (gathered-copies file copy 99)
+      (with-visited (b file)
+        (tuatara.buffer:buffer-insert b 0 "more ")
+        (dotimes (i 2)
+          (tuatara.command:log-message "between")
+          (with-messages-said (said)
+            (is equal '(0 ()) (multiple-value-list (tuatara.defaults::auto-save-every-change)))
+            (true (search "kaka.txt is not auto-saved, it has 99 copies: save it, or M-x auto-saves-manager" (said))
+                  "~a" (said))))
+        (false (tuatara.defaults::copy-changes-apart b))
+        (is equal (sort (loop for number from 1 to 99 collect (format nil "copy ~d" number)) #'string<)
+            (mapcar #'first (copy-states)))
+        ;; one deleted: written there
+        (tuatara.defaults::delete-auto-save-copies (list (tuatara.defaults::numbered-copy copy 50)))
+        (copies-gone-p)
+        (is = 1 (tuatara.defaults::auto-save-every-change))
+        (true (member "more text" (copy-states) :key #'first :test #'string=))
+        (tuatara.defaults::delete-auto-save b)
+        (copies-gone-p)
+        (tuatara.buffer:buffer-mark-saved b)))))
+
+(define-test (auto-save warning-whole-and-not-covered-at-the-start)
+  ;; a file with many old copies named as the editor starts: on 80 columns the warning is seen whole, and what is said
+  ;; of all auto-saved changes comes once a key was typed
+  (with-test-directory (dir)
+    (with-copy-found (file copy dir)
+      (gathered-copies file copy 9)
+      (with-copies-long-unused (dir)
+        (let ((warning "kaka.txt has changes: M-x recover-file; next copy replaces the oldest of 9"))
+          (flet ((shown-p ()
+                   (tuatara.frontend.fake:fake-frame-showing
+                    (tuatara.command:editor-frontend tuatara.command:*editor*) warning)))
+            (auto-save-session (list (format nil "C-x C-f C-a C-k ~a RET" (rimu-typed file))
+                                     (list :until #'shown-p)
+                                     (lambda ()
+                                       (setf tuatara.defaults::*auto-saves-counting* nil)
+                                       (pushnew 'tuatara.defaults::auto-saves-startup-notice
+                                                tuatara.command:*tick-functions*))
+                                     '(:wait 1)
+                                     (lambda () (true (shown-p)))
+                                     "C-f"
+                                     (list :until (lambda ()
+                                                    (search "changes auto-saved and not saved" (messages-since-step)))))
+                               :width 80))
+          (let ((buffer (tuatara.buffer:find-buffer "kaka.txt")))
+            (when buffer (tuatara.buffer:kill-buffer buffer))))))))
+
+(define-test (auto-save copy-under-the-old-name-stays-until-the-new-one)
+  ;; the file given another name: the copy under the old one goes only once the changes are in one under the new
+  (with-test-directory (dir)
+    (with-changed-buffer (b dir)
+      (is = 1 (tuatara.defaults::auto-save-every-change))
+      (setf (tuatara.buffer:buffer-file b)
+            (pathname (put-file (namestring (merge-pathnames "kea.txt" dir)) "text")))
+      (tuatara.defaults::auto-save-follow-file b)
+      (copies-gone-p)
+      (is equal '("changed text") (mapcar #'first (copy-states)))
+      (is = 1 (tuatara.defaults::auto-save-every-change))
+      (copies-gone-p)
+      (is equal '("kea.txt") (mapcar (lambda (c) (file-namestring (getf c :file)))
+                                     (tuatara.defaults::auto-save-copies))))))
 
 (define-test (auto-save older-copy-under-way-not-the-last)
   ;; leaving while an older text is still being copied in the background: the copy left holds the newest text
@@ -599,14 +1084,16 @@ saved, its auto-saved copies going to copies/ there."
 a semaphore bound here, is signalled, as on a drive that has gone."
   (let ((name (gensym "DIRECTORY")))
     `(let ((,go-on (sb-thread:make-semaphore)) (,name (string-right-trim "/" (tuatara.io:native ,directory))))
-       (dolist (asking '(tuatara.io:path-stamp tuatara.io:path-kind tuatara.io:remove-file-if-there))
+       (dolist (asking '(tuatara.io:path-stamp tuatara.io:path-kind tuatara.io:directory-entries
+                         tuatara.io:remove-file-if-there))
          (sb-int:encapsulate asking 'not-answering
                              (lambda (function path &rest more)
                                (when (tuatara.io:path-within-p (tuatara.io:native path) ,name)
                                  (sb-thread:wait-on-semaphore ,go-on :timeout 60))
                                (apply function path more))))
        (unwind-protect (progn ,@body)
-         (dolist (asking '(tuatara.io:path-stamp tuatara.io:path-kind tuatara.io:remove-file-if-there))
+         (dolist (asking '(tuatara.io:path-stamp tuatara.io:path-kind tuatara.io:directory-entries
+                           tuatara.io:remove-file-if-there))
            (sb-int:unencapsulate asking 'not-answering))
          (sb-thread:signal-semaphore ,go-on 10000)))))
 
@@ -938,8 +1425,7 @@ a semaphore bound here, is signalled, as on a drive that has gone."
             (new (tuatara.buffer:make-buffer "new.txt" :text "tui")))
         (unwind-protect
              (flet ((words (&rest buffers)
-                      (joined-words (format nil "~{~a~}" (mapcar (lambda (piece) (if (consp piece) (car piece) piece))
-                                                                 (tuatara.defaults::leaving-answers buffers))))))
+                      (joined-words (details-text (tuatara.defaults::leaving-answers buffers)))))
                (setf (tuatara.buffer:buffer-file safe) (tuatara.io:native (merge-pathnames "karoro.txt" dir))
                      (tuatara.io:safe-visit-p safe) t)
                (is string= "y saves them n leaves them; M-x recover-file takes the changes back C-g stays" (words b))
