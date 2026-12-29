@@ -338,10 +338,11 @@ which gives the directory, or :FAILED when it is refused."
   ;; a pattern from a note that could take for ever is not run
   (false (tuatara.syntax:compile-pattern-or-why "(.*)*X" :untrusted t))
   (true (tuatara.syntax:compile-pattern-or-why "(.*)*X"))
-  (let ((scanner (tuatara.defaults::denote-files-scanner "(a+)+b" :untrusted t)))
-    ;; matched as the text it is
-    (true (cl-ppcre:scan scanner "x(a+)+b"))
-    (false (cl-ppcre:scan scanner "aab"))))
+  ;; nor is it looked for as text, which would find no file and say no more: it is said to be refused
+  (is equal "(a+)+b is not run from a file: a repeat of a part that itself repeats, which can take for ever"
+      (tuatara.defaults::follow-denote-files-link "(a+)+b"))
+  ;; one that is no regular expression is still text
+  (true (cl-ppcre:scan (tuatara.syntax:compile-pattern "(a+" :case-fold t :or-text t :untrusted t) "x(A+")))
 
 (define-test (files-and-lists trust-forgotten-told)
   ;; forgetting a project's trust drops it from both lists and tells those who keep answers

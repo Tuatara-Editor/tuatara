@@ -325,8 +325,9 @@ each with how many it stands for; with FOLD in either case."
   "The parse tree of LETTERS, strings of a letter and its marks each, one after
 another in every way of writing them (LETTER-TREE), invisible characters between
 them, and those one character can stand for so written too (*JOINED-LETTERS*).
-FIRST as INVISIBLES-TREE has it."
-  (let ((letters (coerce letters 'vector)) (parts '()) (at 0))
+FIRST as INVISIBLES-TREE has it. Refused as soon as it is too large
+\(CHECK-PATTERN-WEIGHT)."
+  (let ((letters (coerce letters 'vector)) (parts '()) (at 0) (weight 0))
     (labels ((joined (i) (joined-at (coerce (subseq letters i) 'list) fold))
              (gap (i) (invisibles-tree (and first (zerop i))))
              (ways (i end)
@@ -349,7 +350,9 @@ FIRST as INVISIBLES-TREE has it."
                                 when (> (+ i count) end) do (funcall said char)))
                  (let ((ways (mapcar (lambda (way) (apply #'sequence-tree way)) (ways at end))))
                    (push (if (rest ways) (cons :alternation ways) (first ways)) parts))
-                 (setf at end))))
+                 ;; a long row of s is too large before it is all made
+                 (setf weight (nth-value 1 (check-pattern-weight (first parts) weight))
+                       at end))))
     (if parts (apply #'sequence-tree (nreverse parts)) :void)))
 
 (defun joined-across (tree fold named)
@@ -569,7 +572,7 @@ that of the whole, with how it is written."
         append (multiple-value-bind (after pattern) (named-piece-at regex i)
                  (and after
                       (loop for form in '("(?:~a)" "(?:(?-x)~a)")
-                            collect (cons (cl-ppcre:parse-string (format nil form pattern))
+                            collect (cons (engine-tree (format nil form pattern))
                                           (subseq regex i after)))))))
 
 (defun literal-tree (string fold first said)
@@ -628,6 +631,14 @@ FIRST as INVISIBLES-TREE has it, NEWLINES as LEAF-WITHOUT, the rest as SET-TREE.
   "The most dots and other sets of a pattern, each taken once, that also take a
 row of invisible characters and nothing more: each doubles the ways to try.")
 
+(defun joined-strings (trees)
+  "TREES, the parse trees of a sequence, with letters side by side as one string."
+  (let ((out '()))
+    (dolist (tree trees (nreverse out))
+      (if (and (typep tree '(or character string)) (typep (first out) '(or character string)))
+          (setf (first out) (concatenate 'string (string (first out)) (string tree)))
+          (push tree out)))))
+
 (defun look-alike-tree (tree fold said digits named)
   "TREE, a cl-ppcre parse tree, made to match also what looks like the text it
 matches: letters drawn alike, letters and their marks in one or apart, two
@@ -639,14 +650,20 @@ repeated without end it takes all of them as before. No text is taken in two way
 by a part that is repeated. FOLD when the pattern ignores case. SAID is called
 with words for each thing taken as it is written; DIGITS as SET-TREE has it.
 NAMED is what NAMED-TREES gives of the pattern. SAID is called with a character
-too: one for two letters that is not looked for in every place."
-  (let ((newlines (tree-has tree :single-line-mode-p)) (alone 0))
-    (labels ((letters (string first) (literal-tree string fold first said))
+too: one for two letters that is not looked for in every place. Refused when it
+is too large (CHECK-PATTERN-WEIGHT)."
+  (let ((newlines (tree-has tree :single-line-mode-p)) (alone 0) (weight 0))
+    (labels ((weighed (tree)
+               ;; what is made so far is weighed, so that one far too large is refused before it is all made
+               (setf weight (nth-value 1 (check-pattern-weight tree weight)))
+               tree)
+             (letters (string first) (weighed (literal-tree string fold first said)))
              (as-written (node words) (funcall said words) node)
              (last-walked (node first counted)
                (append (butlast node) (list (walk (car (last node)) first counted))))
              (leaf (node first counted run)
                (multiple-value-bind (tree unseen) (wide-leaf node first fold said digits newlines run)
+                 (weighed tree)
                  (if (and unseen (not counted) (<= (incf alone) *look-alike-alone-most*))
                      ;; the row of them by itself, as the pattern takes one
                      `(:alternation ,tree
@@ -668,13 +685,6 @@ too: one for two letters that is not looked for in every place."
                               (setf walked `(:alternation ,walked
                                                           (:sequence ,(invisibles-tree first) (:char-class ,@rows)))))
                             (if (eq walked :void) :void (list how least most walked)))))))
-             (joined-strings (children)
-               ;; letters side by side as one string
-               (let ((out '()))
-                 (dolist (child children (nreverse out))
-                   (if (and (typep child '(or character string)) (typep (first out) '(or character string)))
-                       (setf (first out) (concatenate 'string (string (first out)) (string child)))
-                       (push child out)))))
              (walk (node first counted)
                (cond ((and (consp node) (assoc node named :test #'equal))
                       (as-written node (format nil "the named pattern ~a" (cdr (assoc node named :test #'equal)))))
@@ -772,13 +782,20 @@ Signals what COMPILE-REGEX does for one that cannot be used."
                  (compile-engine-pattern
                   (engine-pattern regex) fold t
                   (lambda (tree)
-                    (let ((fold (or fold (tree-has tree :flags :case-insensitive-p))))
+                    (let ((fold (or fold (tree-has tree :flags :case-insensitive-p))) (others 0))
                       (flet ((said (said)
                                (if (characterp said) (pushnew said across) (pushnew said words :test #'string=))))
                         (mapc #'said (joined-across tree fold named))
                         (flet ((wide (tree)
-                                 (look-alike-tree tree fold #'said (lambda () (setf digits t) letters-for-digits)
-                                                  named)))
+                                 ;; a short text may be cut in a great many ways: a quarter of each counts,
+                                 ;; as most are alike and only one of those is kept
+                                 (multiple-value-bind (wide weight)
+                                     (check-pattern-weight
+                                      (look-alike-tree tree fold #'said (lambda () (setf digits t) letters-for-digits)
+                                                       named)
+                                      others)
+                                   (incf others (floor (- weight others) 4))
+                                   wide)))
                           (setf before tree
                                 after (let ((cut (trees-cut-inside tree fold named #'wide)))
                                         (either-tree (cons (wide tree) cut)))))))))))

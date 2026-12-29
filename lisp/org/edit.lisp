@@ -485,17 +485,13 @@ them, opened again for its next time: each sub-task with a keyword of
 DONE-KEYWORDS made FIRST-TODO, the CLOSED: of its planning line taken out,
 checkboxes cleared and counts made nought (ORG-BOXES-CLEARED); and how many
 sub-tasks were opened, as a second value."
-  (let ((scanner (cl-ppcre:create-scanner (format nil "^(\\*+ +)(~{~a~^|~})(?=[ \\t]|$)"
-                                                  (mapcar #'cl-ppcre:quote-meta-chars done-keywords))))
-        (opened 0) (after-opened nil) (out '()))
+  (let ((opened 0) (after-opened nil) (out '()))
     (dolist (line (org-boxes-cleared lines))
-      (multiple-value-bind (start end starts ends) (cl-ppcre:scan scanner line)
-        (declare (ignore start starts))
-        (cond (end
+      (multiple-value-bind (start end) (org-headline-first-word line)
+        (cond ((and start (member (subseq line start end) done-keywords :test #'string=))
                (incf opened)
                (setf after-opened t)
-               (push (org-cookies-nought (concatenate 'string (subseq line 0 (aref ends 0)) first-todo
-                                                      (subseq line (aref ends 1))))
+               (push (org-cookies-nought (concatenate 'string (subseq line 0 start) first-todo (subseq line end)))
                      out))
               ((and after-opened (cl-ppcre:scan "^[ \\t]*CLOSED: \\[[^]\\n]*\\]" line))
                (setf after-opened nil)

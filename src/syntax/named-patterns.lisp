@@ -100,7 +100,7 @@ https://x.nz/a) without the last bracket."
   "A cl-ppcre scanner of the addresses URL-PATTERN, with FILE, stands for,
 for a text that is a string."
   (with-pattern-syntax
-    (cl-ppcre:create-scanner (filter-tree (cl-ppcre:parse-string (url-pattern :file file))))))
+    (cl-ppcre:create-scanner (filter-tree (engine-tree (url-pattern :file file))))))
 
 (defun uuid-pattern ()
   "A universally unique identifier (UUID) as RFC 9562 writes one: 8-4-4-4-12
@@ -1192,7 +1192,7 @@ commented out."
     (setf (gethash name **own-named-patterns**) (cons (princ-to-string words) pattern))
     (handler-case
         (with-pattern-syntax
-          (let ((tree (cl-ppcre:parse-string (engine-pattern (format nil "[[:~a:]]" name)))))
+          (let ((tree (engine-tree (engine-pattern (format nil "[[:~a:]]" name)))))
             (labels ((counts-p (x)
                        ;; a group that counts, or one counted again, but not a filter's mark
                        (and (consp x)

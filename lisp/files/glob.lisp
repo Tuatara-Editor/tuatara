@@ -62,11 +62,14 @@ character, when that part takes CHAR, compared by TEST; NIL when it does not."
                      (and (funcall test c char) (1+ p)))))))
           (t (and (funcall test c char) (1+ p))))))
 
+(defparameter *glob-braces-deepest* 100
+  "How deep the groups of a glob, {a,b}, may be nested (GLOB-ALTERNATIVES).")
+
 (defun glob-alternatives (glob &key (limit 256))
   "The globs without braces that GLOB stands for, in order: {a,b} in it
 either a or b, groups inside groups too, one left open closed at the end, and
 a , or } outside a group only itself. NIL when there would be more than LIMIT
-of them."
+of them; refused when groups are nested more than *GLOB-BRACES-DEEPEST* deep."
   (let ((i 0) (n (length glob)))
     (labels ((unit-end (i)
                ;; past the part of GLOB at I: a class, \ and a character, or one character
@@ -86,7 +89,11 @@ of them."
                  (loop while (< i n)
                        do (let ((c (char glob i)))
                             (cond ((and inside (find c ",}")) (return))
-                                  ((char= c #\{) (incf i) (setf found (joined found (group))))
+                                  ((char= c #\{)
+                                   (incf i)
+                                   (setf found (joined found (tuatara.runtime:with-depth-limit
+                                                                 (*glob-braces-deepest* "The {} of a file pattern")
+                                                               (group)))))
                                   (t (let ((start i))
                                        (loop do (setf i (unit-end i))
                                              while (and (< i n) (not (find (char glob i) (if inside "{,}" "{")))))

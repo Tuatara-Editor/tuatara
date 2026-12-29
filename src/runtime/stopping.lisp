@@ -105,7 +105,10 @@ again on the way out, the thread goes on leaving it."
       (throw outermost (car outermost)))))
 
 (defun call-stoppable (function)
-  "Call FUNCTION as STOPPABLE does."
+  "Call FUNCTION as STOPPABLE does. Running out of stack is told as TOO-DEEP only
+where FUNCTION asks for no memory as it goes deeper, as cl-ppcre's matcher does
+not; SBCL ends the process when the stack ends while memory is asked for, so
+other code counts how deep it goes (WITH-DEPTH-LIMIT)."
   (flet ((call ()
            (handler-case (funcall function)
              (storage-condition () (error 'too-deep)))))
@@ -213,6 +216,17 @@ seconds, BODY is also stopped, CANCEL's car :SLOW, when one of its stoppable
 calls takes longer, or goes TOO-DEEP: for work on the editor's thread, which
 then goes on with it in the background, where a call too deep fails in words."
   `(call-stoppable-work ,cancel ,slow (lambda () ,@body)))
+
+(defun call-stoppable-for (seconds function)
+  "Call FUNCTION as STOPPABLE runs its body, for SECONDS at the most, and return
+its value and NIL; or NIL and :SLOW when it was cut short, for the time or as it
+went too deep. For a pattern from outside, which may never end on some text. The
+work this call is part of stops it too (STOP-WORK); when that was given seconds
+for its calls (STOPPABLE-WORK with :SLOW), those hold instead of SECONDS."
+  (if *watched-work*
+      (values (stoppable (funcall function)) nil)
+      (stoppable-work ((list nil) :slow seconds)
+        (values (stoppable (funcall function)) nil))))
 
 (defun call-within-stop-cells (cells function)
   "Call FUNCTION as part of the work of each of CELLS, cancels the innermost

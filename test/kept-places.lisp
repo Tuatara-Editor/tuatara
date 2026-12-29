@@ -462,6 +462,33 @@
                    "/a/../evidence/" "~/cases/**/../x/" (:name "a" :within "/cases/../x")))
     (fail (tuatara.defaults::read-kept-entry entry) 'tuatara:refusal "~s" entry)))
 
+(defun case-numbers (count)
+  "A pattern of COUNT case numbers one beside another, K10000-24 and on."
+  (format nil "(?:~{K~d-24~^|~})" (loop for i from 10000 repeat count collect i)))
+
+(define-test (kept-places long-expressions-marked)
+  ;; the setting is your own: a :regex in it may be as long as one that is typed
+  (dolist (count '(300 3000))
+    (let ((entry (list :regex (case-numbers count) :within "/cases" :then "evidence")))
+      (is eq t (entry-marks-p entry (format nil "/cases/k~d-24/evidence" (+ 9999 count))) "~d" count)
+      (is eq nil (entry-marks-p entry (format nil "/cases/K~d-24/evidence" (+ 10000 count))) "~d" count))))
+
+(define-test (kept-places unread-entry-told-briefly)
+  ;; which entry cannot be read, and why, in words that can be read whatever its length
+  (with-invented-places (place '() "work/x")
+    (setf tuatara-user:*evidence-directories*
+          (list (place "ev/") (list :regex (concatenate 'string (case-numbers 3000) "(") :within (place "work/"))
+                (list :regex (concatenate 'string (case-numbers 3000) "([a-z]+)+") :within (place "work/"))))
+    (let ((said (cons (tuatara.defaults::place-refusal (place "work/x")) (tuatara.defaults::evidence-problems-words))))
+      (is = 3 (length said))
+      (dolist (words said)
+        (true (search "(:regex \"(?:K10000-24|K10001-24|" words) "~a" words)
+        (true (search (format nil ":within ~s)" (place "work/")) words) "~a" words)
+        (true (< (length words) 1000) "~d characters" (length words)))
+      (true (search "cannot be used: a repeat of a part that itself repeats, which can take for ever"
+                    (third said))
+            "~a" (third said)))))
+
 (define-test (kept-places nothing-written-in-what-a-pattern-names)
   ;; through the setting, where links lead too
   (dolist (entry-of (list (lambda (cases) (concatenate 'string cases "**/evidence/"))

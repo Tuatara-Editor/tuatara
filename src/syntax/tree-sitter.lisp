@@ -586,13 +586,15 @@ LONGEST octets ends the helper (REPLY-OVERRUN)."
 (defun compile-regex-for-query (string)
   "A scanner for the regular expression STRING of a #match? predicate; one that
 never matches when STRING is not a regular expression, or is one that
-NESTED-REPEAT-TREE-P with ALTERNATIONS refuses, as a rule written in a file
-may be. STRING is read once, and what is checked is what is scanned."
+NESTED-REPEAT-TREE-P with ALTERNATIONS or WITH-FILE-PATTERN refuses, as a rule
+written in a file may be. STRING is read once, and what is checked is what is
+scanned."
   (or (tuatara.runtime:ignoring-errors-reported ("reading the regular expression ~s" string)
-        (handler-case (let ((tree (cl-ppcre:parse-string string)))
-                        (and (not (nested-repeat-tree-p tree :alternations t))
-                             (cl-ppcre:create-scanner tree)))
-          (cl-ppcre:ppcre-syntax-error () nil)))
+        (handler-case (with-file-pattern (string *rule-pattern-length-most*)
+                        (let ((tree (engine-tree string)))
+                          (and (not (nested-repeat-tree-p tree :alternations t))
+                               (cl-ppcre:create-scanner tree))))
+          ((or cl-ppcre:ppcre-syntax-error pattern-refused) () nil)))
       (constantly nil)))
 
 (defparameter *lua-classes*
@@ -729,6 +731,10 @@ say, and signal a QUERY-ERROR."
 (define-condition query-source-error (error) ()
   (:documentation "Signalled when the text of a query cannot be read as tree-sitter reads it."))
 
+(defparameter *rules-deepest* 200
+  "How deep the nodes and groups of a tree-sitter query may be nested
+\(READ-QUERY-SOURCE).")
+
 (defun read-query-source (source)
   "Read SOURCE, the text of a tree-sitter query, as tree-sitter reads it, for
 what the editor needs of it. Returns the capture names, numbered in the order
@@ -736,7 +742,7 @@ they first come, as a vector. It also returns a vector holding for each
 pattern, in order, a cons of the octet it starts at and its predicates. Each
 predicate is a list of its name (as eq? or set!, without # or .) and its
 arguments, a capture's number or a string. Signals QUERY-SOURCE-ERROR when
-SOURCE is not a query."
+SOURCE is not a query, and refuses one nested more than *RULES-DEEPEST* deep."
   (let ((at 0) (octet 0) (end (length source))
         (captures (make-array 0 :adjustable t :fill-pointer t))
         (patterns '()) (predicates '()))
@@ -816,33 +822,35 @@ SOURCE is not a query."
                              (t (part))))))
              (part ()
                ;; one thing inside a pattern, its suffixes after it
-               (let ((c (or (next) (fail))))
-                 (cond ((char= c #\()
-                        (advance) (skip)
-                        (if (member (next) '(#\# #\.))
-                            (progn (advance) (predicate))
-                            (inside #\))))
-                       ((char= c #\[) (advance) (inside #\]))
-                       ((char= c #\") (string-literal))
-                       ((char= c #\@) (capture))
-                       ((member c '(#\+ #\* #\? #\. #\! #\: #\/)) (advance))
-                       ((ident-start-p) (identifier))
-                       (t (fail)))))
+               (tuatara.runtime:with-depth-limit (*rules-deepest* "A pattern of the rules")
+                 (let ((c (or (next) (fail))))
+                   (cond ((char= c #\()
+                          (advance) (skip)
+                          (if (member (next) '(#\# #\.))
+                              (progn (advance) (predicate))
+                              (inside #\))))
+                         ((char= c #\[) (advance) (inside #\]))
+                         ((char= c #\") (string-literal))
+                         ((char= c #\@) (capture))
+                         ((member c '(#\+ #\* #\? #\. #\! #\: #\/)) (advance))
+                         ((ident-start-p) (identifier))
+                         (t (fail))))))
              (pattern ()
                ;; one pattern at the top, its captures and quantifiers after it
-               (let ((c (or (next) (fail))))
-                 (cond ((char= c #\() (part))
-                       ((char= c #\[) (part))
-                       ((char= c #\") (string-literal))
-                       ((ident-start-p) (identifier) (when (eql (next) #\:) (advance) (skip) (pattern)))
-                       ((char= c #\.) (advance) (skip) (pattern))
-                       ((char= c #\!) (advance) (unless (ident-start-p) (fail)) (identifier))
-                       (t (fail))))
-               (loop (skip)
-                     (let ((c (next)))
-                       (cond ((member c '(#\+ #\* #\?)) (advance))
-                             ((eql c #\@) (capture))
-                             (t (return)))))))
+               (tuatara.runtime:with-depth-limit (*rules-deepest* "A pattern of the rules")
+                 (let ((c (or (next) (fail))))
+                   (cond ((char= c #\() (part))
+                         ((char= c #\[) (part))
+                         ((char= c #\") (string-literal))
+                         ((ident-start-p) (identifier) (when (eql (next) #\:) (advance) (skip) (pattern)))
+                         ((char= c #\.) (advance) (skip) (pattern))
+                         ((char= c #\!) (advance) (unless (ident-start-p) (fail)) (identifier))
+                         (t (fail))))
+                 (loop (skip)
+                       (let ((c (next)))
+                         (cond ((member c '(#\+ #\* #\?)) (advance))
+                               ((eql c #\@) (capture))
+                               (t (return))))))))
       (skip)
       (loop while (< at end)
             do (let ((start octet))
@@ -937,6 +945,8 @@ compiling rules, as the query numbered NUMBER (COMPILE-QUERY-TEXT)."
     ;; each count checked before anything is made of it
     (multiple-value-bind (own-captures own-patterns)
         (handler-case (read-query-source source)
+          (tuatara.runtime:refusal (why)
+            (error 'query-error :grammar grammar :kind "Error" :line 0 :text (princ-to-string why)))
           ;; the helper read it: the editor's own reader is what fails, the helper left alone
           (query-source-error ()
             (error 'query-error :grammar grammar :kind "Error" :line 0

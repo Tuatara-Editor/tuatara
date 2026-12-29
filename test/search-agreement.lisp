@@ -86,6 +86,8 @@ fault shows it again."
     "\\x61++" "\\x61{3}+" "\\x9*+\\d" "\\105+?" "\\40++\\d"
     ;; groups, either, again
     "(error|warn)" "(?i)transfer|payment" "(\\w)\\1" "(?<d>\\d)\\k<d>" "(?>\\d+)-"
+    ;; groups inside one another, choices of nothing among them
+    "((((((((e(r)+)o)?r)))|(log(i(n|))))))" "(?:(?:(?:(?:kia|) )ora||x)er)"
     ;; looking around, conditions, flags
     "(?<=user=)\\w+" "\\w+(?=@)" "^(?!.*ERROR).*kia" "(?<!\\d)\\d{2}(?!\\d)" "(<)?\\d+(?(1)>)" "(?i:t)RANSFER" "(?s)login.{0,40}failed"
     ;; named patterns: addresses, and card numbers checked by Luhn as they are matched

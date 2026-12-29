@@ -10,12 +10,10 @@
 (in-package #:tuatara.defaults)
 
 ;; the denote names keep the scheme the notes' own links carry, denote:query-filenames:
-(defun denote-files-scanner (query &key untrusted)
+(defun denote-files-scanner (query)
   "A scanner for QUERY as denote:query-filenames: links match names, ignoring case;
-QUERY that is no regular expression is matched as text. UNTRUSTED, for a
-QUERY from a note, matches as text one that could take for ever too
-\(TUATARA.SYNTAX:COMPILE-PATTERN)."
-  (tuatara.syntax:compile-pattern query :case-fold t :or-text t :untrusted untrusted))
+QUERY that is no regular expression is matched as text."
+  (tuatara.syntax:compile-pattern query :case-fold t :or-text t))
 
 (defun files-matching (scanner files)
   "Those of FILES, your files with formatted names, each a list whose first is
@@ -69,32 +67,49 @@ waiting for it to be mended."
 (defun show-formatted-files (title keep safe)
   "List your files with formatted names whose path from
 *FORMATTED-FILE-DIRECTORY* KEEP is true of, found in the background, under
-TITLE, to choose one to visit (READ-FORMATTED-FILE), with SAFE safely."
+TITLE, a text or a function giving it, to choose one to visit
+\(READ-FORMATTED-FILE), with SAFE safely."
   (let ((chosen (read-formatted-file title :keep keep :preview t)))
     (when chosen
       (visit-path (concatenate 'string (directory-name *formatted-file-directory*) chosen) :safe safe))))
 
 (defun show-files-matching (scanner pattern safe)
   "List your files with formatted names whose names SCANNER matches, made of
-PATTERN, to choose one to visit, with SAFE safely."
-  (show-formatted-files (format nil "Files matching ~a: " pattern)
-                        (lambda (relative) (cl-ppcre:scan scanner relative))
-                        safe))
+PATTERN, from a note, to choose one to visit, with SAFE safely. Where matching
+takes too long (TUATARA.SYNTAX:FILE-PATTERN-TEST) the prompt says so, the files
+from there on not listed."
+  (let ((matches-p (tuatara.syntax:file-pattern-test scanner pattern)) (given-up nil))
+    (show-formatted-files (lambda ()
+                            (format nil "Files matching ~a~:[~; (takes too long: not all were looked at)~]: "
+                                    (tuatara.display:shorten-string pattern (if given-up 30 60)) given-up))
+                          (lambda (relative)
+                            (handler-case (and (not given-up) (funcall matches-p relative))
+                              (tuatara.runtime:refusal () (setf given-up t) nil)))
+                          safe)))
+
+(defun follow-pattern-link (regex safe &rest options)
+  "List your files with formatted names whose names REGEX, from a link in a note,
+matches, to choose one to visit, with SAFE safely; say why when it is refused.
+OPTIONS are for TUATARA.SYNTAX:COMPILE-PATTERN."
+  (multiple-value-bind (scanner why)
+      (apply #'tuatara.syntax:compile-pattern-or-why regex :untrusted t options)
+    (if scanner
+        (show-files-matching scanner regex safe)
+        (message "~a is ~:[no regular expression~;~:*~a~]" (tuatara.display:shorten-string regex 40)
+                 (and (typep why 'tuatara.syntax:pattern-refused) why)))))
 
 (defun follow-formatted-files-link (regex &optional safe)
   "List your files with formatted names whose names REGEX matches, to choose
 one to visit, with SAFE safely, as a link match-formatted-files-link makes is
 followed."
-  (multiple-value-bind (scanner why) (tuatara.syntax:compile-pattern-or-why regex :untrusted t)
-    (cond (scanner (show-files-matching scanner regex safe))
-          ((typep why 'tuatara.syntax:pattern-refused) (message "~a: ~a" regex why))
-          (t (message "~a is no regular expression" regex)))))
+  (follow-pattern-link regex safe))
 
 (defun follow-denote-files-link (query &optional safe)
   "List your files with formatted names whose names QUERY matches, to choose
-one to visit, with SAFE safely, where a denote:query-filenames: link leads.
+one to visit, with SAFE safely, where a denote:query-filenames: link leads: as
+DENOTE-FILES-SCANNER reads it, but one that is refused is not looked for as text.
 The scheme is the one the notes' own links carry, so this name keeps it."
-  (show-files-matching (denote-files-scanner query :untrusted t) query safe))
+  (follow-pattern-link query safe :case-fold t :or-text t))
 
 (define-command match-formatted-files-link (:cursors :once)
   "Insert a link to your files with formatted names whose names match a

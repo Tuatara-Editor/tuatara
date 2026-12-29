@@ -212,14 +212,13 @@
         (true (search "*Total time*" (session-text editor)))
         (false (search "*File time*" (session-text editor)))
         (true (tuatara.frontend.fake:fake-frame-showing f "/etc/hostname out"))))
-    ;; a pattern in a block's :match that could take for ever is not run
+    ;; a pattern in a block's :match that could take for ever is not run, and no headline is counted in its place
     (let ((text (format nil "* A :work:~%:LOGBOOK:~%CLOCK: [2026-10-02 Fri 08:00]--[2026-10-02 Fri 09:00] =>  1:00~%:END:~%#+BEGIN: clocktable :match \"{(a*)*b}\"~%#+END:~%")))
       (multiple-value-bind (f editor) (run-keys "M-x o r g - m o d e RET C-u 4 j C-c C-c"
                                                 :text text
                                                 :width 120
                                                 :height 12)
-        (true (search "| A " (session-text editor)))
-        (true (search "1:00" (session-text editor)))
+        (is string= text (session-text editor))
         (true (tuatara.frontend.fake:fake-frame-showing f "is not run"))))
     ;; steps that would go on for ever stop, and say so; a block Org does not know leaves the block as it is
     (let ((text (format nil "* A~%:LOGBOOK:~%CLOCK: [2026-10-02 Fri 08:00]--[2026-10-02 Fri 09:00] =>  1:00~%:END:~%#+BEGIN: clocktable :step day :tstart \"<1900-01-01 Mon>\" :tend \"<2030-01-01 Tue>\"~%#+END:~%")))
@@ -245,6 +244,37 @@
     (let ((after (org-text-after "C-u 8 j C-c C-c" text)))
       (true (search "| A " after) "~a" after)
       (false (search "| B " after) "~a" after))))
+
+(define-modal-test (org refused-pattern-leaves-its-block)
+  ;; a match or a pattern that is refused is not one that is absent: the block stays as it was, and with all blocks
+  ;; made again the last thing said is why
+  (let ((clocked (format nil "* A :work:~%:LOGBOOK:~%CLOCK: [2026-10-02 Fri 08:00]--[2026-10-02 Fri 09:00] =>  1:00~%:END:~%"))
+        (good (format nil "#+BEGIN: clocktable :match \"work\"~%#+END:~%")))
+    (loop for (params why)
+            in `((,(format nil "clocktable :match \"{~a}\"" (make-string 2100 :initial-element #\b))
+                  "is not run: not run from a file: it is longer than 2,000 characters")
+                 ("clocktable :match \"{(a*)*b}\"" "a repeat of a part that itself repeats")
+                 ("clocktable :match \"work and home\"" "The match cannot be read from")
+                 ("clocktable :match (\"work\")" "its :match is not read: write it as a string")
+                 ("clocktable :step day :block 2026-10 :match \"{(}\"" "The match's {(} is not run")
+                 ("formatted-links :regexp \"(a+)+b\"" "a repeat of a part that itself repeats"))
+          for block = (format nil "#+BEGIN: ~a~%old~%#+END:~%" params)
+          do (is string= (concatenate 'string clocked block)
+                 (org-text-after "C-u 4 j C-c C-c" (concatenate 'string clocked block)) "~a" params)
+             (true (search why (last-message)) "~a: ~a" params (last-message))
+             (let ((after (org-text-after "M-x o r g - u p d a t e - a l l - d b l o c k s RET"
+                                          (concatenate 'string clocked block good))))
+               (true (search block after) "~a" after)
+               (true (search "| A " after) "~a" after)
+               (true (uiop:string-prefix-p "Made 1 of 2 dynamic blocks again. The " (last-message)) "~a" (last-message))
+               (true (search why (last-message)) "~a: ~a" params (last-message))))
+    ;; of several left, the first is told and the others counted
+    (let ((bad (format nil "#+BEGIN: clocktable :match \"{(a*)*b}\"~%#+END:~%")))
+      (org-text-after "M-x o r g - u p d a t e - a l l - d b l o c k s RET"
+                      (concatenate 'string clocked bad good bad))
+      (true (uiop:string-prefix-p "Made 1 of 3 dynamic blocks again. The dynamic block clocktable: " (last-message))
+            "~a" (last-message))
+      (true (uiop:string-suffix-p (last-message) " (and 1 more, in *Messages*)") "~a" (last-message)))))
 
 (define-test (org block-parameters-nested-without-end)
   ;; brackets nested past any use read as nothing, never as deep as the stack goes
@@ -283,6 +313,29 @@
       (is = 2 (length (titles "#+options: tags:nil")))
       (is = 1 (length (tuatara.defaults::toc-entries
                        (format nil "#+options: toc:4~%* TOC :TOC_1:~%* lvl 1~%** lvl 2~%")))))))
+
+;; the keywords of the file's own lines are looked up as words, in upper or lower case, whatever characters they hold
+(define-test (org toc-without-todo-words)
+  (flet ((titles (first &rest headlines)
+           ;; each entry a link to the headline, its title the label
+           (mapcar (lambda (entry) (subseq (first entry) (+ 2 (search "][" (first entry))) (search "]]" (first entry))))
+                   (tuatara.defaults::toc-entries (format nil "~a~%* TOC :TOC:~%~{* ~a~%~}" first headlines)))))
+    (is equal '("one" "two" "WAITING three" "TODO" "TODOS x")
+        (titles "" "TODO one" "done   two" "WAITING three" "TODO" "TODOS x"))
+    (is equal '("one" "two" "TODO three")
+        (titles "#+TODO: A.B(a) | C++(c@/!)" "A.B one" "c++ two" "TODO three"))
+    (is equal '("AxB one") (titles "#+TODO: A.B | C" "AxB one"))))
+
+(define-test (org subtasks-reopened-by-whole-words)
+  ;; a sub-task is opened again when its first word is one of the done keywords, all of it and as written
+  (multiple-value-bind (lines opened)
+      (tuatara.defaults::org-subtasks-reopened
+       (list "** D.NE one" "** DxNE two" "** D.NEX three" "**  DONE" "** done four" (format nil "** DONE~cfive" #\Tab) "text DONE")
+       '("D.NE" "DONE") "TODO")
+    (is = 3 opened)
+    (is equal (list "** TODO one" "** DxNE two" "** D.NEX three" "**  TODO" "** done four"
+                    (format nil "** TODO~cfive" #\Tab) "text DONE")
+        lines)))
 
 (define-test (org clocktable-keeps-a-bar-in-its-cell)
   ;; a bar in a title or a link does not add a column: sorting and formulas act on the column asked for

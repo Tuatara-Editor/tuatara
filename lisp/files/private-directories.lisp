@@ -266,13 +266,20 @@ DIRECTORY is deleted, which it is here when no lock can be made."
         (when fd (tuatara.runtime:close-fd-quietly fd "~a" lock))
         (delete-private-directory directory)))))
 
-(defun make-owned-directory (name &key (base (tuatara.io:cache-directory)))
+(defun make-owned-directory (name &key base in-memory)
   "A new directory of its own in NAME (ending in /, in the directory BASE, by
 default the cache directory), locked while the session runs
 \(LOCK-OWNED-DIRECTORY). Returns the directory, a native name ending in /, and the
-descriptor of the lock, to close when the directory is deleted."
-  (let ((directory (new-private-directory (private-directory-in base name) :noted nil)))
-    (values directory (lock-owned-directory directory))))
+descriptor of the lock, to close when the directory is deleted. IN-MEMORY, it is
+one in memory (NEW-MEMORY-DIRECTORY), where NAME and BASE say nothing."
+  (let* ((directory (if in-memory
+                        (new-memory-directory)
+                        (new-private-directory (private-directory-in (or base (tuatara.io:cache-directory)) name)
+                                               :noted nil)))
+         ;; one in memory (NEW-MEMORY-DIRECTORY) is locked already: its lock is the caller's from here on
+         (lock (gethash directory *memory-directories*)))
+    (remhash directory *memory-directories*)
+    (values directory (or lock (lock-owned-directory directory)))))
 
 (defun memory-bases ()
   "The directories in memory that are asked for a new one (NEW-MEMORY-DIRECTORY),

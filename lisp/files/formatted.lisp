@@ -506,6 +506,28 @@ the file, NOW the time its age is told from."
   (let ((stamp (funcall stamp-of)))
     (list relative (if stamp (tuatara.io:stamp-mtime stamp) 0) (formatted-file-candidate relative stamp now))))
 
+(defun listed-at-once (root keep entry now)
+  "The files LIST-FORMATTED-FILES gives at once, with KEEP and ENTRY as it takes
+them and the time NOW, and as a second value true; NIL and NIL when ROOT is not
+kept read, or KEEP takes longer than TUATARA.RUNTIME:*SLOW-CALL-SECONDS*."
+  (multiple-value-bind (files indexed) (indexed-files root)
+    (when indexed
+      (let ((left (* tuatara.runtime:*slow-call-seconds* internal-time-units-per-second)))
+        (flet ((kept-p (relative)
+                 (let ((began (get-internal-real-time)))
+                   (prog1 (funcall keep relative)
+                     (when (minusp (decf left (- (get-internal-real-time) began)))
+                       (tuatara.runtime:leave-as-slow))))))
+          (let ((all nil))
+            ;; left as slow, ALL stays false
+            (values (tuatara.runtime:stoppable-work ((list nil) :slow tuatara.runtime:*slow-call-seconds*)
+                      (prog1 (loop for (relative . stamp) in files
+                                   when (and (identifier-at-start-p (tuatara.io:native-file-name relative))
+                                             (kept-p relative))
+                                     collect (let ((stamp stamp)) (funcall entry relative (lambda () stamp) now)))
+                        (setf all t)))
+                    all)))))))
+
 (defun list-formatted-files (root &key (keep (constantly t)) (entry #'formatted-file-entry))
   "Start listing your files with formatted names in the directory ROOT and
 under it, those whose path from ROOT KEEP is true of (a function of it),
@@ -515,15 +537,12 @@ them at once, the ones changed last first, when ROOT is kept read
 \(*INDEXED-DIRECTORIES*), KEEP and ENTRY called here for each file the index
 holds, so both are to be quick; else NIL and a GATHERING that finds them in
 the background, KEEP and ENTRY called there, nothing read on the editor's
-thread."
+thread. So it is too when a pattern KEEP matches (TUATARA.RUNTIME:STOPPABLE)
+takes long here, in one file or in all."
   (let ((now (get-universal-time)))
-    (multiple-value-bind (files indexed) (indexed-files root)
-      (if indexed
-          (values (loop for (relative . stamp) in files
-                        when (and (identifier-at-start-p (tuatara.io:native-file-name relative))
-                                  (funcall keep relative))
-                          collect (let ((stamp stamp)) (funcall entry relative (lambda () stamp) now)))
-                  nil)
+    (multiple-value-bind (files listed) (listed-at-once root keep entry now)
+      (if listed
+          (values files nil)
           (values nil
                   (start-gathering
                    "tuatara listing formatted files"

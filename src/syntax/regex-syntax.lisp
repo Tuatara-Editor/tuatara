@@ -12,13 +12,21 @@
 ;;;
 ;;; cl-ppcre keeps the text, its end and the registers of the match under way
 ;;; in variables it does not export; the filters read them here alone, and
-;;; the build stops when a release of cl-ppcre no longer has one.
+;;; the build stops when a release of cl-ppcre no longer has one. So it does
+;;; without the functions that take a pattern apart, which ENGINE-TREE calls.
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (dolist (name '("*STRING*" "*END-POS*" "*REG-STARTS*" "*REG-ENDS*" "*EXTENDED-MODE-P*"))
+  (dolist (name '("*STRING*" "*END-POS*" "*REG-STARTS*" "*REG-ENDS*" "*EXTENDED-MODE-P*"
+                  "*SYNTAX-ERROR-STRING*"))
     (let ((symbol (find-symbol name :cl-ppcre)))
       (unless (and symbol (boundp symbol))
-        (error "cl-ppcre has no variable ~a any more: the search's filters read it (regex-syntax.lisp)" name)))))
+        (error "cl-ppcre has no variable ~a any more: the search's filters read it (regex-syntax.lisp)" name))))
+  (dolist (name '("MAKE-LEXER" "GET-TOKEN" "GET-QUANTIFIER" "NEXT-CHAR" "TRY-NUMBER" "PARSE-REGISTER-NAME-AUX"
+                  "LEXER-POS" "LEXER-LAST-POS"))
+    (let ((symbol (find-symbol name :cl-ppcre)))
+      (unless (and symbol (fboundp symbol))
+        (error "cl-ppcre has no function ~a any more: the depth of a pattern is counted with it (regex-syntax.lisp)"
+               name)))))
 
 (declaim (inline scan-text scan-end scan-register))
 (defun scan-text ()
@@ -328,6 +336,11 @@ notes, passed over (NOTHING-END); REGEX's length when nothing does."
              (if end (setf i end) (return))))
   i)
 
+(defparameter *pattern-growth-most* 1000000
+  "The most characters ENGINE-PATTERN makes a pattern longer by. Reading what it
+gives takes some two hundred octets for each, before its parts can be counted
+\(CHECK-PATTERN-WEIGHT).")
+
 (defun engine-pattern (regex)
   "REGEX as cl-ppcre is given it. A named pattern alone in its brackets
 \([[:ipv4:]], *NAMED-PATTERNS*) becomes the group it stands for, and a date
@@ -348,7 +361,7 @@ Signals PATTERN-REFUSED for an escape PCRE gives a meaning cl-ppcre does not
 know (\\K, \\G, \\X), for one that cannot go in a set (\\R there), for \\x{...}
 naming no character, for a POSIX class it has no name for, for [:alpha:]
 outside a set, and for a named pattern in a set with other members or turned
-round."
+round; and when the result is far longer (*PATTERN-GROWTH-MOST*)."
   (let ((n (length regex)) (i 0) (set-end -1) (set-closed nil)
         (out-text (make-array 0 :element-type 'character :adjustable t :fill-pointer 0))
         ;; where the output of what a quantifier would repeat begins; whether extended mode is on; and of each
@@ -356,7 +369,10 @@ round."
         (repeat-from nil) (extended nil) (groups '()))
     (with-output-to-string (out out-text)
       (loop while (< i n)
-            do (let ((c (char regex i)) (in-set (< i set-end)) (start (fill-pointer out-text)))
+            do (when (> (- (fill-pointer out-text) i) *pattern-growth-most*)
+                 (refuse-pattern "too large: written out, it is more than ~:d characters longer"
+                                 *pattern-growth-most*))
+               (let ((c (char regex i)) (in-set (< i set-end)) (start (fill-pointer out-text)))
                  (cond
                    ((and (char= c #\\) (< (1+ i) n))
                     (let ((d (char regex (1+ i)))
@@ -513,6 +529,246 @@ it (which would then pass over their spaces and take # for a note)."
          (cl-ppcre::*extended-mode-p* nil))
      ,@body))
 
+(defparameter *pattern-levels-most* 250
+  "The most groups of a pattern that may be open at once, one inside another, an
+empty choice (a||b) counted as one, as cl-ppcre reads what follows it as a group.
+Reading a pattern and making its scanner take up to 1.7 kB of stack for each, of
+the 2 MB a thread has, and where the stack runs out as memory is asked for, the
+program ends.")
+
+(defparameter *pattern-choices-most* 10000
+  "The most choices (a|b) that may stand one after another in the groups open at a
+place in a pattern: reading it takes 50 octets of stack for each, as
+*PATTERN-LEVELS-MOST* says of groups. As many inside as many groups as may be
+take 543 kB, a little over a quarter of a thread's stack.")
+
+(defun check-pattern-depth (text)
+  "Signal PATTERN-REFUSED when TEXT, a pattern as cl-ppcre reads it, has more
+groups inside one another than *PATTERN-LEVELS-MOST*, or more choices than
+*PATTERN-CHOICES-MOST*. It is taken apart as cl-ppcre's parser does, by the same
+lexer but in a loop, so that a bracket in a set, a comment or after a backslash
+counts for none; what the lexer cannot read signals cl-ppcre's syntax error.
+Complexity: O(length)."
+  (when (> (+ (count #\( text) (count #\| text)) *pattern-levels-most*)
+    (let ((lexer (cl-ppcre::make-lexer text))
+          ;; how many levels and choices are open, and whether the choice begun is empty yet
+          (levels 0) (choices 0) (empty t)
+          ;; those two counts as they were where each group open began, and whether (?x) was on
+          (outside '())
+          (cl-ppcre::*extended-mode-p* cl-ppcre::*extended-mode-p*))
+      (declare (type fixnum levels choices))
+      (flet ((deeper ()
+               (when (> (incf levels) *pattern-levels-most*)
+                 (refuse-pattern "not supported: more than ~:d groups or empty choices inside one another"
+                                 *pattern-levels-most*))))
+        (loop for token = (cl-ppcre::get-token lexer)
+              while token
+              do (case token
+                   (:vertical-bar
+                    (when empty (deeper))
+                    (when (> (incf choices) *pattern-choices-most*)
+                      (refuse-pattern "not supported: more than ~:d choices, a|b" *pattern-choices-most*))
+                    (setf empty t))
+                   ((:open-paren :open-paren-colon :open-paren-greater :open-paren-equal :open-paren-exclamation
+                     :open-paren-less-equal :open-paren-less-exclamation :open-paren-less-letter :open-paren-paren)
+                    (push (list levels choices cl-ppcre::*extended-mode-p*) outside)
+                    (deeper)
+                    (setf empty t)
+                    (case token
+                      (:open-paren-less-letter (cl-ppcre::parse-register-name-aux lexer))
+                      ;; the condition of (?(1)a|b), or of (?(?=a)b|c), a group read from its own bracket on
+                      (:open-paren-paren (if (cl-ppcre::try-number lexer :no-whitespace-p t)
+                                             (cl-ppcre::get-token lexer)
+                                             (decf (cl-ppcre::lexer-pos lexer))))))
+                   (t (when (and (eq token :close-paren) outside)
+                        (setf (values levels choices cl-ppcre::*extended-mode-p*) (values-list (pop outside))))
+                      (setf empty nil)
+                      ;; the repeat after it, and the ? of a lazy one
+                      (when (cl-ppcre::get-quantifier lexer)
+                        (let ((after (cl-ppcre::lexer-pos lexer)))
+                          (unless (eql (cl-ppcre::next-char lexer) #\?)
+                            (setf (cl-ppcre::lexer-pos lexer) after))))))
+                 ;; the places it keeps to go back to, some for each token
+                 (setf (cl-ppcre::lexer-last-pos lexer) '()))))))
+
+(defparameter *tree-marks*
+  '(:void :case-insensitive-p :case-sensitive-p :multi-line-mode-p :not-multi-line-mode-p :single-line-mode-p
+    :not-single-line-mode-p
+    ;; a ? with nothing before it, which cl-ppcre refuses in its own words
+    :question-mark)
+  "The names in a cl-ppcre parse tree of what matches nothing itself: the empty
+pattern and the modes.")
+
+(defparameter *tree-places*
+  '(:word-boundary :non-word-boundary :start-anchor :end-anchor :modeless-start-anchor :modeless-end-anchor
+    :modeless-end-anchor-no-newline)
+  "The names in a cl-ppcre parse tree of what takes no character.")
+
+(defparameter *tree-classes*
+  '(:everything :digit-class :non-digit-class :whitespace-char-class :non-whitespace-char-class :word-char-class
+    :non-word-char-class)
+  "The names in a cl-ppcre parse tree of what takes one character of many.")
+
+(defparameter *pattern-weight-most* 200000
+  "The most a pattern may weigh (TREE-WEIGHT). Each scanner made of it weighs no
+more either, or it is refused.")
+
+(defparameter *file-pattern-weight-most* 10000
+  "What *PATTERN-WEIGHT-MOST* is for a pattern from a file (WITH-FILE-PATTERN):
+a file may hold a great many of them.")
+
+(defparameter *file-pattern-length-most* 2000
+  "The most characters a pattern from a link, a block or another part of a file
+may have (WITH-FILE-PATTERN). People write a few dozen there.")
+
+(defparameter *rule-pattern-length-most* 10000
+  "What *FILE-PATTERN-LENGTH-MOST* is for a pattern in a language's colouring
+rules, where the longest, a list of words, has some 6,000 characters.")
+
+(defvar *pattern-skips* t
+  "True where a scanner finds the plain text of its pattern by skipping
+\(cl-ppcre's Boyer-Moore-Horspool tables): quicker in a long text, for nine
+megabytes with each scanner.")
+
+(defmacro with-file-pattern ((pattern &optional (longest '*file-pattern-length-most*)) &body body)
+  "Run BODY, which makes a scanner of PATTERN, a text from a file, under the
+limits of such patterns: PATTERN-REFUSED is signalled when it is longer than
+LONGEST, before anything reads it, or weighs more than *FILE-PATTERN-WEIGHT-MOST*
+in BODY. It is made without *PATTERN-SKIPS*, as it is tried on names and tags,
+and a hundred with tables would fill the memory."
+  `(let ((*pattern-weight-most* *file-pattern-weight-most*) (*pattern-skips* nil))
+     (when (> (length ,pattern) ,longest)
+       (refuse-pattern "not run from a file: it is longer than ~:d characters" ,longest))
+     ,@body))
+
+(defun group-node-p (node)
+  "True when NODE of a cl-ppcre parse tree is a group whose match is kept."
+  (and (consp node) (member (first node) '(:register :named-register)) t))
+
+(defun tree-group-count (tree)
+  "How many groups whose match is kept TREE, a cl-ppcre parse tree, has."
+  (if (consp tree)
+      (+ (if (group-node-p tree) 1 0) (loop for part in (rest tree) sum (tree-group-count part)))
+      0))
+
+(defun tree-weight (tree &optional (most most-positive-fixnum))
+  "What making a scanner of TREE, a cl-ppcre parse tree, costs at the most, in
+parts, each some hundred octets of memory. Every node is one at least, whatever
+it is. What a repeat holds counts as often as cl-ppcre may copy it, a \\k<name>
+as all the groups it may mean, a set as its items and a text by its length, the
+texts it joins one at a time by what is copied for that. A node not known here
+weighs more than MOST, and counting ends once MOST is passed.
+Complexity: O(nodes)."
+  (declare (type fixnum most))
+  (let ((groups (tree-group-count tree))
+        ;; the length of the texts just before, which one after them is joined to
+        (joined 0)
+        ;; that of the texts TREE begins with, which are joined as well; NIL once something else came
+        (start 0))
+    (declare (type fixnum groups joined) (type (or null fixnum) start))
+    (labels ((within (parts)
+               (declare (type unsigned-byte parts))
+               (if (> parts most) (return-from tree-weight (1+ most)) parts))
+             ;; each of these gives what is left in the scanner, what was made on the way, and whether a group is kept
+             (leaf (parts) (values (within parts) parts nil))
+             (text (length)
+               (multiple-value-prog1 (leaf (+ 1 (floor length 16) (floor joined 64) (floor (or start 0) 64)))
+                 (incf joined length)
+                 (when start (incf start length))))
+             (all (parts &optional apart)
+               ;; APART: no text in one of them is joined to one outside it
+               (let ((left 1) (made 1) (kept nil))
+                 (declare (type fixnum left made))
+                 (dolist (part parts (values left made kept))
+                   (when apart (setf joined 0))
+                   (multiple-value-bind (more on-the-way group) (weigh part)
+                     (declare (type fixnum more on-the-way))
+                     (setf left (within (+ left more)) made (within (+ made on-the-way)) kept (or kept group)))
+                   (when apart (setf joined 0)))))
+             (weigh (node)
+               (cond ((stringp node) (text (length node)))
+                     ((characterp node) (text 1))
+                     ((member node *tree-marks*) (leaf 1))
+                     ((atom node)
+                      (setf joined 0)
+                      (unless (member node *tree-places*) (setf start nil))
+                      (leaf (if (or (member node *tree-places*) (member node *tree-classes*)) 1 (1+ most))))
+                     ((member (first node) '(:sequence :group)) (all (rest node)))
+                     ((eq (first node) :flags) (leaf (length node)))
+                     ((and (member (first node) '(:greedy-repetition :non-greedy-repetition))
+                           (eql 1 (second node)) (eql 1 (third node)))
+                      (weigh (fourth node)))
+                     ((group-node-p node)
+                      (multiple-value-bind (left made) (all (if (eq (first node) :register) (rest node) (cddr node)) t)
+                        (values left made t)))
+                     (t (setf start nil)
+                        (case (first node)
+                          ((:alternation :standalone :positive-lookahead :negative-lookahead :positive-lookbehind
+                            :negative-lookbehind)
+                           (all (rest node) t))
+                          ;; asks for a group by its number, or for what a look finds
+                          (:branch (all (if (integerp (second node)) (cddr node) (rest node)) t))
+                          ((:greedy-repetition :non-greedy-repetition) (weigh-repeat (rest node)))
+                          (:back-reference (leaf (if (stringp (second node)) (1+ groups) 1)))
+                          ((:char-class :inverted-char-class :filter :property :inverted-property)
+                           (setf joined 0)
+                           (leaf (length node)))
+                          (t (leaf (1+ most)))))))
+             (weigh-repeat (repeat)
+               (destructuring-bind (low high inner) repeat
+                 (multiple-value-bind (left made kept) (weigh inner)
+                   (declare (type fixnum left made))
+                   (setf joined 0)
+                   ;; the times it must and those it may are made apart, and so is the last when a group is kept
+                   (let* ((copies (cond ((or (eql low high) (and (eql low 0) (eql high 1))) 1)
+                                        (kept (if (< low 2) 2 3))
+                                        ((eql low 0) 1)
+                                        (t 2)))
+                          (result (within (+ 3 (* copies left)))))
+                     (values result (within (+ made left result)) kept))))))
+      (values (nth-value 1 (weigh tree))))))
+
+(defun backward-repeat (tree)
+  "The first repeat in the parse TREE that asks for at least more than at most,
+as {3,1} does, as (LEAST MOST); NIL when there is none."
+  (when (consp tree)
+    (if (and (member (first tree) '(:greedy-repetition :non-greedy-repetition))
+             (integerp (third tree))
+             (> (second tree) (third tree)))
+        (list (second tree) (third tree))
+        (some #'backward-repeat tree))))
+
+(defun check-pattern-weight (tree &optional (before 0))
+  "TREE, a cl-ppcre parse tree a scanner is about to be made of, and as a second
+value what it weighs (TREE-WEIGHT) with BEFORE, the weight of the trees that go
+with it. Signals PATTERN-REFUSED when that is more than *PATTERN-WEIGHT-MOST*."
+  (let ((weight (+ before (tree-weight tree *pattern-weight-most*))))
+    (when (> weight *pattern-weight-most*)
+      (refuse-pattern "too large: written out, it has more than ~:d parts" *pattern-weight-most*))
+    (values tree weight)))
+
+(defun check-backward-repeats (tree)
+  "Signal PATTERN-REFUSED when TREE, a cl-ppcre parse tree, has a repeat of at
+least more times than at most, which cl-ppcre takes for one of the least alone,
+finding what was never asked for."
+  (let ((backward (backward-repeat tree)))
+    (when backward
+      (refuse-pattern "invalid: {~d,~d} asks for more at least than at most" (first backward) (second backward)))))
+
+(defun engine-tree (text)
+  "The parse tree cl-ppcre reads TEXT as, a pattern ENGINE-PATTERN gave or one
+written for cl-ppcre itself. Every pattern is read here, so that none goes deeper
+than the stack has room for (CHECK-PATTERN-DEPTH) or weighs more than a pattern
+may (CHECK-PATTERN-WEIGHT). Signals PATTERN-REFUSED for one that would, and
+cl-ppcre's syntax error for one that is wrong."
+  (let ((cl-ppcre::*syntax-error-string* text))
+    (check-pattern-depth text)
+    (let ((tree (handler-case (cl-ppcre:parse-string text)
+                  ;; it reads a number as a fixnum
+                  (type-error () (refuse-pattern "invalid: a number in it is too large")))))
+      (check-backward-repeats tree)
+      (check-pattern-weight tree))))
+
 (defun repeated-size (text)
   "How large TEXT, a pattern as cl-ppcre reads it, is once its repeats are
 counted: each character once, what a repeat {N} or {N,M} holds N or M times,
@@ -526,7 +782,7 @@ The length of TEXT when it cannot be read."
                       (* (max 1 (or high (* 2 (max 1 low)))) (size inner))))
                    ((consp tree) (max 1 (reduce #'+ (rest tree) :key #'size)))
                    (t 1))))
-    (handler-case (size (with-pattern-syntax (cl-ppcre:parse-string text)))
+    (handler-case (size (with-pattern-syntax (engine-tree text)))
       (error () (length text)))))
 
 (defun regex-special-char-p (char)

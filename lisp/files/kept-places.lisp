@@ -267,6 +267,19 @@ anywhere when that is NIL."
     (lambda (directory) (and (string-equal name (tuatara.io:native-file-name directory))
                              (within-entry-p directory within)))))
 
+(defun shortened-in-entry (part)
+  "PART of an entry of *EVIDENCE-DIRECTORIES*, any value, as a message shows it: a
+text too long to be read there, such as a :regex of many names, by its beginning."
+  (cond ((stringp part) (tuatara.display:shorten-string part 150 :one-line t))
+        ((consp part) (cons (shortened-in-entry (car part)) (shortened-in-entry (cdr part))))
+        (t part)))
+
+(defun entry-shown (entry)
+  "ENTRY of *EVIDENCE-DIRECTORIES* as written, for a message, the long texts of a
+list shortened (SHORTENED-IN-ENTRY); a path whole."
+  (let ((*print-pretty* nil) (*print-case* :downcase))
+    (prin1-to-string (if (consp entry) (shortened-in-entry entry) entry))))
+
 (defparameter *entry-match-seconds* 1/4
   "The longest a :regex of *EVIDENCE-DIRECTORIES* is matched against one name.")
 
@@ -280,7 +293,7 @@ Complexity: a match, and a timer beside it."
     (flet ((give-up (name)
              (setf (gethash name given-up) t)
              (refuse ":regex ~s takes too long to match against ~a, so whether that is marked cannot be told"
-                     regex name)))
+                     (shortened-in-entry regex) name)))
       (lambda (name)
         (when (gethash name given-up) (give-up name))
         ;; twice, as memory being cleared may have taken the first time
@@ -295,15 +308,16 @@ whatever the case, or with THEN, a directory's name or path, of the one of that
 name in it. A line end in a name counts as a space too, as . matches none.
 Complexity of each question: two matches at most, however many names the path has."
   (unless (and (stringp regex) (plusp (length regex))) (refuse ":regex ~s is not a pattern" regex))
-  (when (find #\/ regex) (refuse ":regex ~s has a / in it, and is matched against one name, which has none" regex))
+  (when (find #\/ regex)
+    (refuse ":regex ~s has a / in it, and is matched against one name, which has none" (shortened-in-entry regex)))
   (unless (or (null then)
               (and (stringp then) (glob-components then) (char/= #\/ (char then 0))
                    (every #'one-name-p (glob-components then))))
     (refuse ":then ~s is not a directory's name, or path, inside the one matched" then))
   (flet ((compiled (text)
            ;; asked at every write: one with a repeat of a repeat is refused; NAME-MATCHER limits the rest
-           (handler-case (tuatara.syntax:compile-pattern text :case-fold t :untrusted t)
-             (error (e) (refuse ":regex ~s cannot be used: ~a" regex e))))
+           (handler-case (tuatara.syntax:compile-pattern text :case-fold t :untrusted :own)
+             (error (e) (refuse ":regex ~s cannot be used: ~a" (shortened-in-entry regex) (regex-problem e)))))
          (line-end-p (char) (find char '(#\Newline #\Return))))
     ;; by itself first, as one with a bracket too many may be whole once put in brackets
     (compiled (nfc-name regex))
@@ -1372,14 +1386,14 @@ is tried either); NIL once none is left."
 does not answer: true for yes."
   (y-or-n-p* (format nil "Write ~a with a drive of evidence not answering?"
                      (tuatara.io:fit-name (tuatara.io:native-file-name written) :most 30))
-             :details (let ((*print-pretty* nil))
-                        (format nil "The drive of ~a does not answer or gives errors. The entry ~s of ~
-                                     *evidence-directories* leads through it, and a link there may lead back to ~
-                                     where this is written: ~
-                                     ~a~%~%y  writes, and does not ask again for this entry and drive in this ~
-                                     session~%n  ~
-                                     writes nothing"
-                                (abbreviated-path place) (kept-entry-given entry) (abbreviated-path written)))))
+             :details (format nil "The drive of ~a does not answer or gives errors. The entry ~a of ~
+                                   *evidence-directories* leads through it, and a link there may lead back to ~
+                                   where this is written: ~
+                                   ~a~%~%y  writes, and does not ask again for this entry and drive in this ~
+                                   session~%n  ~
+                                   writes nothing"
+                              (abbreviated-path place) (entry-shown (kept-entry-given entry))
+                              (abbreviated-path written))))
 
 (defun mark-by-ways (look written dirfd fd follow other-names)
   "The mark on WRITTEN, a path from the root, by its names, by the way it leads with
@@ -1549,23 +1563,23 @@ Complexity: an examination of each entry of the tree."
 (defun place-mark-words (mark)
   "Why nothing is written where MARK, a PLACE-MARK, keeps it, a clause as every
 refusal says it."
-  (let ((*print-pretty* nil) (entry (place-mark-entry mark)) (why (place-mark-why mark))
+  (let ((entry (entry-shown (place-mark-entry mark))) (why (place-mark-why mark))
         (directory (and (place-mark-directory mark)
                         (abbreviated-path (tuatara.io:slash-ended (place-mark-directory mark))))))
     (ecase (place-mark-kind mark)
-      (:marked (format nil "~a is an evidence directory (*evidence-directories*: ~s), and nothing is written in it"
+      (:marked (format nil "~a is an evidence directory (*evidence-directories*: ~a), and nothing is written in it"
                        directory entry))
       (:second-name
        (if why
            (format nil "the file has other names, and whether one is in an evidence directory could not be ~
                          told: ~a" why)
-           (format nil "the file has another name in the evidence directory ~a (*evidence-directories*: ~s), and ~
+           (format nil "the file has another name in the evidence directory ~a (*evidence-directories*: ~a), and ~
                         would change there too: change a copy of it instead" directory entry)))
-      (:unread (format nil "an entry of *evidence-directories* cannot be read (~s: ~a), and nothing but Tuatara's own ~
+      (:unread (format nil "an entry of *evidence-directories* cannot be read (~a: ~a), and nothing but Tuatara's own ~
                             files is written until it is mended" entry why))
-      (:unlisted (format nil "~a could not be looked through for the evidence directories of ~s: ~a"
+      (:unlisted (format nil "~a could not be looked through for the evidence directories of ~a: ~a"
                          directory entry why))
-      (:unknown (format nil "the drive of ~a does not answer or gives errors, and the entry ~s of ~
+      (:unknown (format nil "the drive of ~a does not answer or gives errors, and the entry ~a of ~
                              *evidence-directories* may lead from there to where this is written; a save you give ~
                              yourself asks" directory entry))
       (:failed (format nil "whether it is in an evidence directory could not be told: ~a" why)))))

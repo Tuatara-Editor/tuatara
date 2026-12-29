@@ -241,7 +241,8 @@ the parse. WORDS say what the job does, for the list of jobs; COUNT, when the
 job is all the buffer's blocks, how many there are, said once they are put in.
 TEXTS hold each block's new text in order, NIL for one left as it was; MESSAGES
 what the writers said (a cell, as *MESSAGES-GATHERED* takes it); DONE how many
-blocks are made and PART how far the one under way has got, from 0 to 1."
+blocks are made and PART how far the one under way has got, from 0 to 1. FAILED
+are the words said last of each block whose writer made nothing, the last first."
   (pieces nil
           :documentation "The dynamic blocks DBLOCK-JOB makes again, each (BEGIN START END FIRST WRITER PARAMS
 POSITION).")
@@ -252,7 +253,8 @@ in, or NIL.")
   (texts '() :documentation "The new text of each block of DBLOCK-JOB in order, NIL for one left as it was.")
   (messages (list nil) :documentation "What the writers of DBLOCK-JOB said, a cell as *MESSAGES-GATHERED* takes it.")
   (done 0 :documentation "How many blocks DBLOCK-JOB has made.")
-  (part 0 :documentation "How far the block DBLOCK-JOB has under way has got, from 0 to 1."))
+  (part 0 :documentation "How far the block DBLOCK-JOB has under way has got, from 0 to 1.")
+  (failed '() :documentation "Why each block of DBLOCK-JOB left as it was is, the words its writer said last."))
 
 (defun dblock-check-stop ()
   "For a writer of dynamic blocks between two pieces of its work: end the job
@@ -391,11 +393,14 @@ and says why."
         (declare (ignore begin start end first))
         (setf (dblock-job-part job) 0)
         (dblock-check-stop)
-        (let ((new (let ((*dblock-position* position))
+        (let ((said (car (dblock-job-messages job)))
+              (new (let ((*dblock-position* position))
                      (handling-errors-reported ("writing the dynamic block ~a" (getf params :name))
                          (funcall writer params)
                        (error (e) (message "The dynamic block ~a: ~a" (getf params :name) e) nil)))))
           (push (and (stringp new) new) (dblock-job-texts job))
+          (unless (or (stringp new) (eq said (car (dblock-job-messages job))))
+            (push (cdr (first (car (dblock-job-messages job)))) (dblock-job-failed job)))
           (incf (dblock-job-done job)))))
     (dblock-check-stop)
     (setf (dblock-job-texts job) (nreverse (dblock-job-texts job)))
@@ -531,13 +536,22 @@ buffer killed, or when it may no longer take them (RESULT-REFUSED-P)."
                           'vector))
                  (setf (tuatara.buffer:buffer-point buffer) (or inside (+ point shift)))))
              (let ((count (dblock-job-count job))
-                   ;; a block whose writer failed is left as it was, and said so already
-                   (made (count-if #'stringp (dblock-job-texts job))))
-               (when (and count (zerop moved))
-                 (if (= made count)
-                     (message "~[No dynamic block here~;Made 1 dynamic block again~:;Made ~:*~d dynamic blocks again~]"
-                              count)
-                     (message "Made ~d of ~d dynamic blocks again" made count)))))))))
+                   (made (- (count-if #'stringp (dblock-job-texts job)) moved)))
+               (cond ((null count))
+                     ((= made count)
+                      (message "~[No dynamic block here~;Made 1 dynamic block again~:;Made ~:*~d dynamic blocks again~]"
+                               count))
+                     ((or (dblock-job-failed job) (zerop moved))
+                      (message "Made ~d of ~d dynamic blocks again~@[. ~a~]" made count
+                               (dblock-failed-words job))))))))))
+
+(defun dblock-failed-words (job)
+  "Why the first block of JOB whose writer made nothing is as it was, and how many
+more are; NIL when every one was made. Said last, as the echo area keeps one message."
+  (let ((failed (reverse (dblock-job-failed job))))
+    (and failed
+         (format nil "~a~@[ (and ~d more, in *Messages*)~]" (first failed)
+                 (and (rest failed) (length (rest failed)))))))
 
 (defun dblock-update (parse block)
   "Make BLOCK of PARSE, its buffer's ORG-PARSE (as DBLOCK-BLOCKS gives it),
@@ -846,14 +860,20 @@ COMMENT and archived ones too."
 
 (defun clocktable-match-predicate (match)
   "The predicate of MATCH, a clock table's :match, an Org match from a file
-\(ORG-MATCH-PREDICATE); NIL, and that said, for one refused as one that could
-take for ever. Made once for a table and all its steps (*CLOCKTABLE-PARSES*)."
+\(ORG-MATCH-PREDICATE). One that cannot be read, or is refused as one that could
+take for ever, signals that, so that the block stays as it was: without it every
+headline would count. Made once for a table and all its steps
+\(*CLOCKTABLE-PARSES*)."
   (memo-values *clocktable-parses* (list :match match)
-               (lambda ()
-                 (handler-case (org-match-predicate match :untrusted t)
-                   (tuatara.runtime:refusal (condition)
-                     (message "The clock table's :match is left out: ~a" condition)
-                     nil)))))
+               (lambda () (org-match-predicate match :untrusted t))))
+
+(defun clocktable-match (params)
+  "The :match of a clock table with PARAMS, an Org match as text, or NIL for none;
+refused when it is not text."
+  (let ((match (getf params :match)))
+    (cond ((null match) nil)
+          ((not (stringp match)) (refuse "its :match is not read: write it as a string"))
+          ((string/= "" (string-trim " " match)) match))))
 
 (defun clocktable-rows (tree text file maxlevel tstart tend &key root match timestamp)
   "The rows of a clock table of TREE (TEXT its parse, FILE its path),
@@ -914,10 +934,7 @@ headline has, its tags with the inherited, and its timestamp when asked."
         (properties (clocktable-properties params))
         (inherit (clocktable-flag params :inherit-props))
         (link (clocktable-flag params :link))
-        (match (let ((m (getf params :match)))
-                 (and (stringp m) (plusp (length (string-trim " " m)))
-                      (clocktable-match-predicate m)
-                      m))))
+        (match (clocktable-match params)))
     (multiple-value-bind (rows total)
         (clocktable-rows tree text file maxlevel tstart tend
                          :root root :match match :timestamp (clocktable-flag params :timestamp))

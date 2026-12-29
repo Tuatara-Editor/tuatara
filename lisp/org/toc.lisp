@@ -122,21 +122,25 @@ TOC-HEADLINE-LINES gives them."
                 do (setf depth (let ((n (whole-number value :digits-only t :most-digits 9)))
                                  (and n (plusp n) n))))))))
 
-(defun toc-states-scanner (keywords)
-  "The pattern of a TODO keyword after a headline's stars, taken out of a
-table of contents: those of *ORG-STANDARD-TODO-KEYWORDS*, or the keywords of
-#+TODO: lines among KEYWORDS; its group the stars and spaces before it, which
-stay."
-  (let ((custom (loop for (nil . line) in keywords
+(defun toc-without-states (lines keywords)
+  "LINES, each without the TODO keyword after its stars and the spaces after
+that: one of *ORG-STANDARD-TODO-KEYWORDS*, or of the #+TODO: lines among KEYWORDS
+when there are any, in upper or lower case."
+  (let ((states (make-hash-table :test 'equalp))
+        (custom (loop for (nil . line) in keywords
                       for groups = (nth-value 1
                                               (cl-ppcre:scan-to-strings "(?i)^#\\+(TODO|SEQ_TODO|TYP_TODO):(.*)$" line))
                       when groups
                       append (remove "" (cl-ppcre:split "[ \\f\\t\\n\\r\\v|]+" (aref groups 1)) :test #'string=))))
-    (cl-ppcre:create-scanner
-     (format nil "^(\\*+ +)(?:~{~a +~^|~})"
-             (mapcar (lambda (k) (cl-ppcre:quote-meta-chars (cl-ppcre:regex-replace-all "\\(.+?\\)" k "")))
-                     (or custom (append (car *org-standard-todo-keywords*) (cdr *org-standard-todo-keywords*)))))
-     :case-insensitive-mode t)))
+    (dolist (keyword (or custom (append (car *org-standard-todo-keywords*) (cdr *org-standard-todo-keywords*))))
+      (setf (gethash (cl-ppcre:regex-replace-all "\\(.+?\\)" keyword "") states) t))
+    (dolist (line lines lines)
+      (let ((text (toc-line-text line)))
+        (multiple-value-bind (start end) (org-headline-first-word text)
+          (when (and start (< end (length text)) (char= (char text end) #\Space)
+                     (gethash (subseq text start end) states))
+            (setf (toc-line-text line)
+                  (concatenate 'string (subseq text 0 start) (string-left-trim " " (subseq text end))))))))))
 
 (defun toc-stars (line)
   "The run of stars LINE begins with."
@@ -211,7 +215,7 @@ as Markdown links, the quote a fenced block."
                (leave-states (some (lambda (k) (cl-ppcre:scan "(?i)^#\\+OPTIONS:.* todo:t[ \\n]"
                                                               (format nil "~a~%" (cdr k))))
                                    keywords)))
-          (unless leave-states (toc-edit lines (toc-states-scanner keywords) "\\1"))
+          (unless leave-states (toc-without-states lines keywords))
           (setf lines (toc-drop-subtrees lines (lambda (text) (and (cl-ppcre:scan "^\\*+ +COMMENT +" text) 0))))
           (setf lines (toc-drop-subtrees lines (lambda (text)
                                                  (let ((tag (find-if (lambda (tag)

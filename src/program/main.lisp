@@ -1029,9 +1029,11 @@ error with a line pointing at --help, and for a terminal it cannot be shown in
   "Run an editor of its own, as OPTIONS say (READ-OPTIONS), CONFIG-PATH the
 init file -c names, or NIL: in this terminal, or in a window of its own with
 --gui or when started with no terminal on a desktop. Returns the exit code:
-what the session left (*EXIT-CODE*), or 2 when there is no terminal to read
-keys from and no window wanted. What went wrong with the init file -c names is
-written on the error output as well, once the editor has ended."
+what the session left (*EXIT-CODE*), or 2, and why said on the error output, when
+there is no terminal to read keys from and no window wanted, or no directory for
+what a start with -Q keeps (TUATARA.DEFAULTS:START-BARE). What went wrong with
+the init file -c names is written on the error output as well, once the editor
+has ended."
   (let ((gui (or (getf options :gui) (window-wanted-p))))
     (if (and (not gui) (not (keyboard-available-p)))
         (progn (format *error-output* "tuatara: its input is not a terminal and there is none to read keys from ~
@@ -1041,7 +1043,11 @@ written on the error output as well, once the editor has ended."
           (tuatara.defaults:set-collection-policy)
           (when config-path
             (setf tuatara.defaults:*config-file* config-path))
-          (multiple-value-bind (files start) (startup-from options)
+          (multiple-value-bind (files start)
+              (handler-case (startup-from options)
+                (tuatara.runtime:refusal (condition)
+                  (format *error-output* "tuatara: ~a~%" condition)
+                  (return-from run-instance 2)))
             ;; a copy started to measure how the window draws (self-check): no init
             ;; file, the window's font as the one measuring has it
             (let ((measure (tuatara.runtime:own-variable "TUATARA_MEASURE_DRAWING")))

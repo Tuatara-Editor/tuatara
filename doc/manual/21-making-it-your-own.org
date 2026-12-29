@@ -126,6 +126,9 @@ press ~RET~.
 
 To start once without the file, and without packages, run =tuatara -Q= (or
 =--no-init=). What Tuatara keeps between sessions is kept apart for that run.
+Where the cache directory cannot be written, nothing is kept, and the echo area
+says so. What the run needs meanwhile is then in memory, and where no directory
+can be made there either, it does not start and says why.
 
 #+begin_try Try it, with the init file
 1. Press ~C-x C-f~, type =~/.config/tuatara/init.lisp= and press ~RET~.

@@ -414,6 +414,15 @@ parentheses and the time are groups, in that order (ORG-READ-RULE)."
   "A scanner for a headline's start (*ORG-HEADLINE-RE*) at the start of a line
 given alone, or of where its scan starts.")
 
+(defun org-headline-first-word (line)
+  "Where in LINE, a headline's, its first word begins, after the stars and
+spaces, and where that ends, at a space, a tab or the line's end, as two values;
+NIL when LINE is no headline or has nothing after them."
+  (let* ((stars (position #\* line :test #'char/=))
+         (start (and stars (plusp stars) (char= (char line stars) #\Space)
+                     (position #\Space line :start stars :test #'char/=))))
+    (and start (values start (or (position-if #'space-or-tab-char-p line :start start) (length line))))))
+
 (defparameter *org-clock-line*
   (let ((stamp (format nil "\\[(~a)\\]" (org-timestamp-body)))
         (duration "[ \\t]+=>[ \\t]+(\\d+:\\d\\d)"))

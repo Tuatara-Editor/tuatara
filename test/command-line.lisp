@@ -635,6 +635,90 @@ frontend, the editor, and the options read."
               (dolist (directory (list dead live elsewhere))
                 (ignore-errors (tuatara.io:delete-tree directory))))))))))
 
+;; the program holds its own directories back from its start until the init file is read, and a bare start reads
+;; none: its directory is made in the cache directory all the same, held by one lock
+(define-test (command-line bare-start-while-directories-are-held-back)
+  (let ((was-config tuatara.defaults::*config-file*) (was-state tuatara-user:*state-directory*)
+        (was-bare tuatara.defaults::*bare-state-directory*))
+    (unwind-protect
+         (progn
+           (let ((tuatara.io:*own-directories-held-back* t)) (tuatara.defaults::start-bare))
+           (destructuring-bind (directory . lock) tuatara.defaults::*bare-state-directory*
+             (unwind-protect
+                  (progn
+                    (is eql 0 (search (tuatara.defaults::private-cache-directory "bare-state/") directory))
+                    (true (integerp lock) "~s" lock))
+               (when (integerp lock) (sb-posix:close lock))
+               (tuatara.io:delete-tree directory))))
+      (setf tuatara.defaults::*config-file* was-config
+            tuatara-user:*state-directory* was-state
+            tuatara.defaults::*bare-state-directory* was-bare))))
+
+(define-test (command-line bare-start-where-nothing-can-be-written)
+  ;; a home that cannot be written: what the session keeps is in memory, goes with it, and it says so
+  (with-test-directory (dir)
+    (let ((home (namestring dir)) (was-config tuatara.defaults::*config-file*) (was-state tuatara-user:*state-directory*)
+          (was-bare tuatara.defaults::*bare-state-directory*) (made nil))
+      (sb-posix:chmod home #o500)
+      (unwind-protect
+           (with-environment-variable ("XDG_CACHE_HOME" (concatenate 'string home "cache/"))
+             (let ((tuatara-user:*cache-directory* nil))
+               (tuatara.defaults:start-bare)
+               (setf made tuatara.defaults::*bare-state-directory*)
+               (true (probe-file (car made)))
+               (true (integerp (cdr made)))
+               (false (uiop:string-prefix-p home (car made)))
+               (is equal (car made) tuatara-user:*state-directory*)
+               (tuatara.defaults:say-started-bare)
+               (true (search "nothing kept, as " (last-message)) "~a" (last-message))
+               (true (search "cache/tuatara/ cannot be written" (last-message)) "~a" (last-message))))
+        (sb-posix:chmod home #o700)
+        (when made
+          (sb-posix:close (cdr made))
+          (tuatara.defaults::delete-private-directory (car made)))
+        (setf tuatara.defaults::*config-file* was-config
+              tuatara-user:*state-directory* was-state
+              tuatara.defaults::*bare-state-directory* was-bare)))))
+
+(define-test (command-line bare-start-with-no-directory-at-all)
+  ;; neither the cache directory nor one in memory: it says so and does not start
+  (with-test-directory (dir)
+    (let ((home (namestring dir)) (was-config tuatara.defaults::*config-file*)
+          (was-state tuatara-user:*state-directory*) (was-bare tuatara.defaults::*bare-state-directory*)
+          (said (make-string-output-stream)))
+      (sb-posix:chmod home #o500)
+      (sb-int:encapsulate 'tuatara.defaults::memory-bases 'none
+                          (lambda (function) (declare (ignore function)) (list (concatenate 'string home "memory/"))))
+      (sb-int:encapsulate 'tuatara.program::keyboard-available-p 'one
+                          (lambda (function &rest arguments) (declare (ignore function arguments)) t))
+      (sb-int:encapsulate 'tuatara.defaults:set-collection-policy 'not-here (constantly nil))
+      (unwind-protect
+           (with-environment-variable ("XDG_CACHE_HOME" (concatenate 'string home "cache/"))
+             (let ((tuatara-user:*cache-directory* nil) (*error-output* said))
+               (is eql 2 (tuatara.program::run-instance '(:bare t) nil))
+               (let ((said (get-output-stream-string said)))
+                 (true (search "tuatara: -Q needs a directory for this session, and none can be made in " said) "~a" said)
+                 (true (search "cache/tuatara/, " said) "~a" said)
+                 (true (search "memory/: " said) "~a" said))
+               (is eq was-bare tuatara.defaults::*bare-state-directory*)))
+        (sb-int:unencapsulate 'tuatara.defaults::memory-bases 'none)
+        (sb-int:unencapsulate 'tuatara.program::keyboard-available-p 'one)
+        (sb-int:unencapsulate 'tuatara.defaults:set-collection-policy 'not-here)
+        (sb-posix:chmod home #o700)
+        (setf tuatara.defaults::*config-file* was-config
+              tuatara-user:*state-directory* was-state
+              tuatara.defaults::*bare-state-directory* was-bare)))))
+
+(define-test (command-line owned-directory-in-memory-keeps-its-lock)
+  ;; one asked for while they are held back lies in memory, locked as it was made: that lock is given
+  (let ((tuatara.io:*own-directories-held-back* t))
+    (multiple-value-bind (directory lock) (tuatara.defaults::make-owned-directory "bare-state/")
+      (unwind-protect
+           (progn (true (integerp lock) "~s: ~s" directory lock)
+                  (false (gethash directory tuatara.defaults::*memory-directories*)))
+        (when (integerp lock) (sb-posix:close lock))
+        (tuatara.defaults::delete-private-directory directory)))))
+
 (define-test (command-line held-directory-outlives-a-day)
   ;; an owned directory older than a day stays while its session holds its lock, as a client's does, which keeps
   ;; no directory fresh; let go, it is swept as any old copy is. In a cache directory of its own: in the tests' one,

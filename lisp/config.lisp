@@ -178,17 +178,35 @@ deleted when the editor ends, once the last of what is kept has been written
 visited lately, the session, auto-saved text, bookmarks) is neither read nor
 written, so that nothing of the real state is changed or lost. The directories
 of earlier bare starts, left behind by sessions that ended, are deleted
-\(FORGET-ABANDONED-DIRECTORIES). The configuration directory (snippets,
-templates) is read as always. Call it before the editor starts."
-  (forget-abandoned-directories "bare-state/")
-  (multiple-value-bind (directory lock) (make-owned-directory "bare-state/")
+\(FORGET-ABANDONED-DIRECTORIES). Where the cache directory cannot be written, the
+directory is one in memory, and where none can be made there either, that is
+refused in words (TUATARA.RUNTIME:REFUSE), naming the places tried. The
+configuration directory (snippets, templates) is read as always. Call it before
+the editor starts."
+  (multiple-value-bind (directory lock)
+      (handler-case
+          ;; there is no init file to wait for, which could say that the cache directory is evidence
+          (let ((tuatara.io:*own-directories-held-back* nil))
+            (forget-abandoned-directories "bare-state/")
+            (make-owned-directory "bare-state/"))
+        (tuatara.io:file-system-error ()
+          (handler-case (make-owned-directory "bare-state/" :in-memory t)
+            (tuatara.io:file-system-error (condition)
+              (refuse "-Q needs a directory for this session, and none can be made in ~a, ~{~a~^ or ~}: ~a"
+                      (abbreviated-path (tuatara.io:native (tuatara.io:cache-directory :name-only t)))
+                      (memory-bases) (tuatara.io:file-system-error-reason condition))))))
     (setf *config-file* (tuatara.io:path-join directory "no-init-file.lisp")
           tuatara-user:*state-directory* directory
           *bare-state-directory* (cons directory lock))))
 
 (defun say-started-bare ()
-  "Say that the editor started without its init file and packages, with state of its own."
-  (message "Started with -Q: no init file, no packages, and what is kept between sessions kept apart"))
+  "Say that the editor started without its init file and packages, with state of its
+own, or, where the cache directory cannot be written, that nothing is kept."
+  ;; its name alone: asked for, the directory would be made
+  (let ((cache (tuatara.io:slash-ended (tuatara.io:native (tuatara.io:cache-directory :name-only t)))))
+    (message "Started with -Q: no init file, no packages, and ~:[nothing kept, as ~a cannot be written~;~
+              what is kept between sessions kept apart~]"
+             (uiop:string-prefix-p cache (car *bare-state-directory*)) (abbreviated-path cache))))
 
 (defparameter *renamed-settings*
   '(("*EXPORT-TRUSTED-FOLDERS*" . "*untrusted-directories* decides where a note's export takes files from")

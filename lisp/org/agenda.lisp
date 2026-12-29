@@ -1529,8 +1529,8 @@ KEYWORD, the entries with that TODO keyword instead, done or not."
         (t (cdr (assoc name (agenda-entry-properties entry) :test #'string-equal)))))
 
 (defun org-match-compare (op left right)
-  "LEFT OP RIGHT, as a match compares them: RIGHT a scanner of a {regex} by
-matching (= or <>), a \"text\" as texts, else as numbers."
+  "LEFT OP RIGHT, as a match compares them: RIGHT a function of a text, true when
+a {regex} matches it (= or <>), a \"text\" as texts, else as numbers."
   (flet ((compare (a b less equal)
            (cond ((string= op "=") (funcall equal a b)) ((string= op "<>") (not (funcall equal a b)))
                  ((string= op "<") (funcall less a b)) ((string= op ">") (funcall less b a))
@@ -1540,7 +1540,7 @@ matching (= or <>), a \"text\" as texts, else as numbers."
              (and n (org-calc-value n)))))
     (cond ((null left) (string= op "<>"))
           ((functionp right)
-           (let ((found (cl-ppcre:scan right left)))
+           (let ((found (funcall right left)))
              (if (string= op "<>") (not found) found)))
           ((and (> (length right) 1) (char= (char right 0) #\"))
            (compare left (subseq right 1 (1- (length right))) #'string< #'string=))
@@ -1568,37 +1568,41 @@ are: a | inside {a|b} or \"a|b\" stays."
 compared, or a tag, each a group.")
 
 (defun org-match-terms (group untrusted)
-  "The terms of GROUP, a part of a match between its |, each (NEGATE SCANNER
-LEVEL-OP LEVEL PROPERTY OP VALUE TAG), the {regex} given made ready
-\(TUATARA.SYNTAX:COMPILE-PATTERN-OR-WHY, case ignored, with UNTRUSTED), a
-VALUE that is one too. Refused when any of GROUP is not a term, or a {regex}
-is not made ready."
+  "The terms of GROUP, a part of a match between its |, each (NEGATE MATCHES-P
+LEVEL-OP LEVEL PROPERTY OP VALUE TAG), MATCHES-P and a VALUE that is a {regex}
+functions of a text, true when it matches (TUATARA.SYNTAX:COMPILE-PATTERN-OR-WHY,
+case ignored, with UNTRUSTED, and then TUATARA.SYNTAX:FILE-PATTERN-TEST). Refused
+when any of GROUP is not a term, or a {regex} cannot be used."
   (let ((terms '()) (at 0))
-    (flet ((scanner (regex)
+    (flet ((matching (regex)
              (multiple-value-bind (scanner why)
                  (tuatara.syntax:compile-pattern-or-why regex :case-fold t :untrusted untrusted)
-               (or scanner (refuse "The match's {~a} is not run: ~a" regex why)))))
+               (cond ((null scanner)
+                      (refuse "The match's {~a} is not run: ~a" (tuatara.display:shorten-string regex 40) why))
+                     (untrusted (tuatara.syntax:file-pattern-test scanner regex))
+                     (t (lambda (text) (cl-ppcre:scan scanner text)))))))
       (cl-ppcre:do-scans (s e starts ends *org-match-term-scanner* group)
         (unless (= s at) (return))
         (flet ((part (i) (and (aref starts i) (subseq group (aref starts i) (aref ends i)))))
           (let ((value (part 6)))
             (push (list (string= (part 0) "-")
-                        (and (part 1) (scanner (part 1)))
+                        (and (part 1) (matching (part 1)))
                         (part 2) (part 3) (part 4) (part 5)
                         (if (and value (char= (char value 0) #\{))
-                            (scanner (subseq value 1 (1- (length value))))
+                            (matching (subseq value 1 (1- (length value))))
                             value)
                         (part 7))
                   terms)))
         (setf at e))
       (unless (= at (length group))
-        (refuse "The match cannot be read from “~a”" (subseq group at)))
+        (refuse "The match cannot be read from “~a”"
+                (tuatara.display:shorten-string (subseq group at) 40)))
       (nreverse terms))))
 
 (defun org-match-term-p (term entry)
   "True when TERM (as ORG-MATCH-TERMS makes them) takes ENTRY."
-  (destructuring-bind (negate scanner lop lvalue prop op value tag) term
-    (let ((hit (cond (scanner (some (lambda (tag) (cl-ppcre:scan scanner tag)) (agenda-entry-tags entry)))
+  (destructuring-bind (negate matches-p lop lvalue prop op value tag) term
+    (let ((hit (cond (matches-p (some matches-p (agenda-entry-tags entry)))
                      (lop (org-match-compare lop (princ-to-string (agenda-entry-level entry)) lvalue))
                      (prop (org-match-compare op (agenda-entry-property-value entry prop) value))
                      (t (member tag (agenda-entry-tags entry) :test #'string=)))))

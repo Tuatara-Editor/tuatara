@@ -13,8 +13,8 @@
 background, colouring and moving by syntax.")
   (:export #:url-scanner #:search-forward #:search-backward #:case-fold-p #:*serial-window* #:*parallel-piece*
            #:by-pattern-p #:named-pattern-p #:own-named-pattern-p #:forget-own-named-pattern
-           #:compile-regex #:compile-pattern #:compile-pattern-or-why #:*regex-thorough* #:*scan-cut-short*
-           #:*looks-bounded* #:*look-at-once* #:*long-look-hook*
+           #:compile-regex #:compile-pattern #:compile-pattern-or-why #:file-pattern-test
+           #:*regex-thorough* #:*scan-cut-short* #:*looks-bounded* #:*look-at-once* #:*long-look-hook*
            #:regex-search-forward #:regex-search-backward #:match-chain-start #:regex-resync-start
            #:regex-search-all #:regex-within-line-p #:regex-line-alone-p #:regex-looks-far-p
            #:regex-thorough-p #:regex-reach #:fold-class

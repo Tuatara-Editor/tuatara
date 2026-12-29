@@ -593,6 +593,9 @@ The guard is Tuatara's own. Be clear about its edges.
 - While an entry cannot be read, your init file is still written, and with it what
   saving it puts beside it. It is not when it is itself a second name of a file
   in evidence.
+- An expression after =:regex= may be as long as one you type: a list of some
+  thousand case numbers is read. One that repeats a part that itself repeats,
+  such as =([a-z]+-?)+=, is refused, as it could take for ever.
 - An expression after =:regex= with many repeats, such as =.*-.*-.*-.*x=, can take
   very long over a long name. It is given up after half a second at most, and
   the place is then refused as not known. While a directory of such a name holds

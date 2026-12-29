@@ -422,14 +422,16 @@ newlines and some multibyte characters."
       (true (< consed 4096) "compiling it again consed ~:d octets" consed))))
 
 (define-test (search file-patterns-repeating-repeats-refused)
-  ;; a pattern from a file that repeats a repeated part without bound is refused, or read as text
+  ;; a pattern from a file that repeats a repeated part without bound is refused, never looked for as text instead
   (dolist (pattern '("(a+)+$" "(x*y)*z" "(?:\\w+\\s?)*!"))
     (fail (tuatara.syntax:compile-pattern pattern :untrusted t) 'tuatara.syntax::pattern-refused)
     (true (tuatara.syntax:compile-pattern pattern) "~s typed is run" pattern))
   (dolist (pattern '("a+b*" "(ab)+" "[0-9]{4}-[0-9]{2}" "(foo|bar)*"))
     (true (tuatara.syntax:compile-pattern pattern :untrusted t) "~s from a file is run" pattern))
-  (is equal '("(a+)+")
-      (cl-ppcre:all-matches-as-strings (tuatara.syntax:compile-pattern "(a+)+" :untrusted t :or-text t) "x(a+)+")))
+  (fail (tuatara.syntax:compile-pattern "(a+)+" :untrusted t :or-text t) 'tuatara.syntax::pattern-refused)
+  ;; one that is no regular expression is read as text
+  (is equal '("(a+")
+      (cl-ppcre:all-matches-as-strings (tuatara.syntax:compile-pattern "(a+" :untrusted t :or-text t) "x(a+)+")))
 
 (define-test (search file-patterns-ambiguous-repeats-refused)
   ;; from a file, a repeated choice whose choices may start alike, or a repeated

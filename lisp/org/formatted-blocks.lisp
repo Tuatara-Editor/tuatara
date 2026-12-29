@@ -52,9 +52,9 @@ backslash in [...] a letter; ^ and $ anchors only where that syntax takes them
 so, * + ? at the start letters; a back reference such as \\1 a group of its own,
 so that a digit after it stays a digit. As a second value, the scanner for it,
 case ignored, refused as a pattern from a file is when it repeats a repeated
-part (TUATARA.SYNTAX:COMPILE-PATTERN). NIL for what cannot be read so: a
-category, a syntax class not listed, a backslash at the end, a group not
-closed."
+part (TUATARA.SYNTAX:COMPILE-PATTERN-OR-WHY), and as a third, when there is no
+scanner, the condition saying why. NIL for what cannot be read so: a category, a
+syntax class not listed, a backslash at the end, a group not closed."
   (let ((n (length regex)) (i 0) (start t)
         (out (make-string-output-stream)))
     (flet ((emit (text) (write-string text out))
@@ -136,30 +136,39 @@ closed."
                    ((find c "()|{}") (emit (format nil "\\~c" c)))
                    (t (emit (string c))))
                  (setf start next-start))))
-    (let* ((translated (get-output-stream-string out))
-           (scanner (ignoring-errors-reported ("reading the pattern ~a" translated)
-                      (tuatara.syntax:compile-pattern translated :case-fold t :untrusted t))))
-      (if scanner (values translated scanner) nil))))
+    (let ((translated (get-output-stream-string out)))
+      (multiple-value-bind (scanner why)
+          (ignoring-errors-reported ("reading the pattern ~a" (tuatara.display:shorten-string translated 200))
+            (tuatara.syntax:compile-pattern-or-why translated :case-fold t :untrusted t))
+        (values (and scanner translated) scanner why)))))
 
 (defun formatted-block-scanner (params key denote)
-  "A scanner for the regular expression a dynamic block's PARAMS give under
-KEY: with DENOTE in Org's regexp syntax, case ignored; else as
-Tuatara's searches read it, case ignored unless it has a capital letter. NIL
-when there is none; :BAD, and said, when it is no regular expression, is not
-text (a list), or could take for ever on some text (NESTED-REPEAT-TREE-P),
-such as a repeat of a repeat, a back-reference to a repeated group or choices
-that start alike, as a pattern from a file is never run then."
+  "A function of a text, true when the regular expression a dynamic block's
+PARAMS give under KEY matches it (TUATARA.SYNTAX:FILE-PATTERN-TEST): with DENOTE
+in Org's regexp syntax, case ignored; else as Tuatara's searches read it, case
+ignored unless it has a capital letter. NIL when there is none; :BAD, and said,
+when it is no regular expression, is not text (a list), is longer or larger than
+a pattern from a file may be, or could take for ever on some text
+\(NESTED-REPEAT-TREE-P), such as a repeat of a repeat, a back-reference to a
+repeated group or choices that start alike."
   (let ((regex (formatted-param params key)))
     (cond ((null regex) nil)
           ((not (stringp regex))
            (message "The block's ~(~s~) is not read: write it as a string" key)
            :bad)
-          ((if denote
-               (nth-value 1 (org-regexp-to-ppcre regex))
-               (ignoring-errors-reported ("reading the pattern ~a" regex)
-                 (tuatara.syntax:compile-pattern regex :untrusted t))))
-          (t (message "The block's ~(~s~) ~s is no regular expression" key regex)
-             :bad))))
+          (t (multiple-value-bind (scanner why)
+                 (if denote
+                     (multiple-value-bind (translated scanner why) (org-regexp-to-ppcre regex)
+                       (declare (ignore translated))
+                       (values scanner why))
+                     (ignoring-errors-reported ("reading the pattern ~a" (tuatara.display:shorten-string regex 200))
+                       (tuatara.syntax:compile-pattern-or-why regex :untrusted t)))
+               (if scanner
+                   (tuatara.syntax:file-pattern-test scanner regex)
+                   (progn (message "The block's ~(~s~) ~s is ~:[no regular expression~;~:*~a~]" key
+                                   (tuatara.display:shorten-string regex 40)
+                                   (and (typep why 'tuatara.syntax:pattern-refused) why))
+                          :bad)))))))
 
 (defun formatted-param (params key)
   "The value a dynamic block's PARAMS give KEY, the words nil and t taken
@@ -181,9 +190,9 @@ subdirectories, as a dynamic block lists them: in each directory the files of
 its subdirectories first, then its own, each in order of name.
 Hidden files and directories, backups and names with no identifier left out,
 links to directories not followed, and the directories whose path from there
-EXCLUDED, a scanner, matches. A list of (PATH . RELATIVE), PATH the native path,
-RELATIVE the path from that directory. Each directory is listed as every walk
-lists it (DIRECTORY-LISTING); none once the most files are found."
+EXCLUDED, a function of it, is true of. A list of (PATH . RELATIVE), PATH the
+native path, RELATIVE the path from that directory. Each directory is listed as
+every walk lists it (DIRECTORY-LISTING); none once the most files are found."
   (let ((count 0) (said nil))
     (labels ((enough ()
                (when (>= count *formatted-block-most-files*)
@@ -204,7 +213,7 @@ lists it (DIRECTORY-LISTING); none once the most files are found."
                                 (inside (concatenate 'string relative name)))
                             (case kind
                               (:directory
-                               (unless (or (and excluded (cl-ppcre:scan excluded inside)) (enough))
+                               (unless (or (and excluded (funcall excluded inside)) (enough))
                                  (push (walk (concatenate 'string path "/") (concatenate 'string inside "/")) below)))
                               (:regular
                                (when (and (name-parts name) (not (enough)))
@@ -232,9 +241,9 @@ of them is no regular expression."
     (if (member :bad (list matching leaving excluded))
         :bad
         (loop for file in (formatted-block-listing excluded)
-              when (and (or (null matching) (cl-ppcre:scan matching (cdr file)))
+              when (and (or (null matching) (funcall matching (cdr file)))
                         (not (and own (string= own (car file))))
-                        (not (and leaving (cl-ppcre:scan leaving (cdr file)))))
+                        (not (and leaving (funcall leaving (cdr file)))))
               collect file))))
 
 ;;; Names, kinds and titles

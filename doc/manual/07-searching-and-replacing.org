@@ -228,6 +228,24 @@ and no replacement. Say the same without the group if you can: a class such as
 =START[^#]*?END=, with a character the block does not hold, runs over any number
 of lines.
 
+A pattern may have groups inside one another 250 deep, an empty choice counting
+as a group, and 10,000 choices, =a|b=. It may also have no more than 200,000
+parts once it is written out: a repeat of at least once, such as =+= or ={2,}=,
+counts what it holds twice, so that such repeats go some ten deep inside one
+another around a letter, and =\k<name>= counts every group of that name. A long
+text counts for little: a page of it has a few hundred parts. One that is too
+large is refused, and the prompt says so as it is typed. So is one whose named
+patterns, such as =[[:ipv6:]]=, make it more than a million characters longer.
+A search for look-alikes (~M-s l~) counts all that each letter stands for, so
+that it takes some thousand characters of ordinary text, but not a letter that
+much looks like many times in a row: seven =s= or =i=, eight =I= or twelve =S=
+one after another are refused, and so is a row of 24 dots.
+
+A pattern that stands in a file, in a link, a dynamic block or the match of a
+clock table, may have 2,000 characters and 10,000 parts, and the texts it is
+tried on may take it five seconds in all. Then it is given up, and the echo area
+or the question says that not all was looked at. ~C-g~ ends it before that.
+
 #+begin_try Try it, with a list of names
 1. Press ~C-x C-f~, type =~/birds.txt= and press ~RET~. Press ~i~ and type these
    six lines, ~RET~ after each: =Kereru=, =Tui at Akaroa=, =Kea (4)=,

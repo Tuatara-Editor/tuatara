@@ -401,15 +401,18 @@ Complexity: O(END - START)."
   "True when some way of matching the pattern of TRAITS, a REGEX-TRAITS, from a
 start in STRING, a window of a text decoded, from FROM below BELOW, comes to END,
 where the window is cut short of the text, so that a match longer than the
-window may be there; true too when that cannot be told, the pattern too deep.
+window may be there; true too when that cannot be told, the pattern too deep or
+too large.
 WINDOW and CUT as WINDOW-SCAN takes them. Costs one more try of the pattern."
   (tuatara.runtime:stoppable
     (let ((*window-open* nil) (*window-rope* window) (*window-cut* cut) (*window-reached* nil)
           (*window-cut-met* nil) (*window-cut-touched* nil) (*window-cut-gave-up* nil) (*look-reading* nil)
           (*touching-below* below))
       (handler-case (catch 'touching
-                      (cl-ppcre:scan (funcall (the function (regex-traits-touching traits))) string
-                                     :start from :end end :real-start-pos 0))
+                      (let ((scanner (funcall (the function (regex-traits-touching traits)))))
+                        (if scanner
+                            (cl-ppcre:scan scanner string :start from :end end :real-start-pos 0)
+                            (setf *window-cut-touched* t))))
         (storage-condition () (setf *window-cut-touched* t)))
       *window-cut-touched*)))
 

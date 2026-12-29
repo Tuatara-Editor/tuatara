@@ -5,7 +5,7 @@
   :description "Tuatara: a text editor for the terminal and the desktop, written and extended in Common Lisp."
   :author "Michael A Jones <yardquit@pm.me>"
   :license "GPL-3.0-or-later"
-  :version "0.90.78"
+  :version "0.90.79"
   :depends-on ("tuatara/core")
   :in-order-to ((test-op (test-op "tuatara/tests"))))
 
@@ -446,6 +446,7 @@ libraries are loaded when a window opens."
                (:file "prose")
                (:file "editing-regressions")
                (:file "core-edges")
+               (:file "nested-deep")
                (:file "ended-tests")
                (:file "kept-results")
                (:file "feature-packages")

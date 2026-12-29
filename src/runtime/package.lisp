@@ -55,7 +55,8 @@ line and column numbers a person sees start, refusals and the reports of debug m
            ;; work stopped at once
            #:background-work #:start-background-work #:background-work-key #:background-work-value
            #:stop-background-work
-           #:stoppable #:too-deep #:stoppable-work #:stop-work #:check-stopped #:leave-as-slow #:*slow-call-seconds*
+           #:stoppable #:too-deep #:stoppable-work #:call-stoppable-for #:stop-work #:check-stopped
+           #:leave-as-slow #:*slow-call-seconds*
            #:interrupted-in-lisp-p
            ;; jobs in the background
            #:job #:job-p #:job-buffer #:job-status #:job-error #:job-cancel #:current-job-cancel

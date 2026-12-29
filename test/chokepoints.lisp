@@ -259,6 +259,11 @@ The name of a program that writes (*WRITING-PROGRAMS*), a string by itself, is a
     ;; let do what it does not do
     (is = 1 (problems "(defun look (p) p)" '("look" "a reason")))))
 
+(define-chokepoint patterns-read-one-way
+  ((("*:parse-string")))
+  (("src/syntax/regex-syntax.lisp" "ENGINE-TREE, which counts how deep the pattern goes before cl-ppcre reads it"))
+  "A pattern is read by ENGINE-TREE alone, as cl-ppcre's parser uses up the stack on one nested too deep.")
+
 (define-chokepoint pdf-values-paid-for
   (("pdf-indirect-held"))
   (("lisp/viewers/pdf-reader.lisp"

@@ -254,12 +254,12 @@ that a file of evidence stays opened safely."
 (defun evidence-problems-words ()
   "What is wrong with entries of *EVIDENCE-DIRECTORIES*, a sentence for each that
 cannot be read."
-  (let ((kept (kept-places-now)) (*print-pretty* nil))
+  (let ((kept (kept-places-now)))
     (loop for entry in (and kept (kept-places-entries kept))
           when (eq :unread (kept-entry-kind entry))
-            collect (format nil "The entry ~s of *evidence-directories* cannot be read, and every file counts as ~
+            collect (format nil "The entry ~a of *evidence-directories* cannot be read, and every file counts as ~
                                  evidence until it is mended: ~a"
-                            (kept-entry-given entry) (kept-entry-why entry)))))
+                            (entry-shown (kept-entry-given entry)) (kept-entry-why entry)))))
 
 ;;; Files that become evidence while they are open
 
@@ -393,11 +393,11 @@ drives mounted cannot be told."
   "What \\[self-check] says of *EVIDENCE-DIRECTORIES*, a line each: none (off), or how
 many entries it has, and those that cannot be read or go by a link in evidence
 \(EVIDENCE-ENTRIES)."
-  (let* ((kept (kept-places-now)) (entries (and kept (kept-places-entries kept))) (*print-pretty* nil))
+  (let* ((kept (kept-places-now)) (entries (and kept (kept-places-entries kept))))
     (flet ((line (given kind why)
              (and why
-                  (format nil "  ~s: ~:[~;cannot be read, every file evidence until it is mended: ~]~a"
-                          given (eq :unread kind) why))))
+                  (format nil "  ~a: ~:[~;cannot be read, every file evidence until it is mended: ~]~a"
+                          (entry-shown given) (eq :unread kind) why))))
       (if (null kept)
           (list "Evidence directories: none (off)")
           (cons (format nil "Evidence directories: ~:d entr~:@p (*evidence-directories*)" (length entries))
