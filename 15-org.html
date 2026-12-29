@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.78</small>
+<small>for version 0.90.79</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -982,8 +982,8 @@ match with anything that is not a tag, a comparison or a <code>{pattern}</code> 
 refused with a message, not read in part. The same matches work in a clock
 table's <code>:match</code>, except a pattern that repeats a part that can match in more
 than one way (a part that repeats, a choice whose choices may start alike, or a
-back-reference to a group that repeats), which could take for ever; such a
-<code>:match</code> is left out and said to be, with the reason.</p>
+back-reference to a group that repeats), which could take for ever. A table
+whose <code>:match</code> is refused stays as it was, and the echo area says why.</p>
 <p><kbd>C-x a w</kbd>, <kbd>C-x a m</kbd> and <kbd>C-x a y</kbd> open the week, the month or the year
 without asking. Figure 15.2 shows a week.</p>
 <figure id="fig-org-agenda">

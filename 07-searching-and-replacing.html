@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.78</small>
+<small>for version 0.90.79</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -215,6 +215,22 @@ then says <code>the pattern is too deep for this text</code>, and shows no match
 and no replacement. Say the same without the group if you can: a class such as
 <code>START[^#]*?END</code>, with a character the block does not hold, runs over any number
 of lines.</p>
+<p>A pattern may have groups inside one another 250 deep, an empty choice counting
+as a group, and 10,000 choices, <code>a|b</code>. It may also have no more than 200,000
+parts once it is written out: a repeat of at least once, such as <code>+</code> or <code>{2,}</code>,
+counts what it holds twice, so that such repeats go some ten deep inside one
+another around a letter, and <code>\k&lt;name&gt;</code> counts every group of that name. A long
+text counts for little: a page of it has a few hundred parts. One that is too
+large is refused, and the prompt says so as it is typed. So is one whose named
+patterns, such as <code>[[:ipv6:]]</code>, make it more than a million characters longer.
+A search for look-alikes (<kbd>M-s l</kbd>) counts all that each letter stands for, so
+that it takes some thousand characters of ordinary text, but not a letter that
+much looks like many times in a row: seven <code>s</code> or <code>i</code>, eight <code>I</code> or twelve <code>S</code>
+one after another are refused, and so is a row of 24 dots.</p>
+<p>A pattern that stands in a file, in a link, a dynamic block or the match of a
+clock table, may have 2,000 characters and 10,000 parts, and the texts it is
+tried on may take it five seconds in all. Then it is given up, and the echo area
+or the question says that not all was looked at. <kbd>C-g</kbd> ends it before that.</p>
 <div class="try">
 <h3>Try it, with a list of names</h3>
 <ol>
