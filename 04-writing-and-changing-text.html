@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.79</small>
+<small>for version 0.90.80</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -244,11 +244,12 @@ ring over it, and chapter 5 describes it.</p>
 <p>A number of 0 given to a transpose command swaps the thing at the cursor with
 the thing at the mark.</p>
 <h2 id="undo-redo-and-repeat"><span class="num">4.5</span> Undo, redo and repeat</h2>
-<p>Every change can be undone, back to the file as you opened it. Nothing is let
-go unless you set <code>*undo-limit*</code>. Undo also covers work Tuatara does in the
-background. A replacement or a sort of a large file is one step, and it stands
-where you gave it: while it runs you can keep typing, and <kbd>u</kbd> (non-modal:
-<kbd>C-x u</kbd>) takes back your edits first and then the background job.</p>
+<p>Every change can be undone, back to the file as you opened it. Nothing is let go
+unless you set <code>*undo-limit*</code>, but for the texts between when a buffer follows a
+file that is rewritten over and over (chapter 10). Undo also covers work Tuatara
+does in the background. A replacement or a sort of a large file is one step, and
+it stands where you gave it: while it runs you can keep typing, and <kbd>u</kbd>
+(non-modal: <kbd>C-x u</kbd>) takes back your edits first and then the background job.</p>
 <p>When an undo or a redo leaves the text shorter, the window moves back so that
 no rows stay empty below its end while lines are hidden above: undoing a long
 paste in a short file shows the whole file again from its first line.</p>
@@ -388,7 +389,8 @@ list of major modes each with its value.
 <code>(setf *tab-width-modes* '((c-mode . 8)))</code> makes tab stops 8 columns apart in
 C files, and <code>(setf *indent-with-tabs-modes* '((bash . t)))</code> puts tab
 characters in shell scripts. A mode counts for the modes made from it, and
-<code>prog-mode</code> stands for every programming language.</p>
+<code>prog-mode</code> stands for every programming language. A name that is no mode's is
+said when Tuatara starts, with the modes whose names are near it.</p>
 <h3 id="settings-4"><span class="num">4.8.2</span> Settings</h3>
 <div class="tablewrap"><table>
 <thead>
@@ -536,6 +538,13 @@ so a search for a word searches for the same word each time. The mouse is not
 recorded, and a passphrase is never recorded. A play stops where a passphrase
 was typed and leaves that question to you. While you record, the mode line shows
 <code>Rec</code>.</p>
+<p>While you record, as while keys play, Tuatara waits a little for quick work a
+command started, a save or a count, before it takes your next key, so that a
+question about the work comes at the same place in both. Work that takes longer
+goes on in the background. A question it asks later is not part of the
+recording, and is left to you each time. If the work was that slow as you
+recorded and is quick as the keys play, its question comes at once and takes the
+next recorded keys as its answer. Record again when that happens.</p>
 <p>A number before <kbd>C-x e</kbd> plays that many times, and 0 plays until a play fails. A
 play fails when a command in it fails, a search finds nothing or a move cannot
 go on. A selection that finds nothing to select, such as <kbd>m I</kbd> away from any

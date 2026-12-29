@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.79</small>
+<small>for version 0.90.80</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -550,8 +550,9 @@ called <code>*xref*</code>, and <kbd>RET</kbd> on one goes there. <kbd>M-,</kbd>
 (<code>xref-go-back</code>) takes you back to where you were, and pressing it again goes
 further back. <kbd>C-M-,</kbd> (<code>xref-go-forward</code>) goes forward again.</p>
 <p>In Lisp files this works with no setup, because the running Lisp knows its own
-definitions. For other languages it needs a language server, as the next section
-describes.</p>
+definitions. A long file is looked through in the background: the echo area says
+so, <kbd>C-g</kbd> stops it, and keys you type meanwhile are done after it. For other
+languages it needs a language server, as the next section describes.</p>
 <p>With a server, you can also ask more of the project:</p>
 <ul>
 <li><kbd>C-c r</kbd> (<code>lsp-find-references</code>) lists every place the name is used, in
@@ -720,19 +721,45 @@ colouring on for every file with <code>(setf *lsp-semantic-tokens* t)</code>.</p
 agreed, so that every file of a project looks alike and a change shows only
 what changed. <kbd>C-c f</kbd> (<code>format-buffer</code>) runs the language's formatter in the
 background. It is shut in the sandbox, which lets it read the project and change
-nothing else. It runs from the project's directory, so a settings file of the
-formatter's own is found. A file with no project around it, lying directly in
-your home directory, is formatted from its text alone: the home directory is
-never shown to it. If no formatter is installed the language server lays
-the code out, and if neither is there Tuatara indents each line by its own
-rules. The whole change is one step: <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes all of it
-back. <kbd>C-c F</kbd> (<code>format-region</code>) does the same for the selected lines.</p>
+nothing else. If no formatter is installed the language server lays the code
+out, and if neither is there Tuatara indents each line by its own rules. The
+whole change is one step: <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes all of it back.
+<kbd>C-c F</kbd> (<code>format-region</code>) does the same for the selected lines.</p>
+<p>What a formatter sees follows one rule:</p>
+<ul>
+<li>A file in a project: the whole project, from its top directory, wherever that
+  is, so a settings file of the formatter's own is found. The top is the nearest
+  directory above the file with a file such as <code>Cargo.toml</code> or <code>pyproject.toml</code>
+  in it, or <code>.git</code>. That holds for a project in <code>~/.config</code> too, with any
+  password or token kept in its files.</li>
+<li>A file in no project: the directory it lies in, but not one hidden in your home
+  directory, such as <code>~/.ssh</code>, however a link leads there.</li>
+<li>Never your home directory, one that holds it, one your private keys are kept
+  in (<code>~/.ssh</code>, <code>~/.gnupg</code> and <code>$GNUPGHOME</code>), or one that holds such a
+  directory, as a project of your settings does when <code>~/.ssh</code> is a link into it.</li>
+</ul>
+<p>A file in no project whose directory is not shown is formatted from its text
+alone. Of a project that is not shown, the formatter sees the file itself and,
+in its directory and those above it up to the top of the project, the settings
+files formatters read, such as <code>.clang-format</code>, <code>.editorconfig</code> and
+<code>pyproject.toml</code>: each alone, and none that is a link. The echo area names a
+link left out so, once. When there is no such file the echo area says that the
+project's settings were not used, and why. Keep <code>$GNUPGHOME</code> outside a project,
+and the project is shown whole.</p>
+<p>A language server for a file lying directly in your home directory is given no
+directory to read or watch. It is started in an empty one, and asks before it
+changes a file you have not opened.</p>
 <p>To choose another formatter for a language, set <code>*language-formatters*</code> in the
 init file. <code>*format-on-save*</code> names the languages formatted before each save, or
 <code>t</code> for every language with a formatter installed. A formatter that takes longer
 than <code>*format-seconds*</code> is stopped and nothing changes. Save while <kbd>C-c f</kbd> is
 still at work and the file is saved once it is over, laid out or not; save it
-under another name meanwhile with <kbd>C-x C-w</kbd> and both files are written.
+under another name meanwhile with <kbd>C-x C-w</kbd> and both files are written. While a
+save waits so, the mode line shows <code>Save waits</code>. When you leave Tuatara and
+answer yes to saving the file, it waits for that too. Answer no, and the file is
+not written: <kbd>M-x recover-file</kbd> takes the changes back. When Tuatara is ended from
+outside, as at logout or with the terminal closed, the file is written as it
+stands, not laid out.
 <code>*format-in-sandbox*</code> turns off the sandbox for a formatter that cannot work
 shut in; a formatter run so is given the files of a trusted project only. A file
 larger than <code>*lsp-largest-document*</code> (8 MB), the most a language server is
@@ -876,7 +903,8 @@ $0
 <code>${1|a,b|}</code> offers a choice. <code>$0</code> is where the cursor ends up. A name with a
 dollar stands for a value: <code>$CURRENT_YEAR</code>, <code>$CURRENT_MONTH</code> and <code>$CURRENT_DATE</code>
 for today, <code>$TM_FILENAME</code> for the file, <code>$AUTHOR</code> for the name in
-<code>*user-full-name*</code>.</p>
+<code>*user-full-name*</code>. A name Tuatara does not know goes in as it is, without the
+dollar, unless the snippet gives a text for it: <code>${NAME:text}</code>.</p>
 <p>Type the key and press <kbd>TAB</kbd>, and the text goes in with the cursor in the first
 place. <kbd>TAB</kbd> moves on to the next place and <kbd>S-TAB</kbd> back to the one before.
 After the last place the cursor goes to <code>$0</code>. <kbd>C-c y</kbd> (<code>snippet-insert</code>), in
@@ -1230,7 +1258,7 @@ The setting <code>*backtrace-on-error*</code> makes that the standard.</p>
 <tr><td>none</td><td><kbd>C-x C-e</kbd></td><td><code>eval-last-expression</code></td><td>Evaluate the expression before point in the running editor and show its value in the echo area; with a prefix argument (C-u), insert the value after point.</td></tr>
 <tr><td>none</td><td><kbd>C-M-x</kbd></td><td><code>eval-top-level-form</code></td><td>Evaluate the top-level form around point (the one starting with an open bracket at the start of a line) in the running editor and show its value.</td></tr>
 <tr><td>none</td><td><kbd>M-x eval-region</kbd></td><td><code>eval-region</code></td><td>Evaluate the Lisp forms in the selection one after another, as a file's are (IN-PACKAGE carries on to the next), and show the last one's value.</td></tr>
-<tr><td>none</td><td><kbd>M-x eval-buffer</kbd></td><td><code>eval-buffer</code></td><td>Evaluate every Lisp form in the current buffer one after another, as a file's are, and show the last one's value; not a buffer of more than 32 MB.</td></tr>
+<tr><td>none</td><td><kbd>M-x eval-buffer</kbd></td><td><code>eval-buffer</code></td><td>Evaluate every Lisp form in the current buffer one after another, as a file's are, and show the last one's value; not a buffer larger than the editor rewrites at once (<code>*rewrite-threshold*</code>).</td></tr>
 <tr><td>none</td><td><kbd>C-j</kbd></td><td><code>eval-print-last-expression</code></td><td>Evaluate the expression before point in the running editor and put what it printed and its value on the lines after it.</td></tr>
 <tr><td>none</td><td><kbd>M-:</kbd></td><td><code>eval-expression</code></td><td>Read a Lisp expression in the minibuffer and evaluate it in the running editor, in the current buffer's package; show its value, or with a prefix argument (C-u) insert it at point.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-m</kbd>, <kbd>C-c RET</kbd></td><td><code>lisp-macroexpand</code></td><td>Show what the macro call at point expands to, once (MACROEXPAND-1), pretty-printed in <strong>Macro expansion</strong>: the call beginning at point when an opening bracket is there, else the one before point.</td></tr>

@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.79</small>
+<small>for version 0.90.80</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -751,7 +751,8 @@ git config --global mergetool.tuatara.trustExitCode true
 to resolve with the keys above (<kbd>C-c ^ n</kbd> to the next, <kbd>C-c ^ u</kbd> and <kbd>C-c ^ l</kbd>
 to keep a side). Save the file when you are done. Tuatara ends with 0 when the
 file is saved with no conflict left, and with 1 otherwise, which is what
-<code>trustExitCode</code> lets git rely on.</p>
+<code>trustExitCode</code> lets git rely on. A file larger than <code>*differences-limit*</code> is
+not looked through: Tuatara ends with 1 and says so in the terminal.</p>
 <h2 id="rebase-cherry-pick-revert-and-reset"><span class="num">16.10</span> Rebase, cherry-pick, revert and reset</h2>
 <p>These four change or reuse commits that already exist. You can work for a long
 time without them. They are here for the day you need one.</p>

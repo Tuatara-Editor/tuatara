@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.79</small>
+<small>for version 0.90.80</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -496,6 +496,8 @@ not exist becomes a new empty file, with the cursor on it so that <kbd>l</kbd> o
 it. A name that exists has its times set to now and nothing else changes. If
 you press <kbd>RET</kbd> at the question without typing, the marked entries are
 touched, or the one under the cursor.</p>
+<p>On a drive that is slow to answer both go on in the background, as a copy does,
+and you can work on meanwhile.</p>
 <p><kbd>A</kbd> makes a file with a formatted name, such as one that starts with the date
 and time and has your keywords at its end. It asks for a title and
 keywords, and writes the header of the file for you.</p>
@@ -527,6 +529,14 @@ whole new path, name included.</p>
 the front of the mode line while it works. <kbd>C-x j</kbd> lists the jobs with how
 far each has got, and <kbd>C-x J</kbd> stops one, taking away a file only half
 copied.</p>
+<p>On one drive a move only changes the name. To another drive it copies first, and
+deletes the original once the whole copy is on the disk. A file that another
+program changes or adds in the directory meanwhile is not deleted: it stays
+where it was, and Tuatara names it when the move is over. When something cannot
+be copied, or you stop the move, everything stays where it was. Of several
+files moved at once, the originals go together, once all the copies are on the
+disk. Should the drive fail to put them there, both the copies and the originals
+stay, and Tuatara says so.</p>
 <p>Nothing is replaced without asking. If a file of that name is already there,
 Tuatara asks whether to replace it, and the old one goes to the trash first,
 so you can still get it back. Tuatara also never puts a file on top of
@@ -771,7 +781,9 @@ what kind of archive it is and how it is squeezed:</p>
 is named after what it holds and ends <code>.tar.gz</code>. Entries marked in several
 directories go into one archive and keep their paths below the directory that
 holds them all. Directories go in with everything in them. A symbolic link
-goes in as a link, never as the file it leads to.</p>
+goes in as a link, never as the file it leads to. When anything that goes in is
+untrusted, at any depth, the archive is untrusted, and so is all that is
+unpacked from it.</p>
 <p>The archive is made in the background, shut in the sandbox. The program sees
 what it packs only to read, and writes only in the directory the archive goes
 to. It writes under a passing name, and the archive gets its own name only
@@ -953,7 +965,8 @@ results, and you work on that list as on any other: mark, copy, move, delete.</p
 <p><kbd>M-x rimu-find</kbd> lists the files whose names match a pattern, where <code>*</code> stands
 for any characters and <code>?</code> for one. <code>*.pdf</code> finds every PDF below the directory
 you give. <kbd>M-x rimu-find-text</kbd> lists the files whose text holds the words you
-type. <kbd>M-x rimu-duplicates</kbd> lists files that are the same as another, in
+type. Pictures and other files that are no text are not searched, and the line
+under the list says how many there were. <kbd>M-x rimu-duplicates</kbd> lists files that are the same as another, in
 groups, so you can mark one of each pair for deletion.</p>
 <p>To find every copy of one file, mark it as a master with <kbd>C-c *</kbd>, then run
 <kbd>M-x rimu-duplicates</kbd> and give the directory to look in. The list holds the
@@ -961,6 +974,50 @@ files whose contents are exactly those of the master, whatever their names. The
 master itself is not in it. The line over the list says when a file could not be
 read, as it may be a copy. Names starting with a dot are looked at only with
 <kbd>C-u</kbd> first; backups and symbolic links are left out.</p>
+<p><kbd>M-x sha256-sum</kbd> makes the SHA-256 sum of the file the cursor is on, or of
+every marked file, a long number that is another as soon as one octet of the
+file is. For a directory it sums every file below it. It reads the files as they
+are on the disk, without changing their access times where the system allows,
+and it follows no links. A selection in the list is not looked at: mark the
+files.</p>
+<p>The result is a report in a buffer of its own, across the bottom of the window,
+so that the list and its preview stay as they are. It begins with who made the
+sums, when, on which machine and with what, and with the result in one line:
+<code>1 NOT SUMMED, 2 links not followed, 40 summed</code>. Then comes every file, those
+that could not be summed first and with the reason:</p>
+<pre class="ex">Name: photos/kea.jpg
+  Size:         5,120 octets
+  Last changed: 2026-11-02 09:14:07 +0100
+  Before:       none kept
+  After:        9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a  (SHA-256, 2026-12-01 10:00:00 +0100)
+  Result:       summed
+</pre>
+<p>The size and the time are those the file had as it was summed. A file that
+changes while it is read is told as not summed, and so is one that was marked, or
+met in a directory, and is gone when its turn comes. The last line says how many
+files the report tells of, links and directories not read counted apart, so that
+one cut short is seen. Before anything is summed the directories are listed
+and the files marked are looked for, one after another: a file that comes after
+that is not in the report, or is told as not summed, since it was not there. The
+head of the report says so.</p>
+<p>A name is written on one line, with nothing hidden in it. Where that is not
+quite the name on the disk (it holds a line end, ends in a space, or has a
+character that turns the text round), a line <code>Exactly:</code> gives it in quotes,
+with a backslash as <code>\\</code>, a line end as <code>\n</code> and other such octets as <code>\x</code> and
+two digits. A word with letters of different scripts, a Cyrillic <code>а</code> among Latin
+letters, gets that line too, the letters that are not Latin as octets. Two
+different names are therefore never written by the same characters. They can
+still look the same: a word all in Cyrillic letters that are drawn like Latin
+ones is written as it is, and nothing points it out.</p>
+<p>For a single
+file the sum is also said at the bottom of the window and put on the kill ring,
+to paste elsewhere.</p>
+<p>The report stays until you kill it with <kbd>C-x k</kbd>: <kbd>q</kbd> only puts it away, and the
+next one gets a buffer of its own. <kbd>C-x C-s</kbd> in it writes it to a new file, with
+the date and time in the name it offers, and says the SHA-256 sum of that file,
+which you can note beside it. It never writes over a file, nor in an evidence
+directory. <kbd>M-x stop-job</kbd> stops a long run; the report then says NOT FINISHED
+and holds what was done.</p>
 <p>The keys that start with <kbd>:</kbd> encrypt, decrypt and sign. <kbd>: e</kbd> and <kbd>: d</kbd>
 encrypt a marked file into <code>FILE.gpg</code> and decrypt it back. <kbd>: s</kbd> signs a
 file and <kbd>: v</kbd> checks a signature. With several files marked, the questions
@@ -975,6 +1032,8 @@ the background, saying each as it is done; stopping one stops the rest.</p>
 <tr><td>none</td><td><kbd>M-x rimu-find</kbd></td><td><code>rimu-find</code></td><td>List in a rimu list the files and directories under a directory asked for whose names match a pattern: * stands for any characters, ? for one (<strong>.pdf, report-202?.</strong>); upper and lower case alike unless the pattern has an upper-case letter.</td></tr>
 <tr><td>none</td><td><kbd>M-x rimu-find-text</kbd></td><td><code>rimu-find-text</code></td><td>List in a rimu list the files under a directory asked for whose text matches what you type, as M-s g matches a line: each word a regular expression or its own characters, all on one line.</td></tr>
 <tr><td>none</td><td><kbd>M-x rimu-duplicates</kbd></td><td><code>rimu-duplicates</code></td><td>List in a rimu list the files that are the same as another, in groups: in the directories marked in this rimu list, or else under a directory asked for.</td></tr>
+<tr><td>none</td><td><kbd>M-x sha256-sum</kbd></td><td><code>sha256-sum</code></td><td>Show the SHA-256 sum of the file the buffer visits or shows as it is on disk (of a file on another machine, its copy here), or with a selection of the octets selected, or in a buffer with no file of its whole text, saying which; keep it in <strong>Messages</strong> and put it on the kill ring.</td></tr>
+<tr><td>none</td><td><kbd>C-x C-s</kbd>, <kbd>C-x C-w</kbd></td><td><code>sums-report-save</code></td><td>Write the report shown to a new file, asked for, a name with the date and time of the report offered in the directory <code>*copy-out-directory*</code> names; then say the SHA-256 sum of the file written, to note beside it.</td></tr>
 <tr><td>none</td><td><kbd>: e</kbd></td><td><code>gpg-encrypt-file</code></td><td>Encrypt the file shown (in a list of a directory, the files marked, or the one on the line; with C-u, or where there is none, one asked for) each into FILE.gpg, to the keys or with a passphrase chosen in the minibuffer, commas between several, asked once.</td></tr>
 <tr><td>none</td><td><kbd>: d</kbd></td><td><code>gpg-decrypt-file</code></td><td>Decrypt the file shown (in a list of a directory, the files marked, or the one on the line; with C-u, or where there is none, one asked for) into its name without .gpg, for you alone, after asking once: the text is then on disk where it can be read.</td></tr>
 <tr><td>none</td><td><kbd>: s</kbd></td><td><code>gpg-sign-file</code></td><td>Sign the file shown (in a list of a directory, the files marked, or the one on the line; with C-u, or where there is none, one asked for) with your key: a detached signature (FILE.sig, the file left as it is), clear-signed text (FILE.asc) or a signed file (FILE.gpg), asked which, once.</td></tr>

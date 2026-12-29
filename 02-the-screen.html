@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.79</small>
+<small>for version 0.90.80</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -447,6 +447,7 @@ follow the mode name, each when it applies.</p>
 <tr><td>Following</td><td>The buffer follows its file as it grows, like <code>tail -f</code> (<code>follow-file</code>).</td></tr>
 <tr><td>Counting lines 40%</td><td>Tuatara is counting the lines of a large file.</td></tr>
 <tr><td>Saving 50%</td><td>A save is under way. Another buffer's save shows with its name.</td></tr>
+<tr><td>Save waits</td><td>The file is saved once something before it is done: its text laid out, say.</td></tr>
 <tr><td>Changed on disk</td><td>Another program changed the file after you read it.</td></tr>
 <tr><td>Deleted on disk</td><td>The file was removed.</td></tr>
 <tr><td>Stale, read-only</td><td>The file was rewritten on disk while it was shown, so the buffer is read-only. <code>revert-buffer</code> reads it again.</td></tr>
@@ -653,11 +654,23 @@ takes one key. A password is typed with stars shown, and is never kept.</p>
 in <code>Trust ~/repo? (y, l or n)</code>. What each answer does, warnings and anything
 longer show in a window at the bottom of the frame, called <code>*Question*</code>, while
 the question waits. The keys it names are the ones bound now, coloured as
-keys are in help, and a file's name in it shows every character it has.
+keys are in help, and a file's name in it shows every character it has, a line
+end as <code>^J</code>. Where it says what each answer does, those lines begin with the
+key, and the rest is set in, so that no name can pass for an answer. In a small
+frame a long name is cut in its middle, and lines are left out and counted, so
+that the keys and what they do stay in view. A warning, such as <code>It cannot be
+put back.</code>, stays too: where there is no room for the window it stands before
+the question.
 What it says can change as you type: a reason the last answer was refused
 goes once you type something. The window goes when the question ends,
 whether you answer it, give it up with <kbd>C-g</kbd> or an error ends it. The
 questions of packages show their details the same way.</p>
+<p>You may type the answer before the question is there, as in <kbd>C-x C-s y RET</kbd>,
+when the question follows your key at once. A question that comes after Tuatara
+waited for more than a tenth of a second, for a save, a program or other work in
+the background, or that such work asks, takes nothing you typed before it was
+shown. Those keys are thrown away, so press the answer again. Recorded keys
+answer the questions of their own commands either way (chapter 4).</p>
 <p>A question that offers a text to start with selects it, so that typing
 replaces it and <kbd>RET</kbd> takes it.</p>
 <h3 id="settings-5"><span class="num">2.7.1</span> Settings</h3>

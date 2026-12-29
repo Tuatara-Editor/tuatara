@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.79</small>
+<small>for version 0.90.80</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>Tuatara Manual</h1>
-<p class="lead">for version 0.90.79, every chapter on one page</p>
+<p class="lead">for version 0.90.80, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-getting-started">
 <h1 id="01-getting-started--getting-started">Getting started</h1>
@@ -643,6 +643,7 @@ follow the mode name, each when it applies.</p>
 <tr><td>Following</td><td>The buffer follows its file as it grows, like <code>tail -f</code> (<code>follow-file</code>).</td></tr>
 <tr><td>Counting lines 40%</td><td>Tuatara is counting the lines of a large file.</td></tr>
 <tr><td>Saving 50%</td><td>A save is under way. Another buffer's save shows with its name.</td></tr>
+<tr><td>Save waits</td><td>The file is saved once something before it is done: its text laid out, say.</td></tr>
 <tr><td>Changed on disk</td><td>Another program changed the file after you read it.</td></tr>
 <tr><td>Deleted on disk</td><td>The file was removed.</td></tr>
 <tr><td>Stale, read-only</td><td>The file was rewritten on disk while it was shown, so the buffer is read-only. <code>revert-buffer</code> reads it again.</td></tr>
@@ -849,11 +850,23 @@ takes one key. A password is typed with stars shown, and is never kept.</p>
 in <code>Trust ~/repo? (y, l or n)</code>. What each answer does, warnings and anything
 longer show in a window at the bottom of the frame, called <code>*Question*</code>, while
 the question waits. The keys it names are the ones bound now, coloured as
-keys are in help, and a file's name in it shows every character it has.
+keys are in help, and a file's name in it shows every character it has, a line
+end as <code>^J</code>. Where it says what each answer does, those lines begin with the
+key, and the rest is set in, so that no name can pass for an answer. In a small
+frame a long name is cut in its middle, and lines are left out and counted, so
+that the keys and what they do stay in view. A warning, such as <code>It cannot be
+put back.</code>, stays too: where there is no room for the window it stands before
+the question.
 What it says can change as you type: a reason the last answer was refused
 goes once you type something. The window goes when the question ends,
 whether you answer it, give it up with <kbd>C-g</kbd> or an error ends it. The
 questions of packages show their details the same way.</p>
+<p>You may type the answer before the question is there, as in <kbd>C-x C-s y RET</kbd>,
+when the question follows your key at once. A question that comes after Tuatara
+waited for more than a tenth of a second, for a save, a program or other work in
+the background, or that such work asks, takes nothing you typed before it was
+shown. Those keys are thrown away, so press the answer again. Recorded keys
+answer the questions of their own commands either way (chapter 4).</p>
 <p>A question that offers a text to start with selects it, so that typing
 replaces it and <kbd>RET</kbd> takes it.</p>
 <h3 id="02-the-screen--settings-5"><span class="num">2.7.1</span> Settings</h3>
@@ -1648,11 +1661,12 @@ ring over it, and chapter 5 describes it.</p>
 <p>A number of 0 given to a transpose command swaps the thing at the cursor with
 the thing at the mark.</p>
 <h2 id="04-writing-and-changing-text--undo-redo-and-repeat"><span class="num">4.5</span> Undo, redo and repeat</h2>
-<p>Every change can be undone, back to the file as you opened it. Nothing is let
-go unless you set <code>*undo-limit*</code>. Undo also covers work Tuatara does in the
-background. A replacement or a sort of a large file is one step, and it stands
-where you gave it: while it runs you can keep typing, and <kbd>u</kbd> (non-modal:
-<kbd>C-x u</kbd>) takes back your edits first and then the background job.</p>
+<p>Every change can be undone, back to the file as you opened it. Nothing is let go
+unless you set <code>*undo-limit*</code>, but for the texts between when a buffer follows a
+file that is rewritten over and over (chapter 10). Undo also covers work Tuatara
+does in the background. A replacement or a sort of a large file is one step, and
+it stands where you gave it: while it runs you can keep typing, and <kbd>u</kbd>
+(non-modal: <kbd>C-x u</kbd>) takes back your edits first and then the background job.</p>
 <p>When an undo or a redo leaves the text shorter, the window moves back so that
 no rows stay empty below its end while lines are hidden above: undoing a long
 paste in a short file shows the whole file again from its first line.</p>
@@ -1792,7 +1806,8 @@ list of major modes each with its value.
 <code>(setf *tab-width-modes* '((c-mode . 8)))</code> makes tab stops 8 columns apart in
 C files, and <code>(setf *indent-with-tabs-modes* '((bash . t)))</code> puts tab
 characters in shell scripts. A mode counts for the modes made from it, and
-<code>prog-mode</code> stands for every programming language.</p>
+<code>prog-mode</code> stands for every programming language. A name that is no mode's is
+said when Tuatara starts, with the modes whose names are near it.</p>
 <h3 id="04-writing-and-changing-text--settings-4"><span class="num">4.8.2</span> Settings</h3>
 <div class="tablewrap"><table>
 <thead>
@@ -1940,6 +1955,13 @@ so a search for a word searches for the same word each time. The mouse is not
 recorded, and a passphrase is never recorded. A play stops where a passphrase
 was typed and leaves that question to you. While you record, the mode line shows
 <code>Rec</code>.</p>
+<p>While you record, as while keys play, Tuatara waits a little for quick work a
+command started, a save or a count, before it takes your next key, so that a
+question about the work comes at the same place in both. Work that takes longer
+goes on in the background. A question it asks later is not part of the
+recording, and is left to you each time. If the work was that slow as you
+recorded and is quick as the keys play, its question comes at once and takes the
+next recorded keys as its answer. Record again when that happens.</p>
 <p>A number before <kbd>C-x e</kbd> plays that many times, and 0 plays until a play fails. A
 play fails when a command in it fails, a search finds nothing or a move cannot
 go on. A selection that finds nothing to select, such as <kbd>m I</kbd> away from any
@@ -2178,8 +2200,8 @@ gives up. Keeping again under the same character replaces what was there.</p>
 <li>Press <kbd>C-u 4 C-x r n</kbd>, then <kbd>n</kbd>. Register <code>n</code> keeps the number 4. Press
    <kbd>C-x r +</kbd>, then <kbd>n</kbd>. It now keeps 5. Press <kbd>C-x r i</kbd>, then <kbd>n</kbd> to write <code>5</code>
    into the text.</li>
-<li>Press <kbd>C-x r l</kbd>. The list shows each register with what it keeps. Press <kbd>q</kbd>
-   to close it.</li>
+<li>Press <kbd>C-x r l</kbd>. The list shows each register with what it keeps, only the
+   size for what was kept from an encrypted file. Press <kbd>q</kbd> to close it.</li>
 </ol>
 </div>
 <div class="tablewrap"><table>
@@ -2470,7 +2492,7 @@ states.</p>
 <tr><td>none</td><td><kbd>M-@</kbd></td><td><code>mark-word</code></td><td>Sets the mark at the end of the next word. Again, one word more.</td></tr>
 <tr><td>none</td><td><kbd>M-h</kbd></td><td><code>mark-paragraph</code></td><td>Selects the paragraph. Again, the next one too.</td></tr>
 <tr><td>none</td><td><kbd>C-M-SPC</kbd>, <kbd>C-M-@</kbd></td><td><code>mark-sexp</code></td><td>Sets the mark after the next bracketed expression.</td></tr>
-<tr><td>none</td><td><kbd>M-x mark-end-of-sentence</kbd></td><td><code>mark-end-of-sentence</code></td><td>Sets the mark at the end of the sentence. A number sets it that many sentences on.</td></tr>
+<tr><td>none</td><td><kbd>M-x mark-end-of-sentence</kbd></td><td><code>mark-end-of-sentence</code></td><td>Sets the mark at the end of the sentence. A number sets it that many sentences on. Again, or with text selected, it moves the mark on.</td></tr>
 <tr><td>none</td><td><kbd>M-x mark-defun</kbd></td><td><code>mark-defun</code></td><td>Selects the definition the cursor is in, in a file of code.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
@@ -3417,19 +3439,45 @@ closes the list. It looks past five kinds of difference:</p>
 <p>The table of letters drawn alike is a small one, so a text can still hold
 others. Characters of a plain English keyboard are never taken for each other: a
 tab for a space, a capital O for a zero or a small l for a one is not listed.</p>
-<p>A regex works too. The dot, a set such as <code>[a-z]</code> or <code>[^,]</code>, <code>\S</code> and a count
+<p>A regex works too. A place counts as found when one match of the search holds all
+of it that you can see. With a zero-width space inside the number of <code>ID 1234</code>,
+a search for <code>ID \d+</code> stops at <code>ID 12</code>, so the place is listed as found in part.
+A dot takes an invisible character by itself and the letter after it by itself,
+so that letter is found and not listed.</p>
+<p>The dot, a set such as <code>[a-z]</code> or <code>[^,]</code>, <code>\S</code> and a count
 such as <code>.{4}</code> go by the characters you see, so <code>k.wi</code> lists a <code>kiwi</code> with a soft
 hyphen in it. For <code>\d</code> and <code>[0-9]</code>, a letter drawn like a digit counts where a
 real digit stands in the same place: <code>\d{4}</code> lists a 2026 written with a Cyrillic
 o, but not the words of a Russian text. How many places were left out for that
-is said above the list.</p>
+is said above the list. With a count the places follow one another, as the
+matches of the search do: <code>.{4}</code> lists fours that begin where the last one
+ended, not every four there is. A set turned round, as <code>[^a]</code>, takes a Cyrillic
+а as it is written, so that one is found and not listed. Look for the word
+itself, without a dot or a count beside it, when a disguised one must not be
+missed.</p>
+<p><code>\w</code> takes a letter, a digit or an underscore that you see, never an invisible
+character alone. A zero-width space between an a and a b reads as <code>ab</code>, which
+<code>a\wb</code> does not match, so it is not listed. Up to 0.90.79 it was.</p>
+<p><code>\b</code> stands where a word you see begins or ends. <code>\bbar</code> does not list <code>foobar</code>
+with a zero-width space before the <code>bar</code>, and <code>foo\s+\bbar</code> lists <code>foo bar</code> with
+one there.</p>
 <p>A few things are taken as you wrote them: a back-reference, a lookbehind, a
 negative lookahead, a named pattern such as <code>[[:ipv4:]]</code> and a property such as
 <code>\p{L}</code>. When your pattern has one, a line above the list says so.</p>
 <p>A match that begins or ends inside a character for two letters is listed with the
 whole of it: <code>ile</code> lists <code>ﬁle</code>. Such a character is not looked for where a set, a
-group or a repeat stands between its letters, as in <code>f[a-z]le</code>. When the text has
-any, the line above the list says how many.</p>
+group or a repeat stands between its letters, as in <code>f[a-z]le</code>, nor where a
+lookahead begins between them, as in <code>f(?=i)</code>, nor in every place of a row of more
+than eight such letters, as <code>ssssssssss</code>. When the text has any, the line above
+the list says how many. A pattern longer than 4,000 characters is not looked
+for, nor one that is too large once all that looks like it is written out, as a
+text of some thousand characters or a repeat six deep in others may be. Either
+is said.</p>
+<p>Up to 0.90.79 look-alikes were looked for with some very repetitive patterns that
+are refused now. More ways of writing what such a pattern matches are looked for,
+so it reaches the limit sooner: <code>s?</code> can stand 11 times in a row at the most, and
+<code>a+</code> 326 times. The 4,000 characters are counted as you type them, notes in the
+pattern too. Such a pattern still works in the search itself.</p>
 <p>Some patterns take very long on a long row without a break: <code>[0-9]+x</code> on
 thousands of digits with no x after them. After two seconds the line is passed
 over, or a part of it when it is very long. The line above the list says how many
@@ -3686,6 +3734,19 @@ which column first. The lists and the data chapters describe columns in
 full. A list whose entries have named parts, as a mailbox's messages have
 headers, offers those parts in place of its columns: the filter then looks at
 that part of each entry alone, and an entry without it is no match.</p>
+<p>Which columns a file offers goes by its kind, each by its name or its number:</p>
+<ul>
+<li>CSV and TSV: the columns its header names, quotes taken off.</li>
+<li>A log: its words, apart by spaces, with names once <kbd>C-x / t</kbd> makes its first
+  line a header.</li>
+<li>The hosts file: address and name. The password file: user, password, uid, gid,
+  info, home and shell.</li>
+<li><code>.env</code>: name and value. A Python requirements file: name, version and markers.</li>
+<li><code>todo.txt</code>: done, priority, completed, created, text, project, context and the
+  keys of its <code>key:value</code> tags.</li>
+<li>JSON Lines: its keys, <code>user.id</code> reaching a key inside another.</li>
+</ul>
+<p>A <code>.gitignore</code> has none, and the whole line is tried.</p>
 <p><kbd>C-x / H</kbd> hides records with no pattern at all: the ones the selection takes,
 those of every cursor, the rows of a rectangle, or the record at point. With
 <kbd>C-u</kbd> first it keeps only those and hides the rest. The records are held by
@@ -3795,10 +3856,12 @@ characters is listed by its start, with <code>…</code> after it.</p>
 zero bytes), pictures, archives and encrypted files, and files you may not
 read. A text that only begins with the letters such a file begins with,
 <code>GIF89a</code> or <code>070701</code>, is text and is searched. The question counts them in
-brackets, as in <code>[3 files not searched]</code>, and so does the first line of the
-list. A directory you may not read is not searched either, nor what is in it, and
-is counted the same way: <code>[1 directory not searched]</code>. The question counts what
-it skipped too, as in <code>[12 left out]</code>, and the first line
+brackets, as in <code>[3 files not searched whole]</code>, and so does the first line of
+the list. A file that could be read only in part is among them, and so is one
+with a line longer than 64 MiB, which is searched in pieces; the lines found in
+that part are listed. A directory you may not read is not searched either, nor
+what is in it, and is counted the same way: <code>[1 directory not searched]</code>. The
+question counts what it skipped too, as in <code>[12 left out]</code>, and the first line
 of the list says how many of each kind: hidden, backups, symbolic links and
 those <code>.gitignore</code> leaves out. A directory skipped counts as one. Text in
 another encoding than UTF-8, such as Latin-1, is searched as the bytes stored,
@@ -4278,15 +4341,23 @@ names of those <kbd>y</kbd> cannot save and those whose changes <kbd>n</kbd> los
 <p>When the terminal Tuatara runs in goes away, or the system asks Tuatara to end
 (SIGTERM, as at logout or with <code>kill</code>), there is no one to ask. This holds in a
 terminal and in a window. Tuatara then writes every change not saved to its
-auto-saved copy, as <kbd>n</kbd> does above, waits up to thirty seconds for the saves
-already begun, and ends. A question waiting for your answer, or a command still
-waiting for something, is given up. The terminal, if it is still there, and the
-log <code>~/.cache/tuatara/stderr.log</code> say how many buffers were auto-saved, and
-which held changes no copy keeps. Closing the terminal's window is no error: the
-log says no more than that, and the exit code is 0.</p>
+auto-saved copy, as <kbd>n</kbd> does above. A save you asked for that still waits for
+its text to be laid out (chapter 14) is then made with the text as it stands,
+unless another program changed the file meanwhile: that file is left alone, and
+your changes are in the copy. A save that would ask you something, such as the
+passphrase of an encrypted file, is not made. Tuatara waits up to 22 seconds for
+the copies and the saves, those on their way to another machine too, and ends. A
+question waiting for your answer, or a command still waiting for something, is
+given up, and holds up none of those saves. The terminal, if it is still there,
+and the log <code>~/.cache/tuatara/stderr.log</code> say how many buffers were auto-saved,
+which held changes no copy keeps, and which saves were cut short. The text of a
+file on another machine that did not get there is in its auto-saved copy.
+Closing the terminal's window is no error: the log says no more than that, and
+the exit code is 0.</p>
 <p>Tuatara may also be too busy to hear that it must end. After five seconds the
 copies are then written without waiting for it, from each buffer's text as it
-last was, and after 60 seconds it is ended all the same.</p>
+last was. Within 40 seconds of being asked it is ended all the same, and the
+terminal and the log say what was not done.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -4495,7 +4566,7 @@ slip. When a buffer that visits a file has changes you have not saved, Tuatara
 writes them to a copy of their own, in a directory of its own, a few seconds
 after you stop typing. If you keep typing without a pause, it still writes
 one every minute. The file you are editing is never touched. When you save,
-or kill the buffer with nothing to save, the copy is deleted. If a copy cannot
+or kill the buffer with nothing to save, its copy is deleted. If a copy cannot
 be written, because the directory is full or not yours, the echo area says so
 once, and Tuatara tries again only after you change the text and a minute has
 passed.</p>
@@ -4504,18 +4575,37 @@ a quit without saving, the copy stays. When you open the file again, Tuatara
 tells you it holds changes that are newer than the file. <kbd>M-x recover-file</kbd>
 takes them into the buffer, after asking, with when the copy was written shown
 beside the question. They arrive as one edit. <kbd>C-x u</kbd> (modal: <kbd>u</kbd>) takes it back
-if you change your mind, and <kbd>C-x C-s</kbd> writes it to the file if you do not. A
-copy made while <code>*auto-save-size-limit*</code> was higher is taken back too: how big
-it is stands beside the question.</p>
+if you change your mind, and <kbd>C-x C-s</kbd> writes it to the file if you do not, and
+the copy then goes. A copy made while <code>*auto-save-size-limit*</code> was higher is
+taken back too: how big it is stands beside the question.</p>
+<p>You need not take the changes. The copy stays, and you are told of it each time
+you open the file, until you save the file with later text. After that it is
+only listed, as older than the file. Your new changes meanwhile go to a copy
+beside it. The same holds with two Tuataras on one file: each has a copy of its
+own, and closing the file in one leaves the other's.</p>
+<p>So several copies of one file can gather. <kbd>M-x recover-file</kbd> offers the newest,
+and the echo area and the question say how many earlier ones there are. Take one
+of those back from the list below before you save the file: once saved, the file
+is newer than they are, and you are told of them no more.</p>
+<p>From nine copies of one file on, a new one takes the place of an old one: the
+one not used for the longest time, and never one used in the last week. A copy
+is used when it is written, when you take it back, and as long as the Tuatara
+that wrote it is running with that file open. Tuatara says so as you open such a
+file, and again when it happens. If none is that old, or the drive does not tell
+when a copy was last used, the new copy is made beside the others, up to 99 of
+them. After that your changes to the file are not
+auto-saved, and the echo area says so every minute until you save the file or
+delete some copies from the list.</p>
 <p>You can also see every copy that is waiting with <kbd>M-x auto-saves-manager</kbd>. The
 copies newer than their file, the ones worth taking back, come first in a
-section of their own; those older than their file, and those whose file is
-gone, follow in sections of theirs. Each line shows when the copy was written,
-how big it is and which file it belongs to, the newest first. It marks and
-acts as the buffer list does: <kbd>RET</kbd> or <kbd>l</kbd> recovers the copy on the line, after
-asking, <kbd>h</kbd> folds a section, and <kbd>x</kbd> and <kbd>D</kbd> delete copies. <kbd>P</kbd> shows the copy
-on the line in a window beside the list, read only, so that you can see what
-it holds before you take it back; <kbd>P</kbd> again closes it.</p>
+section of their own, and after them those of files on other machines that were
+not sent there (chapter 10); those older than their file, and those whose file
+is gone, follow in sections of theirs. Each line shows when the copy was
+written, how big it is and which file it belongs to, the newest first. It marks
+and acts as the buffer list does: <kbd>RET</kbd> or <kbd>l</kbd> recovers the copy on the line,
+after asking, <kbd>h</kbd> folds a section, and <kbd>x</kbd> and <kbd>D</kbd> delete copies. <kbd>P</kbd> shows the
+copy on the line in a window beside the list, read only, so that you can see
+what it holds before you take it back; <kbd>P</kbd> again closes it.</p>
 <p>Auto-save is on as standard, through <code>*auto-save*</code>. With <code>t</code> the changes of
 every buffer that visits a file are written now and then to a copy of their
 own, never to the file. If you want no copies at all, put this in your init
@@ -4549,7 +4639,7 @@ too. <code>*auto-save-idle*</code> and <code>*auto-save-interval*</code> set the
 </thead>
 <tbody>
 <tr><td>none</td><td><kbd>M-x auto-saves-manager</kbd></td><td><code>auto-saves-manager</code></td><td>List the auto-saved copies of changes not saved (<code>*auto-save-directory*</code>), the newest first, those newer than their file in a section before the rest: after a crash or a quit without saving, what can be taken back.</td></tr>
-<tr><td>none</td><td><kbd>M-x recover-file</kbd></td><td><code>recover-file</code></td><td>Take into the current buffer the changes auto-saved for its file (<code>*auto-save*</code>) after asking, as one edit: C-x u takes it back, a save writes it to the file.</td></tr>
+<tr><td>none</td><td><kbd>M-x recover-file</kbd></td><td><code>recover-file</code></td><td>Take into the current buffer the changes auto-saved for its file (<code>*auto-save*</code>) after asking, as one edit: C-x u takes it back, a save writes it to the file, and the copy then goes.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>
@@ -4945,7 +5035,9 @@ In a Lisp buffer it offers the name at the cursor first.</p>
 you ask what a setting is for and what it is now. Press <kbd>C-h v</kbd>, type
 <code>*fill-column*</code> and <kbd>RET</kbd>, and the help gives the value, 80 as Tuatara comes,
 and what it is for. A very long value, such as a list of hundreds of items, is
-cut after a few thousand characters, and says so. For a setting, a line of its
+cut after a few thousand characters, and says so. A variable that holds a
+password or a key can be marked secret: the help then says only whether it is
+set. For a setting, a line of its
 own says which values it takes: <code>t, nil</code> for one that is on or off, the words
 it understands, or a kind of value such as a whole number or text. The
 description below it says what each value does.</p>
@@ -5142,8 +5234,9 @@ feature needs, and is nothing to worry about. Further down, a table has a row
 for each language, with a tick when its colours, indentation and selections
 work, and then the major modes and the files they take. In a window, the
 report also measures how quickly each way of drawing is on your machine and
-which is faster. In a window of a daemon's client it is measured where the
-client runs.</p>
+which is faster. In a window of a daemon's client it is measured too, unless
+the daemon is on another machine: each measuring opens a window on your
+desktop, which an editor elsewhere may not do, and the report says so.</p>
 <p>In the report <kbd>r</kbd> checks again and <kbd>q</kbd> closes it. Run it first when something
 does not work, and send it with a report of a fault.</p>
 <p>When close to half of the memory Tuatara may use is taken, it writes your
@@ -5233,7 +5326,7 @@ toggle-backtrace-on-error</kbd> makes it show the calls under way too, in
 <tr><td>none</td><td><kbd>C-j</kbd></td><td><code>eval-print-last-expression</code></td><td>Evaluate the expression before point in the running editor and put what it printed and its value on the lines after it.</td></tr>
 <tr><td>none</td><td><kbd>C-M-x</kbd></td><td><code>eval-top-level-form</code></td><td>Evaluate the top-level form around point (the one starting with an open bracket at the start of a line) in the running editor and show its value.</td></tr>
 <tr><td>none</td><td><kbd>M-x eval-region</kbd></td><td><code>eval-region</code></td><td>Evaluate the Lisp forms in the selection one after another, as a file's are (IN-PACKAGE carries on to the next), and show the last one's value.</td></tr>
-<tr><td>none</td><td><kbd>M-x eval-buffer</kbd></td><td><code>eval-buffer</code></td><td>Evaluate every Lisp form in the current buffer one after another, as a file's are, and show the last one's value; not a buffer of more than 32 MB.</td></tr>
+<tr><td>none</td><td><kbd>M-x eval-buffer</kbd></td><td><code>eval-buffer</code></td><td>Evaluate every Lisp form in the current buffer one after another, as a file's are, and show the last one's value; not a buffer larger than the editor rewrites at once (<code>*rewrite-threshold*</code>).</td></tr>
 <tr><td>none</td><td><kbd>M-x lisp-repl</kbd></td><td><code>lisp-repl</code></td><td>Show <strong>Lisp REPL</strong>, where Lisp typed after the prompt is evaluated in the running editor: made with a prompt the first time, as it was after.</td></tr>
 <tr><td>none</td><td><kbd>RET</kbd></td><td><code>lisp-repl-return</code></td><td>RET in <strong>Lisp REPL</strong>: after the last prompt, evaluate the input when it is whole expressions, else begin a new line of it; on an earlier input, evaluate that again.</td></tr>
 <tr><td>none</td><td><kbd>C-j</kbd></td><td><code>lisp-repl-send-input</code></td><td>Evaluate the input after <strong>Lisp REPL</strong>'s last prompt as it is, whole or not.</td></tr>
@@ -5562,6 +5655,11 @@ file's last change, which no program can set back; a change of the file's
 permissions alone also makes such a buffer stale. A name you visited that is a
 link, such as <code>latest.log</code>, and is turned to a file in another directory is
 followed there.</p>
+<p>The system tells Tuatara of a change at once, through inotify. For a file on a
+network drive, Tuatara looks every two seconds instead. It does so for every
+file when your programs already hold as many inotify instances as the system
+allows (<code>fs.inotify.max_user_instances</code>); <code>*Messages*</code> says so once, and Tuatara
+asks for one again each minute until it has it.</p>
 <p>In every case Tuatara asks before it does anything to your text. A file that
 was changed on disk and a buffer with changes of your own are two versions
 of the same file, and you choose which to keep.</p>
@@ -5592,9 +5690,13 @@ follow-file</kbd> turns that on for the buffer you are in. What a program adds t
 end of the file is added to your buffer as it arrives, and if point is at the
 end, it stays at the end, as <code>tail -f</code> does in a terminal. A file that is
 rewritten is read again in the background, if you have no changes of your own,
-so that you can go on typing meanwhile. Should you change the buffer before
-the reading is done, your change stays and Tuatara says so. The mode line says
-<code>Following</code> while it is on. Run the command again to stop.</p>
+so that you can go on typing meanwhile. Should you change the buffer before the
+reading is done, your change stays and Tuatara says so. Undo takes a reading
+back. When the file was read again many times with nothing of yours between, the
+next undo goes to the text from before the first of those readings: the texts
+between are not kept, so that a file rewritten every second does not fill the
+memory. The mode line says <code>Following</code> while it is on. Run the command again to
+stop.</p>
 <p><code>*reload-changed-files*</code> does the same for every buffer. It is off as
 standard, because most of the time you do not want the text to move under you.
 With it on, a file that changed on disk while you have unsaved changes of your
@@ -5875,6 +5977,28 @@ over, whatever the file now holds. Answer <code>yes</code> to write it whole.</p
 <p>When the server refuses the new file for another reason, such as a full disk or
 a quota, nothing is written in place. The save fails, the echo area says why,
 and the file on the server is as it was.</p>
+<p>Your text is kept in an auto-saved copy until it is on the server. Killing the
+buffer or leaving Tuatara waits for a file being sent, after asking. If the
+sending is cut off all the same, Tuatara says as it starts next that there are
+changes auto-saved. Visiting the file again says so too, and <kbd>M-x recover-file</kbd>
+takes them into the buffer, after asking. So does <kbd>RET</kbd> in the list
+<kbd>M-x auto-saves-manager</kbd> shows, which reads the file from the server first. The
+next save sends the text there.</p>
+<p>The file may have been changed on the server after the copy was made. Tuatara
+keeps the file's size and time with the copy, and compares them with what is
+there now, so it does not matter what the server's clock says. When the file has
+changed, the echo area says so as you visit it, and so does the question. If you
+take the changes all the same, the next save asks before it writes over the
+file. If Tuatara stopped while it was sending the file, the change there may be
+your own save. Tuatara then says that it is not known who made it. Some servers
+tell no time for a file. There it is not known whether the file has changed, and
+the save asks.</p>
+<p>Tuatara 0.90.78 and earlier named such a copy after its own copy of the file in
+the cache. The list has these in a section of their own. <kbd>RET</kbd> takes the changes
+into the file on the server as long as the cache still knows which file it was.
+When it does not, <kbd>RET</kbd> shows the text, read only, for you to copy from.
+How the file was when such a copy was made is not known, so the save asks here
+too.</p>
 <p>If the connection is lost while the new file is being written, the file on the
 server is as it was, and the new file is left beside it, named as the file
 with a dot before it and random letters after. Tuatara takes it away the next
@@ -5884,19 +6008,19 @@ that still has such a name is taken away, never a link or a directory.</p>
 <p>Tuatara keeps the file you work on as a copy under <code>~/.cache/tuatara/remote/</code>,
 which only you can read. The copy stays in the cache when you kill the buffer,
 so that opening the file again need not fetch it again (see &quot;The cache&quot; below).
-A file on another machine has no git marks, no language server, no auto-saved
-copy and no build, since those would read what is around the file, and what is
-around it is not here. A file's own settings are taken only from a machine you
-trust, listed by <code>M-x server-manager</code>, chapter 19. Each request has
-<code>*remote-seconds*</code> to be answered, 30 as standard. Past that, the work in hand
-fails and says so.</p>
+A file on another machine has no git marks, no language server and no build,
+since those would read what is around the file, and what is around it is not
+here. A file's own settings are taken only from a machine you trust, listed by
+<code>M-x server-manager</code>, chapter 19. Each request has <code>*remote-seconds*</code> to be
+answered, 30 as standard. Past that, the work in hand fails and says so.</p>
 <p>Wherever Tuatara says or copies the name of such a file, it is the name you
 gave, <code>/ssh:pinetree:/etc/hosts</code>, never the copy's: <kbd>M-x show-file-name</kbd>, a
 link kept by <kbd>M-x org-store-link</kbd>, a snippet's <code>$TM_FILEPATH</code>. git finds no
 repository for it. Commands that work only on files here, such as
 <kbd>M-x diff-files</kbd>, <kbd>M-x wipe-file</kbd>, <kbd>M-x show-file-metadata</kbd> and
 <kbd>M-x gpg-encrypt-file</kbd>, say the file is on another machine and do nothing.
-<kbd>M-x sha256-sum</kbd> sums the copy here and says so. A clock started in such a
+<kbd>M-x sha256-sum</kbd> sums the copy here and says so; in a list of a directory on
+another machine it says that it works only on files here. A clock started in such a
 file stops when you kill its buffer.</p>
 <p>Exporting such an Org or LaTeX file, as a PDF, a web page, a Word document or
 an OpenDocument text, asks where the result goes: <kbd>h</kbd> a directory here, which
@@ -6276,7 +6400,10 @@ and clipboard managers, can read it and keep it.</p>
 <p><kbd>M-x gpg-sign-file</kbd> signs a file with your key. It asks which kind: a detached
 signature, <code>FILE.sig</code>, which leaves the file as it is; clear-signed text,
 <code>FILE.asc</code>; or a signed file, <code>FILE.gpg</code>. <kbd>M-x gpg-sign-region</kbd> clear-signs the
-selected text in place. <kbd>M-x gpg-verify-file</kbd> and <kbd>M-x gpg-verify-region</kbd> check
+selected text in place. Anyone who has your public key can check a detached
+signature with <code>gpg --verify FILE.sig FILE</code>. The time in a signature is what the
+clock of your computer said, so it does not prove when the file was signed.
+<kbd>M-x gpg-verify-file</kbd> and <kbd>M-x gpg-verify-region</kbd> check
 a signature. They say who signed, when, and how far that key is trusted. Given
 a file with <code>FILE.sig</code>, <code>FILE.sign</code>, <code>FILE.asc</code> or <code>FILE.sig.asc</code> beside it,
 <kbd>M-x gpg-verify-file</kbd> checks
@@ -6359,8 +6486,9 @@ a section. <kbd>M-x gpg-keys-import</kbd> and
 <kbd>M-x gpg-keys-import-region</kbd> add keys from a file or from selected text.
 <kbd>M-x gpg-keys-export</kbd> writes the public part of marked keys to a file, and
 <kbd>M-x gpg-keys-insert</kbd> puts it at the cursor in the buffer the list was opened
-from. Both work in the list of keys alone, and say so elsewhere. The directory
-list (chapter 11) has keys for the same jobs on files.</p>
+from. Both work in the list of keys alone, and say so elsewhere. In the list,
+<kbd>i</kbd> or <kbd>C-c i</kbd> imports from a file, <kbd>e</kbd> or <kbd>C-c e</kbd> exports, and <kbd>I</kbd> or <kbd>C-c I</kbd>
+inserts. The directory list (chapter 11) has keys for the same jobs on files.</p>
 <div class="try">
 <h3>Try it, with an encrypted note</h3>
 <ol>
@@ -6571,7 +6699,7 @@ them are explained in chapters 16 and 19.</p>
 <tr><td><code>--receive-file SIZE:PATH</code></td><td>Write standard input, a file dropped on the window of a client on another machine, SIZE octets of it, at PATH, from your home directory unless it begins with /, for you alone and under a name nothing has yet; say where, and exit.</td></tr>
 <tr><td><code>--start</code></td><td>With –client: start the daemon first when none runs. Use it in a script or as git's editor, where there may be no daemon yet: the first call starts one and later calls find it. Without it, a client with no daemon exits 1.</td></tr>
 <tr><td><code>--fallback</code></td><td>With –client: when no daemon runs, start Tuatara as it starts without –client instead, the files opened in an editor of its own; the desktop's Tuatara (client) starts it so. Use it where an editor must always open, as in a desktop entry. When no daemon runs it costs the ordinary start and gives an editor of its own, not shared with later clients.</td></tr>
-<tr><td><kbd>--stop[=NAME]</kbd></td><td>Stop the daemon NAME without asking anything: the changes not saved in it are kept as auto-saved copies that M-x recover-file offers; when a change can have no copy (a new buffer, an encrypted file, a file opened safely), the daemon goes on and the buffers are named. Use it to free the memory of a daemon you no longer need, or to start it again after you change the init file or a package. Nothing is asked, so a script can stop it without waiting; to be asked about each change, stop it from a client with C-x C-d.</td></tr>
+<tr><td><kbd>--stop[=NAME]</kbd></td><td>Stop the daemon NAME without asking anything: the changes not saved in it are kept as auto-saved copies that M-x recover-file offers; when a change can have no copy (a new buffer, an encrypted file, a file opened safely), the daemon goes on and the buffers are named. Use it to free the memory of a daemon you no longer need, or to start it again after you change the init file or a package. Nothing is asked, so a script can stop it without waiting; to be asked about each change, stop it from a client with C-x C-d. A daemon busy for a minute stops once it is free: that is said, and the exit code is 1.</td></tr>
 <tr><td><code>-Q, --no-init</code></td><td>Start without the init file and so without packages, with what Tuatara keeps between sessions (files visited lately, the session, bookmarks) kept apart in a directory that goes with the session, the real one neither read nor changed. Use it when something in the init file or a package gets in the way: a setting that slows the editor or a package that fails to load. You get the editor as it ships, so you can tell whether the fault is yours. What you do meanwhile is not remembered. It is no faster to start: with the starter init file the first screen takes the same time with and without it.</td></tr>
 <tr><td><code>--generate-config</code></td><td>Write the init file Tuatara writes when there is none, every setting in it commented out, as ~/.config/tuatara/generated-init.lisp, and exit; a file there already is left as it is. Use it for a fresh list of every setting after an update, to compare with your own init file. It never replaces a file that is there, and the list is all comments, so you copy out the few settings you want to change.</td></tr>
 <tr><td><code>--generate-autostart</code></td><td>Write the entry that has the desktop start the daemon as you log in, ~/.config/autostart/tuatara-daemon.desktop, running tuatara –daemon, and exit; with –daemon=NAME, the daemon NAME's, tuatara-daemon-NAME.desktop; a file there already is left as it is. Use it for a daemon that is ready from login, so that the first terminal or window you open starts quickly. It costs the daemon's memory from the start of every session, whether or not you edit that day. Delete the file to undo it.</td></tr>
@@ -7058,6 +7186,8 @@ not exist becomes a new empty file, with the cursor on it so that <kbd>l</kbd> o
 it. A name that exists has its times set to now and nothing else changes. If
 you press <kbd>RET</kbd> at the question without typing, the marked entries are
 touched, or the one under the cursor.</p>
+<p>On a drive that is slow to answer both go on in the background, as a copy does,
+and you can work on meanwhile.</p>
 <p><kbd>A</kbd> makes a file with a formatted name, such as one that starts with the date
 and time and has your keywords at its end. It asks for a title and
 keywords, and writes the header of the file for you.</p>
@@ -7089,6 +7219,14 @@ whole new path, name included.</p>
 the front of the mode line while it works. <kbd>C-x j</kbd> lists the jobs with how
 far each has got, and <kbd>C-x J</kbd> stops one, taking away a file only half
 copied.</p>
+<p>On one drive a move only changes the name. To another drive it copies first, and
+deletes the original once the whole copy is on the disk. A file that another
+program changes or adds in the directory meanwhile is not deleted: it stays
+where it was, and Tuatara names it when the move is over. When something cannot
+be copied, or you stop the move, everything stays where it was. Of several
+files moved at once, the originals go together, once all the copies are on the
+disk. Should the drive fail to put them there, both the copies and the originals
+stay, and Tuatara says so.</p>
 <p>Nothing is replaced without asking. If a file of that name is already there,
 Tuatara asks whether to replace it, and the old one goes to the trash first,
 so you can still get it back. Tuatara also never puts a file on top of
@@ -7333,7 +7471,9 @@ what kind of archive it is and how it is squeezed:</p>
 is named after what it holds and ends <code>.tar.gz</code>. Entries marked in several
 directories go into one archive and keep their paths below the directory that
 holds them all. Directories go in with everything in them. A symbolic link
-goes in as a link, never as the file it leads to.</p>
+goes in as a link, never as the file it leads to. When anything that goes in is
+untrusted, at any depth, the archive is untrusted, and so is all that is
+unpacked from it.</p>
 <p>The archive is made in the background, shut in the sandbox. The program sees
 what it packs only to read, and writes only in the directory the archive goes
 to. It writes under a passing name, and the archive gets its own name only
@@ -7515,7 +7655,8 @@ results, and you work on that list as on any other: mark, copy, move, delete.</p
 <p><kbd>M-x rimu-find</kbd> lists the files whose names match a pattern, where <code>*</code> stands
 for any characters and <code>?</code> for one. <code>*.pdf</code> finds every PDF below the directory
 you give. <kbd>M-x rimu-find-text</kbd> lists the files whose text holds the words you
-type. <kbd>M-x rimu-duplicates</kbd> lists files that are the same as another, in
+type. Pictures and other files that are no text are not searched, and the line
+under the list says how many there were. <kbd>M-x rimu-duplicates</kbd> lists files that are the same as another, in
 groups, so you can mark one of each pair for deletion.</p>
 <p>To find every copy of one file, mark it as a master with <kbd>C-c *</kbd>, then run
 <kbd>M-x rimu-duplicates</kbd> and give the directory to look in. The list holds the
@@ -7523,6 +7664,50 @@ files whose contents are exactly those of the master, whatever their names. The
 master itself is not in it. The line over the list says when a file could not be
 read, as it may be a copy. Names starting with a dot are looked at only with
 <kbd>C-u</kbd> first; backups and symbolic links are left out.</p>
+<p><kbd>M-x sha256-sum</kbd> makes the SHA-256 sum of the file the cursor is on, or of
+every marked file, a long number that is another as soon as one octet of the
+file is. For a directory it sums every file below it. It reads the files as they
+are on the disk, without changing their access times where the system allows,
+and it follows no links. A selection in the list is not looked at: mark the
+files.</p>
+<p>The result is a report in a buffer of its own, across the bottom of the window,
+so that the list and its preview stay as they are. It begins with who made the
+sums, when, on which machine and with what, and with the result in one line:
+<code>1 NOT SUMMED, 2 links not followed, 40 summed</code>. Then comes every file, those
+that could not be summed first and with the reason:</p>
+<pre class="ex">Name: photos/kea.jpg
+  Size:         5,120 octets
+  Last changed: 2026-11-02 09:14:07 +0100
+  Before:       none kept
+  After:        9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a  (SHA-256, 2026-12-01 10:00:00 +0100)
+  Result:       summed
+</pre>
+<p>The size and the time are those the file had as it was summed. A file that
+changes while it is read is told as not summed, and so is one that was marked, or
+met in a directory, and is gone when its turn comes. The last line says how many
+files the report tells of, links and directories not read counted apart, so that
+one cut short is seen. Before anything is summed the directories are listed
+and the files marked are looked for, one after another: a file that comes after
+that is not in the report, or is told as not summed, since it was not there. The
+head of the report says so.</p>
+<p>A name is written on one line, with nothing hidden in it. Where that is not
+quite the name on the disk (it holds a line end, ends in a space, or has a
+character that turns the text round), a line <code>Exactly:</code> gives it in quotes,
+with a backslash as <code>\\</code>, a line end as <code>\n</code> and other such octets as <code>\x</code> and
+two digits. A word with letters of different scripts, a Cyrillic <code>а</code> among Latin
+letters, gets that line too, the letters that are not Latin as octets. Two
+different names are therefore never written by the same characters. They can
+still look the same: a word all in Cyrillic letters that are drawn like Latin
+ones is written as it is, and nothing points it out.</p>
+<p>For a single
+file the sum is also said at the bottom of the window and put on the kill ring,
+to paste elsewhere.</p>
+<p>The report stays until you kill it with <kbd>C-x k</kbd>: <kbd>q</kbd> only puts it away, and the
+next one gets a buffer of its own. <kbd>C-x C-s</kbd> in it writes it to a new file, with
+the date and time in the name it offers, and says the SHA-256 sum of that file,
+which you can note beside it. It never writes over a file, nor in an evidence
+directory. <kbd>M-x stop-job</kbd> stops a long run; the report then says NOT FINISHED
+and holds what was done.</p>
 <p>The keys that start with <kbd>:</kbd> encrypt, decrypt and sign. <kbd>: e</kbd> and <kbd>: d</kbd>
 encrypt a marked file into <code>FILE.gpg</code> and decrypt it back. <kbd>: s</kbd> signs a
 file and <kbd>: v</kbd> checks a signature. With several files marked, the questions
@@ -7537,6 +7722,8 @@ the background, saying each as it is done; stopping one stops the rest.</p>
 <tr><td>none</td><td><kbd>M-x rimu-find</kbd></td><td><code>rimu-find</code></td><td>List in a rimu list the files and directories under a directory asked for whose names match a pattern: * stands for any characters, ? for one (<strong>.pdf, report-202?.</strong>); upper and lower case alike unless the pattern has an upper-case letter.</td></tr>
 <tr><td>none</td><td><kbd>M-x rimu-find-text</kbd></td><td><code>rimu-find-text</code></td><td>List in a rimu list the files under a directory asked for whose text matches what you type, as M-s g matches a line: each word a regular expression or its own characters, all on one line.</td></tr>
 <tr><td>none</td><td><kbd>M-x rimu-duplicates</kbd></td><td><code>rimu-duplicates</code></td><td>List in a rimu list the files that are the same as another, in groups: in the directories marked in this rimu list, or else under a directory asked for.</td></tr>
+<tr><td>none</td><td><kbd>M-x sha256-sum</kbd></td><td><code>sha256-sum</code></td><td>Show the SHA-256 sum of the file the buffer visits or shows as it is on disk (of a file on another machine, its copy here), or with a selection of the octets selected, or in a buffer with no file of its whole text, saying which; keep it in <strong>Messages</strong> and put it on the kill ring.</td></tr>
+<tr><td>none</td><td><kbd>C-x C-s</kbd>, <kbd>C-x C-w</kbd></td><td><code>sums-report-save</code></td><td>Write the report shown to a new file, asked for, a name with the date and time of the report offered in the directory <code>*copy-out-directory*</code> names; then say the SHA-256 sum of the file written, to note beside it.</td></tr>
 <tr><td>none</td><td><kbd>: e</kbd></td><td><code>gpg-encrypt-file</code></td><td>Encrypt the file shown (in a list of a directory, the files marked, or the one on the line; with C-u, or where there is none, one asked for) each into FILE.gpg, to the keys or with a passphrase chosen in the minibuffer, commas between several, asked once.</td></tr>
 <tr><td>none</td><td><kbd>: d</kbd></td><td><code>gpg-decrypt-file</code></td><td>Decrypt the file shown (in a list of a directory, the files marked, or the one on the line; with C-u, or where there is none, one asked for) into its name without .gpg, for you alone, after asking once: the text is then on disk where it can be read.</td></tr>
 <tr><td>none</td><td><kbd>: s</kbd></td><td><code>gpg-sign-file</code></td><td>Sign the file shown (in a list of a directory, the files marked, or the one on the line; with C-u, or where there is none, one asked for) with your key: a detached signature (FILE.sig, the file left as it is), clear-signed text (FILE.asc) or a signed file (FILE.gpg), asked which, once.</td></tr>
@@ -7695,7 +7882,8 @@ time:</p>
   rewriting a column</li>
 <li>a change at every row of a tall rectangle or at a great many cursors</li>
 <li>a save that takes more than a moment</li>
-<li>a count of words (<kbd>M-=</kbd>) and a checksum of a file (<kbd>M-x sha256-sum</kbd>)</li>
+<li>a count of words (<kbd>M-=</kbd>) and a checksum of a file, or of all
+  the files marked in a list (<kbd>M-x sha256-sum</kbd>)</li>
 <li>copying, moving and deleting files from a directory listing (chapter 11)</li>
 <li>reading a file from another machine</li>
 <li>making a list of many thousands of rows, such as a package's list of every
@@ -8028,7 +8216,8 @@ that size, save with <kbd>C-x C-s</kbd> when you have made changes you want to k
 change to all of a large file is remembered in a compact way, but a long day
 of such changes adds up. As standard there is no limit. If memory runs
 short, <code>*undo-limit*</code> sets the most memory, in octets or words such as <code>&quot;512M&quot;</code>,
-that one buffer's history may hold.</p>
+that one buffer's history may hold. A buffer that follows a file rewritten all
+the time keeps only two of the texts read (chapter 10).</p>
 <h3 id="12-large-files-and-background-work--collecting-garbage"><span class="num">12.6.6</span> Collecting garbage</h3>
 <p>As it works, Tuatara makes short-lived data: the text of a message, the result
 of a search. When that data is no longer needed it is garbage, and from time
@@ -8183,7 +8372,7 @@ found where they are on the machine at hand:</p>
 <li><code>:temporary</code>, the temporary directories <code>/tmp/</code> and <code>/var/tmp/</code>, where
   browsers and mail programs put what they open.</li>
 </ul>
-<p>Two more kinds of file are untrusted wherever they are. The copies of outside
+<p>Three more kinds of file are untrusted wherever they are. The copies of outside
 files Tuatara keeps in its cache (those it hands to the desktop's programs,
 those read from other machines, those given to programs shut in, and what a
 package writes there, such as the messages of a mailbox) are untrusted. So is a
@@ -8191,20 +8380,38 @@ file marked as come from outside, or in a directory so marked. Firefox and
 Chromium give what they download the extended attribute <code>user.xdg.origin.url</code>,
 which stays with the file when you move it on the same drive. Tuatara gives it
 to what it makes from an untrusted file: what rimu copies, moves or hard-links
-out of your downloads, what it unpacks from an archive there, what it copies
+out of your downloads, what it unpacks from an archive there, an archive it
+packs of such a file or of a directory holding one at any depth, what it copies
 from another machine not on your list of trusted servers, a file saved out of
-such a PDF, what gpg decrypts or signs of such a file, and the directory a
-package's program shut in writes in. So an archive downloaded and unpacked into
+such a PDF, what gpg decrypts or signs of such a file, the copy that <kbd>C-x C-w</kbd>
+writes of a file opened safely when the copy is kept safe, whether you answered
+so or it is kept so without a question, and the directory a package's program
+shut in writes in. So an archive downloaded and unpacked into
 <code>~/Work/</code> stays untrusted, and so does a project made of it or holding it at its
 top: its git, language servers and builds run nothing until you trust it. The
 top is not looked through when it holds more than 2000 entries; such a project
 is not trusted until you say so. Where the drive keeps no extended attributes,
 and for a hard link to evidence or evidence moved out, on which nothing is ever
 written, Tuatara remembers such a file in the list <code>from-outside</code> in its state
-directory instead, every one kept until you take its line out. Tuatara reads the
-mark without changing the file's times. To trust such a file, take the mark away
-with <code>setfattr -x user.xdg.origin.url FILE</code> (or from the directory holding it),
-or copy it with a program other than Tuatara that leaves the mark behind.</p>
+directory instead, before the file has its name. A line stays until you take it
+out, also when the file is gone; Tuatara takes out only those it wrote for files
+it then did not make, and that of a file it replaces by one of your own. When a
+file of your own comes to such a name in another way, or in a directory that
+replaces one, it is untrusted until you take the line out. While another Tuatara
+is at the list, or the disk is slow to take it, a file is not given its name and
+you are told to try again. The line written for it is taken out as the next copy
+or renaming ends, if the file did not come by then. Tuatara reads the mark
+without changing the file's times. To trust such a file, take the mark away with
+<code>setfattr -x user.xdg.origin.url FILE</code> (or from the directory holding it), or
+copy it with a program other than Tuatara that leaves the mark behind.</p>
+<p>What you write from a file you chose to trust is your own, and gets no mark. So
+it is with a copy you answered <kbd>n</kbd> for, and after <code>M-x end-safe-visit</code>: the file
+<kbd>C-x C-w</kbd> writes, the code tangled from a note and the document it is exported
+to are then trusted, though the file they came from is still marked.</p>
+<p>The third kind is what a copy, a renaming of several files, a packing or an
+unpacking leaves under a hidden name (<code>.tuatara-copy-...</code>,
+<code>.tuatara-rename-...</code>, <code>.NAME....part</code>, <code>.unpacking...part</code>) when Tuatara or the
+system ends in the midst of it.</p>
 <p>Clone or download what others made into one of these directories, or add the
 directory you keep such things in:</p>
 <pre class="ex">(setf *untrusted-directories*
@@ -8816,14 +9023,18 @@ PDF sees the document's directory, the TeX installation and your own fonts, all
 read-only, and writes only in its own working directory; so do biber, bibtex and
 makeindex when they make the document's bibliography and index. A directory is
 shown where it really is, a link followed first, and some are never shown: your
-home directory, one that holds it, the places where programs outside the
-room keep the sockets they are reached through, with every directory in them,
-and <code>/run</code>, where the system's services keep theirs, but for <code>/run/media</code>,
-where drives are mounted. A network share or a telephone the desktop mounts
-under <code>/run/user/</code>, and the files of the document portal, are among those.
+home directory, one that holds it, the directories your private keys are in
+(<code>~/.ssh</code> and <code>~/.gnupg</code>), the places where programs outside the room keep the
+sockets they are reached through, with every directory in them, and <code>/run</code>,
+where the system's services keep theirs, but for <code>/run/media</code>, where drives are
+mounted. A network share or a telephone the desktop mounts under <code>/run/user/</code>,
+and the files of the document portal, are among those. The one exception is an
+archive you make of your keys, or unpack beside them.
 When a note's directory is left out so, TeX sees the note alone and its
-pictures named one by one, and a formatter runs from <code>/tmp</code>; the debug log, and
-a formatter's failure, say which directory was left out and why. For a formatter
+pictures named one by one, so that a file it reads with <code>\input</code> is not found;
+the echo area says which directory was left out and why, whether the PDF is made
+or not. A formatter then sees the file and the settings files of formatters
+alone (chapter 14). For a formatter
 that cannot work shut in, set <code>*format-in-sandbox*</code> to <code>nil</code>: formatters then
 run as any program does, and only for projects you trust.
 Language grammars run in it too, where a sandbox exists. Without a sandbox, the
@@ -9601,8 +9812,9 @@ called <code>*xref*</code>, and <kbd>RET</kbd> on one goes there. <kbd>M-,</kbd>
 (<code>xref-go-back</code>) takes you back to where you were, and pressing it again goes
 further back. <kbd>C-M-,</kbd> (<code>xref-go-forward</code>) goes forward again.</p>
 <p>In Lisp files this works with no setup, because the running Lisp knows its own
-definitions. For other languages it needs a language server, as the next section
-describes.</p>
+definitions. A long file is looked through in the background: the echo area says
+so, <kbd>C-g</kbd> stops it, and keys you type meanwhile are done after it. For other
+languages it needs a language server, as the next section describes.</p>
 <p>With a server, you can also ask more of the project:</p>
 <ul>
 <li><kbd>C-c r</kbd> (<code>lsp-find-references</code>) lists every place the name is used, in
@@ -9771,19 +9983,45 @@ colouring on for every file with <code>(setf *lsp-semantic-tokens* t)</code>.</p
 agreed, so that every file of a project looks alike and a change shows only
 what changed. <kbd>C-c f</kbd> (<code>format-buffer</code>) runs the language's formatter in the
 background. It is shut in the sandbox, which lets it read the project and change
-nothing else. It runs from the project's directory, so a settings file of the
-formatter's own is found. A file with no project around it, lying directly in
-your home directory, is formatted from its text alone: the home directory is
-never shown to it. If no formatter is installed the language server lays
-the code out, and if neither is there Tuatara indents each line by its own
-rules. The whole change is one step: <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes all of it
-back. <kbd>C-c F</kbd> (<code>format-region</code>) does the same for the selected lines.</p>
+nothing else. If no formatter is installed the language server lays the code
+out, and if neither is there Tuatara indents each line by its own rules. The
+whole change is one step: <kbd>u</kbd> (non-modal: <kbd>C-x u</kbd>) takes all of it back.
+<kbd>C-c F</kbd> (<code>format-region</code>) does the same for the selected lines.</p>
+<p>What a formatter sees follows one rule:</p>
+<ul>
+<li>A file in a project: the whole project, from its top directory, wherever that
+  is, so a settings file of the formatter's own is found. The top is the nearest
+  directory above the file with a file such as <code>Cargo.toml</code> or <code>pyproject.toml</code>
+  in it, or <code>.git</code>. That holds for a project in <code>~/.config</code> too, with any
+  password or token kept in its files.</li>
+<li>A file in no project: the directory it lies in, but not one hidden in your home
+  directory, such as <code>~/.ssh</code>, however a link leads there.</li>
+<li>Never your home directory, one that holds it, one your private keys are kept
+  in (<code>~/.ssh</code>, <code>~/.gnupg</code> and <code>$GNUPGHOME</code>), or one that holds such a
+  directory, as a project of your settings does when <code>~/.ssh</code> is a link into it.</li>
+</ul>
+<p>A file in no project whose directory is not shown is formatted from its text
+alone. Of a project that is not shown, the formatter sees the file itself and,
+in its directory and those above it up to the top of the project, the settings
+files formatters read, such as <code>.clang-format</code>, <code>.editorconfig</code> and
+<code>pyproject.toml</code>: each alone, and none that is a link. The echo area names a
+link left out so, once. When there is no such file the echo area says that the
+project's settings were not used, and why. Keep <code>$GNUPGHOME</code> outside a project,
+and the project is shown whole.</p>
+<p>A language server for a file lying directly in your home directory is given no
+directory to read or watch. It is started in an empty one, and asks before it
+changes a file you have not opened.</p>
 <p>To choose another formatter for a language, set <code>*language-formatters*</code> in the
 init file. <code>*format-on-save*</code> names the languages formatted before each save, or
 <code>t</code> for every language with a formatter installed. A formatter that takes longer
 than <code>*format-seconds*</code> is stopped and nothing changes. Save while <kbd>C-c f</kbd> is
 still at work and the file is saved once it is over, laid out or not; save it
-under another name meanwhile with <kbd>C-x C-w</kbd> and both files are written.
+under another name meanwhile with <kbd>C-x C-w</kbd> and both files are written. While a
+save waits so, the mode line shows <code>Save waits</code>. When you leave Tuatara and
+answer yes to saving the file, it waits for that too. Answer no, and the file is
+not written: <kbd>M-x recover-file</kbd> takes the changes back. When Tuatara is ended from
+outside, as at logout or with the terminal closed, the file is written as it
+stands, not laid out.
 <code>*format-in-sandbox*</code> turns off the sandbox for a formatter that cannot work
 shut in; a formatter run so is given the files of a trusted project only. A file
 larger than <code>*lsp-largest-document*</code> (8 MB), the most a language server is
@@ -9927,7 +10165,8 @@ $0
 <code>${1|a,b|}</code> offers a choice. <code>$0</code> is where the cursor ends up. A name with a
 dollar stands for a value: <code>$CURRENT_YEAR</code>, <code>$CURRENT_MONTH</code> and <code>$CURRENT_DATE</code>
 for today, <code>$TM_FILENAME</code> for the file, <code>$AUTHOR</code> for the name in
-<code>*user-full-name*</code>.</p>
+<code>*user-full-name*</code>. A name Tuatara does not know goes in as it is, without the
+dollar, unless the snippet gives a text for it: <code>${NAME:text}</code>.</p>
 <p>Type the key and press <kbd>TAB</kbd>, and the text goes in with the cursor in the first
 place. <kbd>TAB</kbd> moves on to the next place and <kbd>S-TAB</kbd> back to the one before.
 After the last place the cursor goes to <code>$0</code>. <kbd>C-c y</kbd> (<code>snippet-insert</code>), in
@@ -10281,7 +10520,7 @@ The setting <code>*backtrace-on-error*</code> makes that the standard.</p>
 <tr><td>none</td><td><kbd>C-x C-e</kbd></td><td><code>eval-last-expression</code></td><td>Evaluate the expression before point in the running editor and show its value in the echo area; with a prefix argument (C-u), insert the value after point.</td></tr>
 <tr><td>none</td><td><kbd>C-M-x</kbd></td><td><code>eval-top-level-form</code></td><td>Evaluate the top-level form around point (the one starting with an open bracket at the start of a line) in the running editor and show its value.</td></tr>
 <tr><td>none</td><td><kbd>M-x eval-region</kbd></td><td><code>eval-region</code></td><td>Evaluate the Lisp forms in the selection one after another, as a file's are (IN-PACKAGE carries on to the next), and show the last one's value.</td></tr>
-<tr><td>none</td><td><kbd>M-x eval-buffer</kbd></td><td><code>eval-buffer</code></td><td>Evaluate every Lisp form in the current buffer one after another, as a file's are, and show the last one's value; not a buffer of more than 32 MB.</td></tr>
+<tr><td>none</td><td><kbd>M-x eval-buffer</kbd></td><td><code>eval-buffer</code></td><td>Evaluate every Lisp form in the current buffer one after another, as a file's are, and show the last one's value; not a buffer larger than the editor rewrites at once (<code>*rewrite-threshold*</code>).</td></tr>
 <tr><td>none</td><td><kbd>C-j</kbd></td><td><code>eval-print-last-expression</code></td><td>Evaluate the expression before point in the running editor and put what it printed and its value on the lines after it.</td></tr>
 <tr><td>none</td><td><kbd>M-:</kbd></td><td><code>eval-expression</code></td><td>Read a Lisp expression in the minibuffer and evaluate it in the running editor, in the current buffer's package; show its value, or with a prefix argument (C-u) insert it at point.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-m</kbd>, <kbd>C-c RET</kbd></td><td><code>lisp-macroexpand</code></td><td>Show what the macro call at point expands to, once (MACROEXPAND-1), pretty-printed in <strong>Macro expansion</strong>: the call beginning at point when an opening bracket is there, else the one before point.</td></tr>
@@ -10996,6 +11235,23 @@ move down.</p>
 that has sub-items, and Org counts for you. It shows how many boxes are
 ticked out of how many there are, such as <code>[2/5]</code>, and keeps the count
 current as you tick. <code>[%]</code> shows a percentage instead.</p>
+<p>An item with boxes under it takes its own box from them: ticked when all of
+them are, empty when all are empty, and <code>[-]</code> in between, also when one of them
+is only half done. What a count takes in can be said with the property
+<code>COOKIE_DATA</code> in the heading's drawer, as in Org. <code>checkbox</code> counts the boxes
+under a heading that has <code>TODO</code> headings under it as well, <code>todo</code> counts only
+those headings and leaves the counts of its items alone, and <code>recursive</code> counts
+everything below, not only what stands right under it:</p>
+<pre class="ex">* The house [2/5]
+:PROPERTIES:
+:COOKIE_DATA: recursive
+:END:
+- [-] Kitchen [1/2]
+  - [X] Walls
+  - [ ] Floor
+- [X] Hall
+- [ ] Bath
+</pre>
 <p>When you tick a box, Tuatara notes the time in a small drawer under the item.
 That lets the agenda show later what you finished on which day. If you do not
 want these notes, set <code>*org-log-checkboxes*</code> to <code>nil</code>. It is <code>t</code> as standard.
@@ -12679,6 +12935,11 @@ worked out and compared with those on disk in the background, so a large note
 never holds up typing; the list comes up once that is done. This suits settings
 files well: the note says why each setting is there, and the file the program
 reads is made from it.</p>
+<p>In a note opened safely (chapter 13) neither command writes anything, and the
+message says so. The note itself says which files are written and what goes into
+them, and a note opened safely is one you do not trust to say that. <kbd>M-x
+end-safe-visit</kbd> opens it as usual, and then the commands list the files and ask,
+as they do in a note that is only read-only.</p>
 <p>A file name with directories in it, such as <code>:tangle ~/.config/foot/foot.ini</code>,
 needs the directories to exist. A block with <code>:mkdirp yes</code> makes them as it is
 written, and one with <code>:mkdirp no</code> never does. For a block that says nothing,
@@ -13810,7 +14071,12 @@ are; <code>*Messages*</code> lists each of them. Look through that list, and thr
 words of the template, before you pass it on.</p>
 <p>What the note of a LaTeX document does not have is said there too, with counts:
 its comments, the commands left out with their words, those that only set the
-look, and what stood in square brackets. A formula that holds what Org would
+look, what stood in square brackets, and what a table sets between its columns
+(<code>@{ : }</code>). A command or an environment not known
+here, such as <code>\ref</code> or <code>theorem</code>, leaves the words given to it in the note and
+is named there too, as what it writes itself, a number or a heading, is missing.
+Letters, accents and signs written as commands, <code>\ss{}</code>, <code>\k{a}</code> and
+<code>\textbackslash</code>, are the characters they stand for. A formula that holds what Org would
 read as a link, a macro, a date or other markup of its own is kept as words, and
 so is what <code>\verb</code> shows when it holds any, so that no link hides there. An
 address in a formula kept so or in <code>\verb</code> has an invisible space (a zero-width
@@ -15025,7 +15291,8 @@ git config --global mergetool.tuatara.trustExitCode true
 to resolve with the keys above (<kbd>C-c ^ n</kbd> to the next, <kbd>C-c ^ u</kbd> and <kbd>C-c ^ l</kbd>
 to keep a side). Save the file when you are done. Tuatara ends with 0 when the
 file is saved with no conflict left, and with 1 otherwise, which is what
-<code>trustExitCode</code> lets git rely on.</p>
+<code>trustExitCode</code> lets git rely on. A file larger than <code>*differences-limit*</code> is
+not looked through: Tuatara ends with 1 and says so in the terminal.</p>
 <h2 id="16-git--rebase-cherry-pick-revert-and-reset"><span class="num">16.10</span> Rebase, cherry-pick, revert and reset</h2>
 <p>These four change or reuse commits that already exist. You can work for a long
 time without them. They are here for the day you need one.</p>
@@ -16441,11 +16708,11 @@ space, or ends <code>:noexport:</code> is not a task or left out of an export.</
 <p>Words that a page does not show are there too. The title and description of a
 picture or a drawing stand as <code>[picture ...]</code> and <code>[a drawing: ...]</code>, words
 drawn as a shape, such as a watermark, as <code>[drawn words: ...]</code>, and the words of
-a cell that a merged cell covers in a spreadsheet as <code>[hidden: ...]</code>. Footnotes,
-endnotes and comments of a Word document that nothing in its text points to are
-listed under Notes nothing in the text refers to, and so is a second one with
-the number of another. A slide's speaker notes are read with everything else on
-their page.</p>
+a cell that a merged cell covers, in a spreadsheet or in a table, as
+<code>[hidden: ...]</code>. Footnotes, endnotes and comments of a Word document that
+nothing in its text points to are listed under Notes nothing in the text refers
+to, and so is a second one with the number of another. A slide's speaker notes
+are read with everything else on their page.</p>
 <p>What a Word document says only when asked stands where it belongs, in brackets.
 The tip of a link is <code>[tip: ...]</code>. A field of a form is <code>[form field: ...]</code> with
 its name, its help, its choices, whether its box is checked and the macros it
@@ -17346,7 +17613,9 @@ reads what you type in a terminal.</p>
 <li><code>tuatara --client --gui</code> shows the daemon in a window of its own instead of
   in the terminal. The client draws that window itself, with the graphics card
   as <code>*gui-renderer*</code> says, just as plain <code>tuatara --gui</code> does. <kbd>M-x
-  self-check</kbd> in it measures each way of drawing on the client's machine.</li>
+  self-check</kbd> in it measures each way of drawing. A client of a daemon on
+  another machine measures none, since each measuring opens a window on your
+  desktop.</li>
 <li><code>tuatara --stop</code> stops the daemon. It asks nothing; it writes the changes
   you have not saved as auto-saved copies first, as described under
   &quot;Stopping the daemon&quot; below. It ends by saying <code>tuatara: The daemon NAME
@@ -17370,7 +17639,9 @@ explains the safe visit.</p>
 buffers of its own. When you close a client, its buffers stay in the daemon.
 Another client can take them up. A client started while the daemon is still
 starting waits for it and says so. One that is greeted while the daemon stops
-is told <code>The daemon is stopping</code>.</p>
+is told <code>The daemon is stopping</code>. One that a busy daemon gives no window within
+a minute is let go: it says so and ends with exit code 1, and nothing it asked
+for is opened. Start it again once the daemon is free.</p>
 <h3 id="19-the-daemon-and-other-machines--names-for-several-daemons"><span class="num">19.1.2</span> Names for several daemons</h3>
 <p>You can run more than one daemon. Give each a name, made of letters, digits,
 <code>-</code> and <code>_</code>, at most forty characters long. A daemon with no name is called
@@ -17451,12 +17722,28 @@ setting <code>*daemon-indicator*</code> is the letter, and <code>nil</code> take
 belong to nobody, such as <code>*Messages*</code>. <kbd>C-x C-b</kbd> shows the list of chapter 8
 with a section for each client in place of the sections for projects, so you
 can see what each screen has open.</p>
-<p>A buffer you open or make in a client is that client's. The buffers the daemon
-had before its first client came, such as its <code>*lisp-scratch*</code> and
-<code>*org-scratch*</code>, are every client's and stay so. You can show them in any
-client, and they stay in the group <code>Every client's</code>. Each client starts on a
-scratch buffer of its own instead, numbered when the name is taken
-(<code>*lisp-scratch*&lt;2&gt;</code>), and <kbd>M-x org-scratch</kbd> in a client shows its own
+<p>A buffer you open or make in a client is that client's. So is one a command
+makes for you, such as a report that comes when work in the background is done,
+in whichever window it shows, or in none. A buffer of another client's that you
+show in yours is then both's, but one you only pass over, in a list with a
+preview beside it or while choosing with <kbd>C-x b</kbd>, stays whose it was. When a
+client closes before its work is done, what the work makes goes to that
+client's group, and to whoever takes the group up. It opens in no other
+client's window. Text it decrypts is closed at once.</p>
+<p>A question such work has left to ask is never asked in another client. Once
+somebody has taken the group up, it is asked there. Until then it is given up at
+once, as <kbd>C-g</kbd> would do, so nothing is written over, signed or extracted that
+you did not agree to. A line in the client worked in says so, and <code>*Messages*</code>
+keeps it. The ended group has it too, in <code>*Not done for client 1*</code>, with what
+was left undone. The question itself is left out of the line when a password was
+being asked for. A block you decrypt in place (<kbd>M-x gpg-decrypt-region</kbd>) stays
+encrypted when the client closes before gpg is done, and your other changes to
+the buffer stay as they are.</p>
+<p>The buffers the daemon had before its first client came, such as its
+<code>*lisp-scratch*</code> and <code>*org-scratch*</code>, are every client's and stay so. You can
+show them in any client, and they stay in the group <code>Every client's</code>. Each
+client starts on a scratch buffer of its own instead, numbered when the name is
+taken (<code>*lisp-scratch*&lt;2&gt;</code>), and <kbd>M-x org-scratch</kbd> in a client shows its own
 <code>*org-scratch*</code>, made for it the first time.</p>
 <p>Figure 19.1 shows the list in a client that was started at two o'clock, with
 one client that has already ended. The client has files of two projects open,
@@ -17527,6 +17814,10 @@ who opened them. One with changes not saved is asked about first:
 <kbd>s</kbd> saves it, <kbd>l</kbd> closes it without saving, <kbd>C-g</kbd> keeps the client. When the
 save is refused, the client stays; when it goes on in the background, the
 client closes once it is done.</p>
+<p>What Tuatara says to every client, in <code>*Messages*</code>, in the debug log and in the
+words of <code>tuatara --stop</code>, counts encrypted files where it tells of several, as
+in &quot;notes.txt and 2 encrypted files&quot;, and does not name them. A message about
+one file at a time, such as <code>Saving diary.gpg</code>, does name it.</p>
 <h3 id="19-the-daemon-and-other-machines--commands-and-settings-for-clients"><span class="num">19.2.2</span> Commands and settings for clients</h3>
 <div class="tablewrap"><table>
 <thead>
@@ -17587,21 +17878,30 @@ changes not saved as auto-saved copies, as the auto-save setting of chapter 8
 allows, and then stops the daemon. When some change has no copy, as in a new
 buffer, an encrypted file or a file opened safely, or because a copy could not
 be written, the daemon goes on. The terminal says which buffers hold such
-changes. Stop the daemon from a client with <kbd>C-x C-d</kbd> then.
-When the system itself asks the daemon to end, as at logout, there is also no
-one to ask. It writes its auto-saved copies first, then waits for saves already
-begun, up to thirty seconds for both, or a little longer when the copies are
-slow to write.</p>
+changes. Stop the daemon from a client with <kbd>C-x C-d</kbd> then. When the system
+itself asks the daemon to end, as at logout, there is also no one to ask. It
+writes its auto-saved copies first, then waits for the saves you asked for, one
+that still waits for its text to be laid out made with the text as it stands,
+and for files on their way to other machines, up to 22 seconds in all. A save
+that would ask something is not made.</p>
 <p>A command still waiting for something, such as a look for evidence (chapter 13),
 is given up in both cases: what it was to write is not written.</p>
-<p>A daemon told to stop always ends. If the system asked it and it is too busy to
-hear that, the auto-saved copies are written without waiting for it, as chapter
-8 tells. If it has not ended in 60 seconds, the daemon is ended all the same, so
-that a new daemon of that name can start. Before it goes, it writes in its log
-(<code>~/.cache/tuatara/daemon-NAME.log</code>) which threads were running and the calls
-its editor was waiting in. The log names functions only, never what they were
-given. Read it when a daemon seems to have stopped late. What Tuatara writes
-there begins with the time, as in <code>*Messages*</code>.</p>
+<p>A daemon can be too busy to answer <code>tuatara --stop</code>. After a minute the terminal
+then says that the daemon still runs and stops once it is free, and the exit
+code is 1. The stop stands from the moment the daemon has it, also when you
+close that terminal before, and is done with the same care for changes not
+saved. When some change has no copy by then, the daemon goes on and the stop is
+dropped. The client you used last and <code>*Messages*</code> say which buffers hold such
+changes. Ask again with <code>tuatara --stop</code>, or press <kbd>C-x C-d</kbd> in a client.</p>
+<p>A daemon that has begun to stop always ends, and so does one the system asked to
+end. If the system asked it and it is too busy to hear that, the auto-saved
+copies are written without waiting for it, as chapter 8 tells. Within 40 seconds
+the daemon is ended all the same, so that a new daemon of that name can start.
+Before it goes, it writes in its log (<code>~/.cache/tuatara/daemon-NAME.log</code>) what
+was not done, which threads were running and the calls its editor was waiting
+in. The log names functions only, never what they were given. Read it when a
+daemon seems to have stopped late. What Tuatara writes there begins with the
+time, as in <code>*Messages*</code>.</p>
 <h2 id="19-the-daemon-and-other-machines--sessions-for-each-client"><span class="num">19.4</span> Sessions for each client</h2>
 <p>The session setting <code>*keep-session*</code> of chapter 8 works for a daemon too. The
 daemon keeps one session file for each daemon name, written client by client, so
@@ -17885,6 +18185,11 @@ are written, each once; one given twice, or with no value after it, is refused.
 (<code>:commands</code>, <code>:modes</code>, <code>:init</code> and <code>:config</code> take several values, and may be
 repeated.) Tuatara reads the init file when it starts, fetches the package
 the first time, and asks you about it (see &quot;The first load&quot; below).</p>
+<p>The packages under <code>github.com/Tuatara-Editor</code>, such as the one above, are
+signed with a key. On a machine whose GnuPG keyring lacks that key, Tuatara
+offers to import it the first time, and you answer <kbd>y</kbd>. If you would rather
+fetch the key and import it yourself, do that before you add the line: &quot;The
+key that signs the Tuatara-Editor packages&quot; below has the steps.</p>
 <p>If you use a source for several packages, give it a short name once with
 <code>package-source</code>, and use that name after <code>:source</code>:</p>
 <pre class="ex"><code class="language-lisp">(package-source &quot;mine&quot; &quot;~/Projects/my-packages/&quot;)
@@ -17938,6 +18243,12 @@ loaded:</p>
               :config
               (setf *garamond-mode-line* nil))
 </code></pre>
+<p>Put nothing around <code>load-package</code> that is to run only if the package loaded, as
+in <code>(when (load-package ...) (setf ...))</code>. A package that is fetched, asked
+about or loaded later has not loaded yet when that line is read, and the <code>setf</code>
+is then not made, now or later: <code>:config</code> is the place for it. Tuatara counts
+evidence directories set so as not known (chapter 21), and those too that such a
+form sets beside the <code>load-package</code>. Set those in a line of their own.</p>
 <p><code>:defer</code>, <code>:after</code>, <code>:commands</code> and <code>:modes</code> are for starting quickly. A
 package you use once a week does not have to be ready at the first frame. With
 <code>:commands</code> or <code>:modes</code> it waits until you ask for it. Even then you do not
@@ -17987,11 +18298,14 @@ ones.</p>
 </figure>
 <p>The columns are the mark, the name, the version (<code>directory</code> for a directory of
 your disk), the first letters of the commit, what became of the package this
-session, the key that signs its source's versions, and the source. The column
+session, the key that signs its source's versions, and the source. <code>Signed by</code>
 shows the key and not a name, as the owner of a key gives it any name. The
 state is one of <code>loaded</code>, <code>restart</code>, <code>fetching</code>, <code>failed</code>, <code>refused</code>,
-<code>declined</code>, <code>kept</code>, <code>unloaded</code>, <code>removed</code> and <code>not fetched</code>. A package that is
-not loaded is drawn in the faint colour, as in the figure. <code>restart</code> means the
+<code>no key</code>, <code>declined</code>, <code>kept</code>, <code>unloaded</code>, <code>removed</code> and <code>not fetched</code>. A package
+that is not loaded is drawn in the faint colour, as in the figure. <code>no key</code>
+means your keyring lacks the key that signed the package: what to do shows
+beside the list, where the README would be, and <kbd>f</kbd> fetches the package again
+once you have done it. <code>restart</code> means the
 package runs, and a newer version is fetched that loads when you next start
 Tuatara (see Updating). <code>declined</code> means you said no at the question. <code>refused</code>
 means its code uses a name this Tuatara does not have, because the package is
@@ -18041,11 +18355,12 @@ init file, when you do not want to restart Tuatara.</p>
    <code>(load-package &quot;themes&quot; :source &quot;https://github.com/Tuatara-Editor/tuatara-themes&quot;)</code></li>
 <li>Press <kbd>C-g</kbd> and then <kbd>C-x C-s</kbd> to save.</li>
 <li>Run <kbd>M-x package-scan</kbd>. <code>*Packages*</code> opens with a line for <code>themes</code>. In a
-   moment the question appears. Press <kbd>v</kbd> to look at the source, then <kbd>q</kbd> to
-   come back, and answer <kbd>y</kbd>. If the line says <code>failed</code> and the echo row says
-   the package is refused because of a signer, your keyring lacks the key
-   that signed it. Import it as described under &quot;Signatures and trust&quot;, run
-   <kbd>M-x package-update</kbd> and try again.</li>
+   moment Tuatara may ask whether to import the key that signs the
+   Tuatara-Editor packages, when your keyring lacks it. Compare the
+   fingerprint and answer <kbd>y</kbd>. If you answer <kbd>n</kbd>, the line says <code>no key</code>, and
+   <kbd>f</kbd> on it asks again. Then the question about the package appears. Press
+   <kbd>v</kbd> to look at the source, then <kbd>q</kbd> to come back, run
+   <kbd>M-x package-update</kbd> and answer <kbd>y</kbd>.</li>
 <li>The echo row says the package is compiled and loaded. The line in the list
    now says <code>loaded</code>.</li>
 <li>Run <kbd>M-x load-theme</kbd>. The list now includes fifteen more themes. Choose
@@ -18185,37 +18500,73 @@ anew, as the first time
 project. Then you decide, as at the first time. <kbd>M-x package-trust-again</kbd>
 asks which package, forgets who signed its source, and fetches it again. The
 question names the new signer, and your <kbd>y</kbd> makes it the one remembered. Think
-before you press it. If you do not know why the key changed, ask the author.</p>
+before you press it. If you do not know why the key changed, ask the author.
+A version loaded already goes on running, and you are asked about it when it
+loads next. But if you have let an unsigned version from that source load since,
+a version you let load before may load without a question, and its signer is then
+the one remembered.</p>
 <p>A version signed with a GPG key your keyring lacks is refused, and Tuatara
-remembers the key's fingerprint. Import the key with <kbd>M-x gpg-keys-import</kbd> and
-run <kbd>M-x package-update</kbd>. Versions signed by that key, or by the key it
-belongs to, are then taken.</p>
+remembers the key's fingerprint. The echo area says so in a line, and
+<code>*Messages*</code> (<kbd>C-h e</kbd>) and the package manager say what to do, each command on a
+line of its own to copy. The file with the key comes from the package's author.
+Compare its fingerprint, import it with <kbd>M-x gpg-keys-import</kbd> and run
+<kbd>M-x package-update</kbd>. Versions signed by that key, or by the key it
+belongs to, are then taken. <kbd>M-x package-trust-again</kbd> looks in your keyring
+again. When the key is there by now, it fetches the package and forgets nothing
+about the source; if the package is refused still, for another signer, give the
+command once more. When the key is not there, it says so and fetches nothing: it
+is the key that is missing, not the trust.</p>
+<p>When the versions you had from a source were signed by one key, and the next by
+another that your keyring lacks, the refusal says that the signer changed, as
+above, and no steps follow for importing the new key. The same goes for a key
+that is not among the signers you named (below).</p>
+<p>A newest version that needs a later Tuatara is passed over for an older one that
+fits, but only when its signature holds. If the key is missing, that is
+said first, with what to do about it.</p>
 <h3 id="20-packages--the-key-that-signs-the-tuatara-editor-packages"><span class="num">20.5.1</span> The key that signs the Tuatara-Editor packages</h3>
-<p>The packages of the Tuatara-Editor organisation are signed with one GPG key,
-published with the author's GitHub account at
-<code>https://github.com/YardQuit.gpg</code>. Fetch it, look at it, and import it into
-your keyring on the machine Tuatara runs on. The first line below downloads
-the key and saves it as <code>yardquit.asc</code> in your home directory, so its path is
-<code>~/yardquit.asc</code>; the other two read that file:</p>
+<p>The packages of the Tuatara-Editor organisation are signed with one GPG key.
+Tuatara carries a copy of the public key. When it refuses a package from
+<code>https://github.com/Tuatara-Editor/</code> because your keyring lacks that key, it
+asks, once for all the packages refused:</p>
+<pre class="ex">Import the key that signs the Tuatara-Editor packages? (y or n)
+</pre>
+<p>Below the question are the key's fingerprint and the address it is published at,
+so that you can compare the two. <kbd>y</kbd> adds the key to your own GnuPG keyring, the
+one <code>gpg</code> uses on the machine Tuatara runs on, and fetches the packages again.
+Nothing is downloaded for the key. Then each package is asked about as at any
+first load. <kbd>n</kbd> changes nothing, and <kbd>M-x package-update</kbd>, <kbd>f</kbd> in the package
+manager and <kbd>M-x package-trust-again</kbd> ask again. While a file opened safely is
+before you, nothing is asked, only told, unless you gave one of those commands
+there.</p>
+<p>Git may be set to check signatures with another <code>gpg</code> than Tuatara runs, by its
+setting <code>gpg.program</code>, and that one may use another keyring. Tuatara then says
+that your keyring holds the key but git does not find it, and does not ask
+again. <kbd>git config --show-origin gpg.program</kbd> shows the setting.</p>
+<p>Having the key lets git check who signed a version. It does not make you trust
+anyone: a package signed by another key is refused or asked about just as
+before. <kbd>M-x gpg-keys-manager</kbd> lists the key and can delete it.</p>
+<p>If a package from that address is signed by a different key, Tuatara says that
+it is not the key of these packages. Do not import that one.</p>
+<p>To import the key by hand, fetch it from <code>https://github.com/YardQuit.gpg</code>,
+where the author's GitHub account publishes it. The first line below saves it as
+<code>yardquit.asc</code> in your home directory, and the second shows what is in it:</p>
 <pre class="ex"><code class="language-sh">curl -fsS https://github.com/YardQuit.gpg -o ~/yardquit.asc
 gpg --show-keys ~/yardquit.asc
-gpg --import ~/yardquit.asc
 </code></pre>
-<p>Before the import, the fingerprint <code>gpg --show-keys</code> prints must be</p>
-<pre class="ex">9938 B239 826B 8623 8AF8 FCD8 174D 492D DF3F 6B9D
+<p>The fingerprint <code>gpg --show-keys</code> prints must be</p>
+<pre class="ex">9938B239826B86238AF8FCD8174D492DDF3F6B9D
 </pre>
 <p>If it is not, stop: the file is not the author's key. Then run
-<kbd>M-x package-update</kbd> in Tuatara, and the packages it refused for want of the
-key are taken.</p>
-<p>You can import the key from inside Tuatara instead of with the last line:
-run <kbd>M-x gpg-keys-import</kbd> and type the path of the file the first line saved,
-<code>~/yardquit.asc</code>, or choose it among the files of your home directory. It does
-the same as <code>gpg --import</code>. Look at the fingerprint first all the same.</p>
+<kbd>M-x gpg-keys-import</kbd> and type the path <code>~/yardquit.asc</code>, or run
+<code>gpg --import ~/yardquit.asc</code>, which does the same. <kbd>M-x package-update</kbd> then
+takes the packages that were refused.</p>
 <p>A version whose signature has expired, or that was made by a key that has
 expired, is refused too, and the refusal says which. A key's owner sets when
 it expires, so a lapsed key no longer vouches for new versions. The author
-renews the key, or signs the version again, and you run <kbd>M-x package-update</kbd>.
-Naming the key in <code>:signers</code> (below) does not change this.</p>
+renews the key, and you import it anew, or the author signs the version again.
+Then you run <kbd>M-x package-update</kbd>. Naming the key in <code>:signers</code> (below) does not
+change this. The copy of the key Tuatara carries can expire too. Tuatara then
+says so instead of asking, and the address above has the newest.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -18327,7 +18678,8 @@ name in the meantime stays. Only Tuatara's own packages directory is searched. A
 directory of your own disk named as a source is never touched. If your init file
 was not read when Tuatara started, or not to its end, or a line of it failed,
 the command does nothing until that is mended and Tuatara started again, since
-a package named there would look unused.</p>
+a package named there would look unused. When all that failed was a package that
+did not load, it is enough that the package loads.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -18660,6 +19012,39 @@ publish it, is in
 own on your disk, name it with <code>package-source</code> and load it as the lines near
 the start of this chapter show. Tuatara compiles it and asks about it like any
 other.</p>
+<p>A setting that holds a password, a token or a key is declared with <code>:secret t</code>:</p>
+<pre class="ex"><code class="language-lisp">(define-package-setting *mypackage-token* nil
+  &quot;The token the service asks for.&quot;
+  :values (or (member nil) string)
+  :secret t)
+</code></pre>
+<p><kbd>C-h v</kbd>, completion and every message about the setting then say only <code>(secret,
+set)</code> or <code>(secret, not set)</code>, where <code>nil</code> is not set, and a text of eight
+characters or more that it holds is left out of the debug log, of what an error
+says and of every message, those the package says itself among them, in the echo
+area, <code>*Messages*</code>, <code>*Jobs*</code> and the notifications. <code>(secret)</code> stands in its
+place. Of a secret of several lines, such as a private key, each line is looked
+for by itself too, so do not mark a text that has ordinary words on lines of
+their own. For a variable that is no setting, call <code>mark-secret</code> after its
+definition: <code>(mark-secret '*session-key*)</code>. You can write that line in your init
+file too, before the value is set, for a package that has not marked its own.</p>
+<p>Keep the secret as a text or a list of texts, because only those are looked for.
+These still show it:</p>
+<ul>
+<li>What is written in a buffer or a file: the value of Lisp you evaluate and have
+  put in the text, and whatever the package itself writes there.</li>
+<li>What a program the package starts writes in a log of its own.</li>
+<li>A secret, or a line of one, shorter than eight characters, or one kept as a
+  number, a symbol, a file name, octets, or a text in a vector or a table.</li>
+<li>The secret in another form: encoded for an address or as base64, in other
+  capitals, or cut short by the package before it is said.
+  <code>(shorten-told text 60)</code> leaves the secret out and then cuts, for a text given
+  whole.</li>
+<li>A value the variable had before the present one, or one bound with <code>let</code> when
+  another thread reports the error.</li>
+<li>A value set before the variable is marked, until it is, and the lines of the
+  init file that a report of a failure there quotes.</li>
+</ul>
 <p>Work in a package that holds memory in proportion to what it reads, such as a
 table of every line of a file, asks <code>heap-budget</code> first. Called with no
 argument it gives the octets the work may use now, a quarter of the memory
@@ -18673,13 +19058,15 @@ photograph's EXIF uses <code>exif-tags</code>, which reads it within the bounds 
 often wanted. A question a package asks before acting on entries of its list
 takes the two values of <code>list-question</code>: the short question, and the counts and
 places to show beside it; <code>names-shown</code> gives the first names of a long list and
-how many more, for those details. A question of one key from a set is
-<code>read-key-choice</code>; it takes other keys that answer as one of them, and can take
-a capital letter as its small one. A package that writes into a file's buffer
-and saves it asks <code>buffer-modified-p</code> first, and leaves unsaved changes of yours
-unsaved. It saves with <code>save-buffer-with-care</code>, and passes <code>:wait 0</code> when it
-saves as it works, so that you are not kept waiting while the file is
-written.</p>
+how many more, for those details. Details given to a question as a list are
+lines, each shown on one line whatever the name in it holds; a string is taken
+as it is, so a name in one goes through <code>escape-controls</code> first. A question of
+one key from a set is <code>read-key-choice</code>; it takes other keys that answer as one
+of them, and can take a capital letter as its small one. A package that writes
+into a file's buffer and saves it asks <code>buffer-modified-p</code> first, and leaves
+unsaved changes of yours unsaved. It saves with <code>save-buffer-with-care</code>, and
+passes <code>:wait 0</code> when it saves as it works, so that you are not kept waiting
+while the file is written.</p>
 <p>A package's work that grows with what it reads stays off the editor. A list
 made from a program's output, or a file, is drawn with <code>render-pieces</code> given
 <code>:aside t</code>: its text is made in the background and put in place in one step.
@@ -18780,7 +19167,10 @@ five seconds. A bracket that is never closed ends the reading at the line it
 is on. The mode line then says <code>Init file not read</code>, <code>Init file not read to its
 end</code> or <code>Init file: a line failed</code> in every buffer, until you have mended the
 file and started Tuatara again. What fails in a <code>load-package</code>'s <code>:init</code> or
-<code>:config</code> counts too, and so does a package that could not be loaded.
+<code>:config</code> counts too, and so does a package that could not be loaded. That one
+counts no more once the package has loaded after all, say because you let
+Tuatara import the key it lacked: with nothing else wrong, the words leave the
+mode line at once, and <code>*Init file*</code> says that it is mended.
 <code>*Messages*</code> (<kbd>C-h e</kbd>) has the whole message, and <kbd>M-x self-check</kbd> says it on
 the line <code>Init file</code>.</p>
 <p>Whenever something went wrong, Tuatara also starts with the buffer <code>*Init
@@ -19258,13 +19648,18 @@ put it in the init file:</p>
 </code></pre>
 <p>In a window of its own, Tuatara follows the desktop. If the desktop turns
 dark in the evening, Tuatara switches to its dark theme, and back again in
-the morning. GTK tells it the desktop's style from GTK 4.20, as the AppImage
-and the packages of newer systems have it; with an older GTK, the theme stays
-the one it started with. A theme named in the
-init file stays too. <code>*follow-desktop-style*</code> set to <code>nil</code> stops that and
-keeps one theme. <kbd>M-x toggle-light-dark-theme</kbd> switches between the dark and the
-light theme by hand. <code>*light-theme*</code> and <code>*dark-theme*</code> say which two themes it,
-and the desktop, switch between.</p>
+the morning. It asks GTK for the desktop's style, which GTK knows from
+version 4.20 on, through the desktop portal (<kbd>xdg-desktop-portal</kbd>). Where
+GTK cannot tell, with an older GTK or no portal answering, Tuatara reads the
+desktop's own setting, <code>color-scheme</code> of <code>org.gnome.desktop.interface</code>, and
+follows that as it changes. With neither, the theme stays as it is; so it
+does while the setting says <code>default</code>. <kbd>M-x self-check</kbd> says on its <code>Style</code>
+line which of these holds, and why when the style is not known.
+A theme named in the init file stays too. <code>*follow-desktop-style*</code> set to
+<code>nil</code> stops the following and keeps one theme.
+<kbd>M-x toggle-light-dark-theme</kbd> switches between the dark and the light theme
+by hand. <code>*light-theme*</code> and <code>*dark-theme*</code> say which two themes it, and the
+desktop, switch between.</p>
 <pre class="ex"><code class="language-lisp">(setf *light-theme* 'plain)
 (setf *dark-theme* 'terminal)
 </code></pre>
@@ -19421,8 +19816,8 @@ turning the mouse wheel does the same. The size is for this session. When
 you want a size for good, change the font in the init file.</p>
 <p><kbd>M-x font-list</kbd> shows every font installed on the computer, the ones whose
 letters are all the same width first, each with a sample written in it. Move
-to a line and press <kbd>RET</kbd> to see the window in that font now. Press <kbd>w</kbd> to
-copy the line that chooses it for good. Then paste it into your init file
+to a line and press <kbd>RET</kbd> to see the window in that font now. Press <kbd>C-c w</kbd>
+to copy the line that chooses it for good. Then paste it into your init file
 with <kbd>C-y</kbd>. With many fonts installed, listing them takes a moment. The echo
 area says so and you can press <kbd>C-g</kbd> to stop waiting.</p>
 <pre class="ex"><code class="language-lisp">(setf *gui-font* &quot;Adwaita Mono 14&quot;)
@@ -19440,7 +19835,7 @@ title bar. Press either again to go back.</p>
    Press <kbd>+</kbd> twice more, then <kbd>0</kbd> to go back to the standard size.</li>
 <li>Press <kbd>M-x</kbd>, type <code>font-list</code> and press <kbd>RET</kbd>. Move to a line of a font
    you like with <kbd>j</kbd> and <kbd>k</kbd> and press <kbd>RET</kbd>. The window changes at once.</li>
-<li>Press <kbd>w</kbd>. The echo area says the line is copied.</li>
+<li>Press <kbd>C-c w</kbd>. The echo area says the line is copied.</li>
 <li>Open the init file, press <kbd>g e</kbd> (non-modal: <kbd>M-&gt;</kbd>), <kbd>o</kbd>, and paste with
    <kbd>C-y</kbd>. Change the size in the quotes to 14. Press <kbd>C-g</kbd>, <kbd>C-x C-e</kbd>, then
    <kbd>C-x C-s</kbd>.</li>
@@ -19453,8 +19848,8 @@ title bar. Press either again to go back.</p>
 </thead>
 <tbody>
 <tr><td>none</td><td><kbd>M-x font-list</kbd></td><td><code>font-list</code></td><td>List every font installed in <strong>Fonts</strong>, the fixed-width ones first: each family with its variants, the line of the init file that chooses each, and a sample written in it.</td></tr>
-<tr><td>none</td><td><kbd>RET</kbd></td><td><code>font-list-use</code></td><td>Show the window in the font on the current line of the list of fonts, for this session; w copies the line that chooses it for good.</td></tr>
-<tr><td>none</td><td><kbd>w</kbd>, <kbd>C-c w</kbd></td><td><code>font-list-copy</code></td><td>Copy the init-file line that chooses the font on the current line, to put in the init file (C-x C-f ~/.config/tuatara/init.lisp).</td></tr>
+<tr><td>none</td><td><kbd>RET</kbd></td><td><code>font-list-use</code></td><td>Show the window in the font on the current line of the list of fonts, for this session; C-c w copies the line that chooses it for good.</td></tr>
+<tr><td>none</td><td><kbd>C-c w</kbd></td><td><code>font-list-copy</code></td><td>Copy the init-file line that chooses the font on the current line, to put in the init file (C-x C-f ~/.config/tuatara/init.lisp).</td></tr>
 <tr><td>none</td><td><kbd>M-x set-frame-font</kbd></td><td><code>set-frame-font</code></td><td>Choose the window's font among the fixed-width fonts installed: a family, with any style and size typed after it (DejaVu Sans Mono Bold 12); without a size, the size in use stays, and so does any scaling by C-x C-+.</td></tr>
 <tr><td>none</td><td><kbd>C-x C-+</kbd>, <kbd>C-x C--</kbd>, <kbd>C-x C-0</kbd></td><td><code>text-scale-adjust</code></td><td>Make the window's font larger or smaller, by the last key of the keys that ran it: - a step smaller, 0 the size it started with, any other (+, =) a step larger, 1.2 times; with a prefix argument, that many steps.</td></tr>
 <tr><td>none</td><td><kbd>C-&lt;wheel-up&gt;</kbd>, <kbd>C-&lt;wheel-down&gt;</kbd></td><td><code>mouse-wheel-text-scale</code></td><td>Make the window's font a step larger as the mouse wheel turns up with Ctrl held (C-&lt;wheel-up&gt;), a step smaller as it turns down.</td></tr>
@@ -20680,7 +21075,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x end-safe-visit</kbd></td><td><code>end-safe-visit</code></td><td>Open the file of this buffer, opened safely, as usual from now on, where it is.</td></tr>
 <tr><td>none</td><td><kbd>C-x ^</kbd></td><td><code>enlarge-window</code></td><td>Make the selected window a row taller, or the prefix argument's rows; they come from the windows below it, then above.</td></tr>
 <tr><td>none</td><td><kbd>C-x }</kbd></td><td><code>enlarge-window-horizontally</code></td><td>Make the selected window a column wider, or the prefix argument's columns; they come from the windows to its right, then its left.</td></tr>
-<tr><td>none</td><td><kbd>M-x eval-buffer</kbd></td><td><code>eval-buffer</code></td><td>Evaluate every Lisp form in the current buffer one after another, as a file's are, and show the last one's value; not a buffer of more than 32 MB.</td></tr>
+<tr><td>none</td><td><kbd>M-x eval-buffer</kbd></td><td><code>eval-buffer</code></td><td>Evaluate every Lisp form in the current buffer one after another, as a file's are, and show the last one's value; not a buffer larger than the editor rewrites at once (<code>*rewrite-threshold*</code>).</td></tr>
 <tr><td>none</td><td><kbd>M-:</kbd></td><td><code>eval-expression</code></td><td>Read a Lisp expression in the minibuffer and evaluate it in the running editor, in the current buffer's package; show its value, or with a prefix argument (C-u) insert it at point.</td></tr>
 <tr><td>none</td><td><kbd>C-x C-e</kbd></td><td><code>eval-last-expression</code></td><td>Evaluate the expression before point in the running editor and show its value in the echo area; with a prefix argument (C-u), insert the value after point.</td></tr>
 <tr><td>none</td><td><kbd>C-j</kbd></td><td><code>eval-print-last-expression</code></td><td>Evaluate the expression before point in the running editor and put what it printed and its value on the lines after it.</td></tr>
@@ -20708,8 +21103,8 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x flush-lines</kbd></td><td><code>flush-lines</code></td><td>Delete the lines the selection touches in which a regular expression, asked for in the minibuffer, finds a match.</td></tr>
 <tr><td>none</td><td><kbd>M-x follow-file</kbd></td><td><code>follow-file</code></td><td>Keep the current buffer up with its file on disk, or stop.</td></tr>
 <tr><td>none</td><td><kbd>M-x font-list</kbd></td><td><code>font-list</code></td><td>List every font installed in <strong>Fonts</strong>, the fixed-width ones first: each family with its variants, the line of the init file that chooses each, and a sample written in it.</td></tr>
-<tr><td>none</td><td><kbd>w</kbd>, <kbd>C-c w</kbd></td><td><code>font-list-copy</code></td><td>Copy the init-file line that chooses the font on the current line, to put in the init file (C-x C-f ~/.config/tuatara/init.lisp).</td></tr>
-<tr><td>none</td><td><kbd>RET</kbd></td><td><code>font-list-use</code></td><td>Show the window in the font on the current line of the list of fonts, for this session; w copies the line that chooses it for good.</td></tr>
+<tr><td>none</td><td><kbd>C-c w</kbd></td><td><code>font-list-copy</code></td><td>Copy the init-file line that chooses the font on the current line, to put in the init file (C-x C-f ~/.config/tuatara/init.lisp).</td></tr>
+<tr><td>none</td><td><kbd>RET</kbd></td><td><code>font-list-use</code></td><td>Show the window in the font on the current line of the list of fonts, for this session; C-c w copies the line that chooses it for good.</td></tr>
 <tr><td>none</td><td><kbd>M-x forget-core-all</kbd></td><td><code>forget-core-all</code></td><td>Forget all that M-x forget-core-state, M-x forget-core-trust, M-x forget-core-recent, M-x forget-core-autosave, M-x forget-core-bookmarks and M-x forget-core-cache forget, bookmarks and auto-saved changes too, after one question that shows it all.</td></tr>
 <tr><td>none</td><td><kbd>M-x forget-core-autosave</kbd></td><td><code>forget-core-autosave</code></td><td>Delete the auto-saved copies of changes not saved (M-x auto-saves-manager), after asking.</td></tr>
 <tr><td>none</td><td><kbd>M-x forget-core-bookmarks</kbd></td><td><code>forget-core-bookmarks</code></td><td>Forget every bookmark, after asking.</td></tr>
@@ -21262,7 +21657,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-q</kbd></td><td><code>quoted-insert</code></td><td>Read the next key and put in the character it stands for, whatever that key does otherwise: C-q TAB a tab character where TAB puts spaces in, C-q C-l a form feed, C-q C-m a carriage return.</td></tr>
 <tr><td>none</td><td><kbd>C-x C-q</kbd></td><td><code>read-only-mode</code></td><td>Make the current buffer read-only, or editable again if it is; with a count, read-only when it is positive, editable when it is zero or less.</td></tr>
 <tr><td><kbd>z z</kbd></td><td><kbd>C-l</kbd></td><td><code>recenter</code></td><td>Scroll so that the current line is in the middle of the window.</td></tr>
-<tr><td>none</td><td><kbd>M-x recover-file</kbd></td><td><code>recover-file</code></td><td>Take into the current buffer the changes auto-saved for its file (<code>*auto-save*</code>) after asking, as one edit: C-x u takes it back, a save writes it to the file.</td></tr>
+<tr><td>none</td><td><kbd>M-x recover-file</kbd></td><td><code>recover-file</code></td><td>Take into the current buffer the changes auto-saved for its file (<code>*auto-save*</code>) after asking, as one edit: C-x u takes it back, a save writes it to the file, and the copy then goes.</td></tr>
 <tr><td><kbd>m v</kbd></td><td><kbd>C-x r SPC</kbd></td><td><code>rectangle-mark-mode</code></td><td>Start a rectangle: the block of columns between point and the mark on each line from one to the other; any motion sizes it, and its corner can stand past the end of a short line.</td></tr>
 <tr><td><kbd>U</kbd></td><td><kbd>C-x U</kbd></td><td><code>redo</code></td><td>Redo the last undone change, or as many as a number typed first: the cursor goes after what it makes again, but for a change made in the background (a large replacement, a sort), after which it stays where it is.</td></tr>
 <tr><td>none</td><td><kbd>C-r</kbd></td><td><code>regex-search-backward</code></td><td>Search backward as you type for a regular expression; keys, replacing, the limit on matches of more than 4 KB and the cursors let go as in regex-search-forward.</td></tr>
@@ -21421,7 +21816,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>M-x set-keys-counter</kbd></td><td><code>set-keys-counter</code></td><td>Set the number M-x insert-keys-counter inserts next, asked for, or the number typed first when there is one.</td></tr>
 <tr><td>none</td><td><kbd>M-x set-keys-counter-format</kbd></td><td><code>set-keys-counter-format</code></td><td>Set how M-x insert-keys-counter writes the counter: %d for the number, %03d for it in three digits with zeros before (001), %3d with spaces before, %-3d with spaces after, %% a per cent sign, the rest as it is (Item %d.</td></tr>
 <tr><td>none</td><td><kbd>C-SPC</kbd></td><td><code>set-mark-command</code></td><td>Set the mark at point and activate the region.</td></tr>
-<tr><td>none</td><td><kbd>M-x sha256-sum</kbd></td><td><code>sha256-sum</code></td><td>Show the SHA-256 sum of the file the buffer visits as it is on disk (of a file on another machine, its copy here), or with a selection of the octets selected, or in a buffer with no file of its whole text; keep it in <strong>Messages</strong> and put it on the kill ring.</td></tr>
+<tr><td>none</td><td><kbd>M-x sha256-sum</kbd></td><td><code>sha256-sum</code></td><td>Show the SHA-256 sum of the file the buffer visits or shows as it is on disk (of a file on another machine, its copy here), or with a selection of the octets selected, or in a buffer with no file of its whole text, saying which; keep it in <strong>Messages</strong> and put it on the kill ring.</td></tr>
 <tr><td>none</td><td><kbd>g i</kbd></td><td><code>show-file-metadata</code></td><td>Show what the file shown is and what it says of itself, in a buffer of its own, which q closes: the file the buffer visits, the entry on the line in a list of a directory, the PDF or picture in its view; with C-u, or where there is none, asked for.</td></tr>
 <tr><td>none</td><td><kbd>M-x show-file-name</kbd></td><td><code>show-file-name</code></td><td>Say the full name of the file the current buffer shows, its directory and name, in the echo area, where <strong>Messages</strong> keeps it too: in a rimu list, that of the entry on the current line; for a file on another machine, its name there, /ssh:HOST:/path; in a buffer with no file, the directory it stands in.</td></tr>
 <tr><td>none</td><td><kbd>C-c C-v</kbd></td><td><code>show-line-in-pdf</code></td><td>Show the line point is on in the PDF made of this LaTeX file: the PDF's view shown beside when it is not, turned to the page the line is on, the place scrolled into sight and marked for a moment.</td></tr>
@@ -21467,6 +21862,7 @@ the commands that mention a word, press <kbd>C-h a</kbd> and type the word.</p>
 <tr><td>none</td><td><kbd>C-x J</kbd>, <kbd>C-c C-k</kbd></td><td><code>stop-job</code></td><td>Stop the work running in the background in the current buffer, after asking.</td></tr>
 <tr><td>none</td><td><kbd>C-x )</kbd></td><td><code>stop-recording-keys</code></td><td>End the recording C-x ( began: the keys typed since, but those of this command, become the keys C-x e plays.</td></tr>
 <tr><td>none</td><td><kbd>C-x r t</kbd></td><td><code>string-rectangle</code></td><td>Replace the rectangle between the mark and point with a text read in the minibuffer, on each of its lines; with no width, the text goes in at its column on each line.</td></tr>
+<tr><td>none</td><td><kbd>C-x C-s</kbd>, <kbd>C-x C-w</kbd></td><td><code>sums-report-save</code></td><td>Write the report shown to a new file, asked for, a name with the date and time of the report offered in the directory <code>*copy-out-directory*</code> names; then say the SHA-256 sum of the file written, to note beside it.</td></tr>
 <tr><td>none</td><td><kbd>C-x w k</kbd></td><td><code>swap-window-above</code></td><td>Swap the selected window's buffer with the window above; you go with your buffer, so it moves up.</td></tr>
 <tr><td>none</td><td><kbd>C-x w j</kbd></td><td><code>swap-window-below</code></td><td>Swap the selected window's buffer with the window below; you go with your buffer, so it moves down.</td></tr>
 <tr><td>none</td><td><kbd>C-x w h</kbd></td><td><code>swap-window-left</code></td><td>Swap the selected window's buffer with the window to the left; you go with your buffer, so it moves left.</td></tr>

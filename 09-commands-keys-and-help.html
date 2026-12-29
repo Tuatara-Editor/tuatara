@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.79</small>
+<small>for version 0.90.80</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -356,7 +356,9 @@ In a Lisp buffer it offers the name at the cursor first.</p>
 you ask what a setting is for and what it is now. Press <kbd>C-h v</kbd>, type
 <code>*fill-column*</code> and <kbd>RET</kbd>, and the help gives the value, 80 as Tuatara comes,
 and what it is for. A very long value, such as a list of hundreds of items, is
-cut after a few thousand characters, and says so. For a setting, a line of its
+cut after a few thousand characters, and says so. A variable that holds a
+password or a key can be marked secret: the help then says only whether it is
+set. For a setting, a line of its
 own says which values it takes: <code>t, nil</code> for one that is on or off, the words
 it understands, or a kind of value such as a whole number or text. The
 description below it says what each value does.</p>
@@ -553,8 +555,9 @@ feature needs, and is nothing to worry about. Further down, a table has a row
 for each language, with a tick when its colours, indentation and selections
 work, and then the major modes and the files they take. In a window, the
 report also measures how quickly each way of drawing is on your machine and
-which is faster. In a window of a daemon's client it is measured where the
-client runs.</p>
+which is faster. In a window of a daemon's client it is measured too, unless
+the daemon is on another machine: each measuring opens a window on your
+desktop, which an editor elsewhere may not do, and the report says so.</p>
 <p>In the report <kbd>r</kbd> checks again and <kbd>q</kbd> closes it. Run it first when something
 does not work, and send it with a report of a fault.</p>
 <p>When close to half of the memory Tuatara may use is taken, it writes your
@@ -644,7 +647,7 @@ toggle-backtrace-on-error</kbd> makes it show the calls under way too, in
 <tr><td>none</td><td><kbd>C-j</kbd></td><td><code>eval-print-last-expression</code></td><td>Evaluate the expression before point in the running editor and put what it printed and its value on the lines after it.</td></tr>
 <tr><td>none</td><td><kbd>C-M-x</kbd></td><td><code>eval-top-level-form</code></td><td>Evaluate the top-level form around point (the one starting with an open bracket at the start of a line) in the running editor and show its value.</td></tr>
 <tr><td>none</td><td><kbd>M-x eval-region</kbd></td><td><code>eval-region</code></td><td>Evaluate the Lisp forms in the selection one after another, as a file's are (IN-PACKAGE carries on to the next), and show the last one's value.</td></tr>
-<tr><td>none</td><td><kbd>M-x eval-buffer</kbd></td><td><code>eval-buffer</code></td><td>Evaluate every Lisp form in the current buffer one after another, as a file's are, and show the last one's value; not a buffer of more than 32 MB.</td></tr>
+<tr><td>none</td><td><kbd>M-x eval-buffer</kbd></td><td><code>eval-buffer</code></td><td>Evaluate every Lisp form in the current buffer one after another, as a file's are, and show the last one's value; not a buffer larger than the editor rewrites at once (<code>*rewrite-threshold*</code>).</td></tr>
 <tr><td>none</td><td><kbd>M-x lisp-repl</kbd></td><td><code>lisp-repl</code></td><td>Show <strong>Lisp REPL</strong>, where Lisp typed after the prompt is evaluated in the running editor: made with a prompt the first time, as it was after.</td></tr>
 <tr><td>none</td><td><kbd>RET</kbd></td><td><code>lisp-repl-return</code></td><td>RET in <strong>Lisp REPL</strong>: after the last prompt, evaluate the input when it is whole expressions, else begin a new line of it; on an earlier input, evaluate that again.</td></tr>
 <tr><td>none</td><td><kbd>C-j</kbd></td><td><code>lisp-repl-send-input</code></td><td>Evaluate the input after <strong>Lisp REPL</strong>'s last prompt as it is, whole or not.</td></tr>

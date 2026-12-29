@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.79</small>
+<small>for version 0.90.80</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -335,15 +335,23 @@ names of those <kbd>y</kbd> cannot save and those whose changes <kbd>n</kbd> los
 <p>When the terminal Tuatara runs in goes away, or the system asks Tuatara to end
 (SIGTERM, as at logout or with <code>kill</code>), there is no one to ask. This holds in a
 terminal and in a window. Tuatara then writes every change not saved to its
-auto-saved copy, as <kbd>n</kbd> does above, waits up to thirty seconds for the saves
-already begun, and ends. A question waiting for your answer, or a command still
-waiting for something, is given up. The terminal, if it is still there, and the
-log <code>~/.cache/tuatara/stderr.log</code> say how many buffers were auto-saved, and
-which held changes no copy keeps. Closing the terminal's window is no error: the
-log says no more than that, and the exit code is 0.</p>
+auto-saved copy, as <kbd>n</kbd> does above. A save you asked for that still waits for
+its text to be laid out (chapter 14) is then made with the text as it stands,
+unless another program changed the file meanwhile: that file is left alone, and
+your changes are in the copy. A save that would ask you something, such as the
+passphrase of an encrypted file, is not made. Tuatara waits up to 22 seconds for
+the copies and the saves, those on their way to another machine too, and ends. A
+question waiting for your answer, or a command still waiting for something, is
+given up, and holds up none of those saves. The terminal, if it is still there,
+and the log <code>~/.cache/tuatara/stderr.log</code> say how many buffers were auto-saved,
+which held changes no copy keeps, and which saves were cut short. The text of a
+file on another machine that did not get there is in its auto-saved copy.
+Closing the terminal's window is no error: the log says no more than that, and
+the exit code is 0.</p>
 <p>Tuatara may also be too busy to hear that it must end. After five seconds the
 copies are then written without waiting for it, from each buffer's text as it
-last was, and after 60 seconds it is ended all the same.</p>
+last was. Within 40 seconds of being asked it is ended all the same, and the
+terminal and the log say what was not done.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -552,7 +560,7 @@ slip. When a buffer that visits a file has changes you have not saved, Tuatara
 writes them to a copy of their own, in a directory of its own, a few seconds
 after you stop typing. If you keep typing without a pause, it still writes
 one every minute. The file you are editing is never touched. When you save,
-or kill the buffer with nothing to save, the copy is deleted. If a copy cannot
+or kill the buffer with nothing to save, its copy is deleted. If a copy cannot
 be written, because the directory is full or not yours, the echo area says so
 once, and Tuatara tries again only after you change the text and a minute has
 passed.</p>
@@ -561,18 +569,37 @@ a quit without saving, the copy stays. When you open the file again, Tuatara
 tells you it holds changes that are newer than the file. <kbd>M-x recover-file</kbd>
 takes them into the buffer, after asking, with when the copy was written shown
 beside the question. They arrive as one edit. <kbd>C-x u</kbd> (modal: <kbd>u</kbd>) takes it back
-if you change your mind, and <kbd>C-x C-s</kbd> writes it to the file if you do not. A
-copy made while <code>*auto-save-size-limit*</code> was higher is taken back too: how big
-it is stands beside the question.</p>
+if you change your mind, and <kbd>C-x C-s</kbd> writes it to the file if you do not, and
+the copy then goes. A copy made while <code>*auto-save-size-limit*</code> was higher is
+taken back too: how big it is stands beside the question.</p>
+<p>You need not take the changes. The copy stays, and you are told of it each time
+you open the file, until you save the file with later text. After that it is
+only listed, as older than the file. Your new changes meanwhile go to a copy
+beside it. The same holds with two Tuataras on one file: each has a copy of its
+own, and closing the file in one leaves the other's.</p>
+<p>So several copies of one file can gather. <kbd>M-x recover-file</kbd> offers the newest,
+and the echo area and the question say how many earlier ones there are. Take one
+of those back from the list below before you save the file: once saved, the file
+is newer than they are, and you are told of them no more.</p>
+<p>From nine copies of one file on, a new one takes the place of an old one: the
+one not used for the longest time, and never one used in the last week. A copy
+is used when it is written, when you take it back, and as long as the Tuatara
+that wrote it is running with that file open. Tuatara says so as you open such a
+file, and again when it happens. If none is that old, or the drive does not tell
+when a copy was last used, the new copy is made beside the others, up to 99 of
+them. After that your changes to the file are not
+auto-saved, and the echo area says so every minute until you save the file or
+delete some copies from the list.</p>
 <p>You can also see every copy that is waiting with <kbd>M-x auto-saves-manager</kbd>. The
 copies newer than their file, the ones worth taking back, come first in a
-section of their own; those older than their file, and those whose file is
-gone, follow in sections of theirs. Each line shows when the copy was written,
-how big it is and which file it belongs to, the newest first. It marks and
-acts as the buffer list does: <kbd>RET</kbd> or <kbd>l</kbd> recovers the copy on the line, after
-asking, <kbd>h</kbd> folds a section, and <kbd>x</kbd> and <kbd>D</kbd> delete copies. <kbd>P</kbd> shows the copy
-on the line in a window beside the list, read only, so that you can see what
-it holds before you take it back; <kbd>P</kbd> again closes it.</p>
+section of their own, and after them those of files on other machines that were
+not sent there (chapter 10); those older than their file, and those whose file
+is gone, follow in sections of theirs. Each line shows when the copy was
+written, how big it is and which file it belongs to, the newest first. It marks
+and acts as the buffer list does: <kbd>RET</kbd> or <kbd>l</kbd> recovers the copy on the line,
+after asking, <kbd>h</kbd> folds a section, and <kbd>x</kbd> and <kbd>D</kbd> delete copies. <kbd>P</kbd> shows the
+copy on the line in a window beside the list, read only, so that you can see
+what it holds before you take it back; <kbd>P</kbd> again closes it.</p>
 <p>Auto-save is on as standard, through <code>*auto-save*</code>. With <code>t</code> the changes of
 every buffer that visits a file are written now and then to a copy of their
 own, never to the file. If you want no copies at all, put this in your init
@@ -606,7 +633,7 @@ too. <code>*auto-save-idle*</code> and <code>*auto-save-interval*</code> set the
 </thead>
 <tbody>
 <tr><td>none</td><td><kbd>M-x auto-saves-manager</kbd></td><td><code>auto-saves-manager</code></td><td>List the auto-saved copies of changes not saved (<code>*auto-save-directory*</code>), the newest first, those newer than their file in a section before the rest: after a crash or a quit without saving, what can be taken back.</td></tr>
-<tr><td>none</td><td><kbd>M-x recover-file</kbd></td><td><code>recover-file</code></td><td>Take into the current buffer the changes auto-saved for its file (<code>*auto-save*</code>) after asking, as one edit: C-x u takes it back, a save writes it to the file.</td></tr>
+<tr><td>none</td><td><kbd>M-x recover-file</kbd></td><td><code>recover-file</code></td><td>Take into the current buffer the changes auto-saved for its file (<code>*auto-save*</code>) after asking, as one edit: C-x u takes it back, a save writes it to the file, and the copy then goes.</td></tr>
 </tbody></table></div>
 <div class="tablewrap"><table>
 <thead>

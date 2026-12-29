@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.79</small>
+<small>for version 0.90.80</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -64,6 +64,11 @@ are written, each once; one given twice, or with no value after it, is refused.
 (<code>:commands</code>, <code>:modes</code>, <code>:init</code> and <code>:config</code> take several values, and may be
 repeated.) Tuatara reads the init file when it starts, fetches the package
 the first time, and asks you about it (see &quot;The first load&quot; below).</p>
+<p>The packages under <code>github.com/Tuatara-Editor</code>, such as the one above, are
+signed with a key. On a machine whose GnuPG keyring lacks that key, Tuatara
+offers to import it the first time, and you answer <kbd>y</kbd>. If you would rather
+fetch the key and import it yourself, do that before you add the line: &quot;The
+key that signs the Tuatara-Editor packages&quot; below has the steps.</p>
 <p>If you use a source for several packages, give it a short name once with
 <code>package-source</code>, and use that name after <code>:source</code>:</p>
 <pre class="ex"><code class="language-lisp">(package-source &quot;mine&quot; &quot;~/Projects/my-packages/&quot;)
@@ -117,6 +122,12 @@ loaded:</p>
               :config
               (setf *garamond-mode-line* nil))
 </code></pre>
+<p>Put nothing around <code>load-package</code> that is to run only if the package loaded, as
+in <code>(when (load-package ...) (setf ...))</code>. A package that is fetched, asked
+about or loaded later has not loaded yet when that line is read, and the <code>setf</code>
+is then not made, now or later: <code>:config</code> is the place for it. Tuatara counts
+evidence directories set so as not known (chapter 21), and those too that such a
+form sets beside the <code>load-package</code>. Set those in a line of their own.</p>
 <p><code>:defer</code>, <code>:after</code>, <code>:commands</code> and <code>:modes</code> are for starting quickly. A
 package you use once a week does not have to be ready at the first frame. With
 <code>:commands</code> or <code>:modes</code> it waits until you ask for it. Even then you do not
@@ -166,11 +177,14 @@ ones.</p>
 </figure>
 <p>The columns are the mark, the name, the version (<code>directory</code> for a directory of
 your disk), the first letters of the commit, what became of the package this
-session, the key that signs its source's versions, and the source. The column
+session, the key that signs its source's versions, and the source. <code>Signed by</code>
 shows the key and not a name, as the owner of a key gives it any name. The
 state is one of <code>loaded</code>, <code>restart</code>, <code>fetching</code>, <code>failed</code>, <code>refused</code>,
-<code>declined</code>, <code>kept</code>, <code>unloaded</code>, <code>removed</code> and <code>not fetched</code>. A package that is
-not loaded is drawn in the faint colour, as in the figure. <code>restart</code> means the
+<code>no key</code>, <code>declined</code>, <code>kept</code>, <code>unloaded</code>, <code>removed</code> and <code>not fetched</code>. A package
+that is not loaded is drawn in the faint colour, as in the figure. <code>no key</code>
+means your keyring lacks the key that signed the package: what to do shows
+beside the list, where the README would be, and <kbd>f</kbd> fetches the package again
+once you have done it. <code>restart</code> means the
 package runs, and a newer version is fetched that loads when you next start
 Tuatara (see Updating). <code>declined</code> means you said no at the question. <code>refused</code>
 means its code uses a name this Tuatara does not have, because the package is
@@ -220,11 +234,12 @@ init file, when you do not want to restart Tuatara.</p>
    <code>(load-package &quot;themes&quot; :source &quot;https://github.com/Tuatara-Editor/tuatara-themes&quot;)</code></li>
 <li>Press <kbd>C-g</kbd> and then <kbd>C-x C-s</kbd> to save.</li>
 <li>Run <kbd>M-x package-scan</kbd>. <code>*Packages*</code> opens with a line for <code>themes</code>. In a
-   moment the question appears. Press <kbd>v</kbd> to look at the source, then <kbd>q</kbd> to
-   come back, and answer <kbd>y</kbd>. If the line says <code>failed</code> and the echo row says
-   the package is refused because of a signer, your keyring lacks the key
-   that signed it. Import it as described under &quot;Signatures and trust&quot;, run
-   <kbd>M-x package-update</kbd> and try again.</li>
+   moment Tuatara may ask whether to import the key that signs the
+   Tuatara-Editor packages, when your keyring lacks it. Compare the
+   fingerprint and answer <kbd>y</kbd>. If you answer <kbd>n</kbd>, the line says <code>no key</code>, and
+   <kbd>f</kbd> on it asks again. Then the question about the package appears. Press
+   <kbd>v</kbd> to look at the source, then <kbd>q</kbd> to come back, run
+   <kbd>M-x package-update</kbd> and answer <kbd>y</kbd>.</li>
 <li>The echo row says the package is compiled and loaded. The line in the list
    now says <code>loaded</code>.</li>
 <li>Run <kbd>M-x load-theme</kbd>. The list now includes fifteen more themes. Choose
@@ -364,37 +379,73 @@ anew, as the first time
 project. Then you decide, as at the first time. <kbd>M-x package-trust-again</kbd>
 asks which package, forgets who signed its source, and fetches it again. The
 question names the new signer, and your <kbd>y</kbd> makes it the one remembered. Think
-before you press it. If you do not know why the key changed, ask the author.</p>
+before you press it. If you do not know why the key changed, ask the author.
+A version loaded already goes on running, and you are asked about it when it
+loads next. But if you have let an unsigned version from that source load since,
+a version you let load before may load without a question, and its signer is then
+the one remembered.</p>
 <p>A version signed with a GPG key your keyring lacks is refused, and Tuatara
-remembers the key's fingerprint. Import the key with <kbd>M-x gpg-keys-import</kbd> and
-run <kbd>M-x package-update</kbd>. Versions signed by that key, or by the key it
-belongs to, are then taken.</p>
+remembers the key's fingerprint. The echo area says so in a line, and
+<code>*Messages*</code> (<kbd>C-h e</kbd>) and the package manager say what to do, each command on a
+line of its own to copy. The file with the key comes from the package's author.
+Compare its fingerprint, import it with <kbd>M-x gpg-keys-import</kbd> and run
+<kbd>M-x package-update</kbd>. Versions signed by that key, or by the key it
+belongs to, are then taken. <kbd>M-x package-trust-again</kbd> looks in your keyring
+again. When the key is there by now, it fetches the package and forgets nothing
+about the source; if the package is refused still, for another signer, give the
+command once more. When the key is not there, it says so and fetches nothing: it
+is the key that is missing, not the trust.</p>
+<p>When the versions you had from a source were signed by one key, and the next by
+another that your keyring lacks, the refusal says that the signer changed, as
+above, and no steps follow for importing the new key. The same goes for a key
+that is not among the signers you named (below).</p>
+<p>A newest version that needs a later Tuatara is passed over for an older one that
+fits, but only when its signature holds. If the key is missing, that is
+said first, with what to do about it.</p>
 <h3 id="the-key-that-signs-the-tuatara-editor-packages"><span class="num">20.5.1</span> The key that signs the Tuatara-Editor packages</h3>
-<p>The packages of the Tuatara-Editor organisation are signed with one GPG key,
-published with the author's GitHub account at
-<code>https://github.com/YardQuit.gpg</code>. Fetch it, look at it, and import it into
-your keyring on the machine Tuatara runs on. The first line below downloads
-the key and saves it as <code>yardquit.asc</code> in your home directory, so its path is
-<code>~/yardquit.asc</code>; the other two read that file:</p>
+<p>The packages of the Tuatara-Editor organisation are signed with one GPG key.
+Tuatara carries a copy of the public key. When it refuses a package from
+<code>https://github.com/Tuatara-Editor/</code> because your keyring lacks that key, it
+asks, once for all the packages refused:</p>
+<pre class="ex">Import the key that signs the Tuatara-Editor packages? (y or n)
+</pre>
+<p>Below the question are the key's fingerprint and the address it is published at,
+so that you can compare the two. <kbd>y</kbd> adds the key to your own GnuPG keyring, the
+one <code>gpg</code> uses on the machine Tuatara runs on, and fetches the packages again.
+Nothing is downloaded for the key. Then each package is asked about as at any
+first load. <kbd>n</kbd> changes nothing, and <kbd>M-x package-update</kbd>, <kbd>f</kbd> in the package
+manager and <kbd>M-x package-trust-again</kbd> ask again. While a file opened safely is
+before you, nothing is asked, only told, unless you gave one of those commands
+there.</p>
+<p>Git may be set to check signatures with another <code>gpg</code> than Tuatara runs, by its
+setting <code>gpg.program</code>, and that one may use another keyring. Tuatara then says
+that your keyring holds the key but git does not find it, and does not ask
+again. <kbd>git config --show-origin gpg.program</kbd> shows the setting.</p>
+<p>Having the key lets git check who signed a version. It does not make you trust
+anyone: a package signed by another key is refused or asked about just as
+before. <kbd>M-x gpg-keys-manager</kbd> lists the key and can delete it.</p>
+<p>If a package from that address is signed by a different key, Tuatara says that
+it is not the key of these packages. Do not import that one.</p>
+<p>To import the key by hand, fetch it from <code>https://github.com/YardQuit.gpg</code>,
+where the author's GitHub account publishes it. The first line below saves it as
+<code>yardquit.asc</code> in your home directory, and the second shows what is in it:</p>
 <pre class="ex"><code class="language-sh">curl -fsS https://github.com/YardQuit.gpg -o ~/yardquit.asc
 gpg --show-keys ~/yardquit.asc
-gpg --import ~/yardquit.asc
 </code></pre>
-<p>Before the import, the fingerprint <code>gpg --show-keys</code> prints must be</p>
-<pre class="ex">9938 B239 826B 8623 8AF8 FCD8 174D 492D DF3F 6B9D
+<p>The fingerprint <code>gpg --show-keys</code> prints must be</p>
+<pre class="ex">9938B239826B86238AF8FCD8174D492DDF3F6B9D
 </pre>
 <p>If it is not, stop: the file is not the author's key. Then run
-<kbd>M-x package-update</kbd> in Tuatara, and the packages it refused for want of the
-key are taken.</p>
-<p>You can import the key from inside Tuatara instead of with the last line:
-run <kbd>M-x gpg-keys-import</kbd> and type the path of the file the first line saved,
-<code>~/yardquit.asc</code>, or choose it among the files of your home directory. It does
-the same as <code>gpg --import</code>. Look at the fingerprint first all the same.</p>
+<kbd>M-x gpg-keys-import</kbd> and type the path <code>~/yardquit.asc</code>, or run
+<code>gpg --import ~/yardquit.asc</code>, which does the same. <kbd>M-x package-update</kbd> then
+takes the packages that were refused.</p>
 <p>A version whose signature has expired, or that was made by a key that has
 expired, is refused too, and the refusal says which. A key's owner sets when
 it expires, so a lapsed key no longer vouches for new versions. The author
-renews the key, or signs the version again, and you run <kbd>M-x package-update</kbd>.
-Naming the key in <code>:signers</code> (below) does not change this.</p>
+renews the key, and you import it anew, or the author signs the version again.
+Then you run <kbd>M-x package-update</kbd>. Naming the key in <code>:signers</code> (below) does not
+change this. The copy of the key Tuatara carries can expire too. Tuatara then
+says so instead of asking, and the address above has the newest.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -506,7 +557,8 @@ name in the meantime stays. Only Tuatara's own packages directory is searched. A
 directory of your own disk named as a source is never touched. If your init file
 was not read when Tuatara started, or not to its end, or a line of it failed,
 the command does nothing until that is mended and Tuatara started again, since
-a package named there would look unused.</p>
+a package named there would look unused. When all that failed was a package that
+did not load, it is enough that the package loads.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -839,6 +891,39 @@ publish it, is in
 own on your disk, name it with <code>package-source</code> and load it as the lines near
 the start of this chapter show. Tuatara compiles it and asks about it like any
 other.</p>
+<p>A setting that holds a password, a token or a key is declared with <code>:secret t</code>:</p>
+<pre class="ex"><code class="language-lisp">(define-package-setting *mypackage-token* nil
+  &quot;The token the service asks for.&quot;
+  :values (or (member nil) string)
+  :secret t)
+</code></pre>
+<p><kbd>C-h v</kbd>, completion and every message about the setting then say only <code>(secret,
+set)</code> or <code>(secret, not set)</code>, where <code>nil</code> is not set, and a text of eight
+characters or more that it holds is left out of the debug log, of what an error
+says and of every message, those the package says itself among them, in the echo
+area, <code>*Messages*</code>, <code>*Jobs*</code> and the notifications. <code>(secret)</code> stands in its
+place. Of a secret of several lines, such as a private key, each line is looked
+for by itself too, so do not mark a text that has ordinary words on lines of
+their own. For a variable that is no setting, call <code>mark-secret</code> after its
+definition: <code>(mark-secret '*session-key*)</code>. You can write that line in your init
+file too, before the value is set, for a package that has not marked its own.</p>
+<p>Keep the secret as a text or a list of texts, because only those are looked for.
+These still show it:</p>
+<ul>
+<li>What is written in a buffer or a file: the value of Lisp you evaluate and have
+  put in the text, and whatever the package itself writes there.</li>
+<li>What a program the package starts writes in a log of its own.</li>
+<li>A secret, or a line of one, shorter than eight characters, or one kept as a
+  number, a symbol, a file name, octets, or a text in a vector or a table.</li>
+<li>The secret in another form: encoded for an address or as base64, in other
+  capitals, or cut short by the package before it is said.
+  <code>(shorten-told text 60)</code> leaves the secret out and then cuts, for a text given
+  whole.</li>
+<li>A value the variable had before the present one, or one bound with <code>let</code> when
+  another thread reports the error.</li>
+<li>A value set before the variable is marked, until it is, and the lines of the
+  init file that a report of a failure there quotes.</li>
+</ul>
 <p>Work in a package that holds memory in proportion to what it reads, such as a
 table of every line of a file, asks <code>heap-budget</code> first. Called with no
 argument it gives the octets the work may use now, a quarter of the memory
@@ -852,13 +937,15 @@ photograph's EXIF uses <code>exif-tags</code>, which reads it within the bounds 
 often wanted. A question a package asks before acting on entries of its list
 takes the two values of <code>list-question</code>: the short question, and the counts and
 places to show beside it; <code>names-shown</code> gives the first names of a long list and
-how many more, for those details. A question of one key from a set is
-<code>read-key-choice</code>; it takes other keys that answer as one of them, and can take
-a capital letter as its small one. A package that writes into a file's buffer
-and saves it asks <code>buffer-modified-p</code> first, and leaves unsaved changes of yours
-unsaved. It saves with <code>save-buffer-with-care</code>, and passes <code>:wait 0</code> when it
-saves as it works, so that you are not kept waiting while the file is
-written.</p>
+how many more, for those details. Details given to a question as a list are
+lines, each shown on one line whatever the name in it holds; a string is taken
+as it is, so a name in one goes through <code>escape-controls</code> first. A question of
+one key from a set is <code>read-key-choice</code>; it takes other keys that answer as one
+of them, and can take a capital letter as its small one. A package that writes
+into a file's buffer and saves it asks <code>buffer-modified-p</code> first, and leaves
+unsaved changes of yours unsaved. It saves with <code>save-buffer-with-care</code>, and
+passes <code>:wait 0</code> when it saves as it works, so that you are not kept waiting
+while the file is written.</p>
 <p>A package's work that grows with what it reads stays off the editor. A list
 made from a program's output, or a file, is drawn with <code>render-pieces</code> given
 <code>:aside t</code>: its text is made in the background and put in place in one step.

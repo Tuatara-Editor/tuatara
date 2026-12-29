@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.79</small>
+<small>for version 0.90.80</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -395,6 +395,23 @@ move down.</p>
 that has sub-items, and Org counts for you. It shows how many boxes are
 ticked out of how many there are, such as <code>[2/5]</code>, and keeps the count
 current as you tick. <code>[%]</code> shows a percentage instead.</p>
+<p>An item with boxes under it takes its own box from them: ticked when all of
+them are, empty when all are empty, and <code>[-]</code> in between, also when one of them
+is only half done. What a count takes in can be said with the property
+<code>COOKIE_DATA</code> in the heading's drawer, as in Org. <code>checkbox</code> counts the boxes
+under a heading that has <code>TODO</code> headings under it as well, <code>todo</code> counts only
+those headings and leaves the counts of its items alone, and <code>recursive</code> counts
+everything below, not only what stands right under it:</p>
+<pre class="ex">* The house [2/5]
+:PROPERTIES:
+:COOKIE_DATA: recursive
+:END:
+- [-] Kitchen [1/2]
+  - [X] Walls
+  - [ ] Floor
+- [X] Hall
+- [ ] Bath
+</pre>
 <p>When you tick a box, Tuatara notes the time in a small drawer under the item.
 That lets the agenda show later what you finished on which day. If you do not
 want these notes, set <code>*org-log-checkboxes*</code> to <code>nil</code>. It is <code>t</code> as standard.
@@ -2078,6 +2095,11 @@ worked out and compared with those on disk in the background, so a large note
 never holds up typing; the list comes up once that is done. This suits settings
 files well: the note says why each setting is there, and the file the program
 reads is made from it.</p>
+<p>In a note opened safely (chapter 13) neither command writes anything, and the
+message says so. The note itself says which files are written and what goes into
+them, and a note opened safely is one you do not trust to say that. <kbd>M-x
+end-safe-visit</kbd> opens it as usual, and then the commands list the files and ask,
+as they do in a note that is only read-only.</p>
 <p>A file name with directories in it, such as <code>:tangle ~/.config/foot/foot.ini</code>,
 needs the directories to exist. A block with <code>:mkdirp yes</code> makes them as it is
 written, and one with <code>:mkdirp no</code> never does. For a block that says nothing,
@@ -3209,7 +3231,12 @@ are; <code>*Messages*</code> lists each of them. Look through that list, and thr
 words of the template, before you pass it on.</p>
 <p>What the note of a LaTeX document does not have is said there too, with counts:
 its comments, the commands left out with their words, those that only set the
-look, and what stood in square brackets. A formula that holds what Org would
+look, what stood in square brackets, and what a table sets between its columns
+(<code>@{ : }</code>). A command or an environment not known
+here, such as <code>\ref</code> or <code>theorem</code>, leaves the words given to it in the note and
+is named there too, as what it writes itself, a number or a heading, is missing.
+Letters, accents and signs written as commands, <code>\ss{}</code>, <code>\k{a}</code> and
+<code>\textbackslash</code>, are the characters they stand for. A formula that holds what Org would
 read as a link, a macro, a date or other markup of its own is kept as words, and
 so is what <code>\verb</code> shows when it holds any, so that no link hides there. An
 address in a formula kept so or in <code>\verb</code> has an invisible space (a zero-width

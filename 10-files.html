@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.79</small>
+<small>for version 0.90.80</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -318,6 +318,11 @@ file's last change, which no program can set back; a change of the file's
 permissions alone also makes such a buffer stale. A name you visited that is a
 link, such as <code>latest.log</code>, and is turned to a file in another directory is
 followed there.</p>
+<p>The system tells Tuatara of a change at once, through inotify. For a file on a
+network drive, Tuatara looks every two seconds instead. It does so for every
+file when your programs already hold as many inotify instances as the system
+allows (<code>fs.inotify.max_user_instances</code>); <code>*Messages*</code> says so once, and Tuatara
+asks for one again each minute until it has it.</p>
 <p>In every case Tuatara asks before it does anything to your text. A file that
 was changed on disk and a buffer with changes of your own are two versions
 of the same file, and you choose which to keep.</p>
@@ -348,9 +353,13 @@ follow-file</kbd> turns that on for the buffer you are in. What a program adds t
 end of the file is added to your buffer as it arrives, and if point is at the
 end, it stays at the end, as <code>tail -f</code> does in a terminal. A file that is
 rewritten is read again in the background, if you have no changes of your own,
-so that you can go on typing meanwhile. Should you change the buffer before
-the reading is done, your change stays and Tuatara says so. The mode line says
-<code>Following</code> while it is on. Run the command again to stop.</p>
+so that you can go on typing meanwhile. Should you change the buffer before the
+reading is done, your change stays and Tuatara says so. Undo takes a reading
+back. When the file was read again many times with nothing of yours between, the
+next undo goes to the text from before the first of those readings: the texts
+between are not kept, so that a file rewritten every second does not fill the
+memory. The mode line says <code>Following</code> while it is on. Run the command again to
+stop.</p>
 <p><code>*reload-changed-files*</code> does the same for every buffer. It is off as
 standard, because most of the time you do not want the text to move under you.
 With it on, a file that changed on disk while you have unsaved changes of your
@@ -631,6 +640,28 @@ over, whatever the file now holds. Answer <code>yes</code> to write it whole.</p
 <p>When the server refuses the new file for another reason, such as a full disk or
 a quota, nothing is written in place. The save fails, the echo area says why,
 and the file on the server is as it was.</p>
+<p>Your text is kept in an auto-saved copy until it is on the server. Killing the
+buffer or leaving Tuatara waits for a file being sent, after asking. If the
+sending is cut off all the same, Tuatara says as it starts next that there are
+changes auto-saved. Visiting the file again says so too, and <kbd>M-x recover-file</kbd>
+takes them into the buffer, after asking. So does <kbd>RET</kbd> in the list
+<kbd>M-x auto-saves-manager</kbd> shows, which reads the file from the server first. The
+next save sends the text there.</p>
+<p>The file may have been changed on the server after the copy was made. Tuatara
+keeps the file's size and time with the copy, and compares them with what is
+there now, so it does not matter what the server's clock says. When the file has
+changed, the echo area says so as you visit it, and so does the question. If you
+take the changes all the same, the next save asks before it writes over the
+file. If Tuatara stopped while it was sending the file, the change there may be
+your own save. Tuatara then says that it is not known who made it. Some servers
+tell no time for a file. There it is not known whether the file has changed, and
+the save asks.</p>
+<p>Tuatara 0.90.78 and earlier named such a copy after its own copy of the file in
+the cache. The list has these in a section of their own. <kbd>RET</kbd> takes the changes
+into the file on the server as long as the cache still knows which file it was.
+When it does not, <kbd>RET</kbd> shows the text, read only, for you to copy from.
+How the file was when such a copy was made is not known, so the save asks here
+too.</p>
 <p>If the connection is lost while the new file is being written, the file on the
 server is as it was, and the new file is left beside it, named as the file
 with a dot before it and random letters after. Tuatara takes it away the next
@@ -640,19 +671,19 @@ that still has such a name is taken away, never a link or a directory.</p>
 <p>Tuatara keeps the file you work on as a copy under <code>~/.cache/tuatara/remote/</code>,
 which only you can read. The copy stays in the cache when you kill the buffer,
 so that opening the file again need not fetch it again (see &quot;The cache&quot; below).
-A file on another machine has no git marks, no language server, no auto-saved
-copy and no build, since those would read what is around the file, and what is
-around it is not here. A file's own settings are taken only from a machine you
-trust, listed by <code>M-x server-manager</code>, chapter 19. Each request has
-<code>*remote-seconds*</code> to be answered, 30 as standard. Past that, the work in hand
-fails and says so.</p>
+A file on another machine has no git marks, no language server and no build,
+since those would read what is around the file, and what is around it is not
+here. A file's own settings are taken only from a machine you trust, listed by
+<code>M-x server-manager</code>, chapter 19. Each request has <code>*remote-seconds*</code> to be
+answered, 30 as standard. Past that, the work in hand fails and says so.</p>
 <p>Wherever Tuatara says or copies the name of such a file, it is the name you
 gave, <code>/ssh:pinetree:/etc/hosts</code>, never the copy's: <kbd>M-x show-file-name</kbd>, a
 link kept by <kbd>M-x org-store-link</kbd>, a snippet's <code>$TM_FILEPATH</code>. git finds no
 repository for it. Commands that work only on files here, such as
 <kbd>M-x diff-files</kbd>, <kbd>M-x wipe-file</kbd>, <kbd>M-x show-file-metadata</kbd> and
 <kbd>M-x gpg-encrypt-file</kbd>, say the file is on another machine and do nothing.
-<kbd>M-x sha256-sum</kbd> sums the copy here and says so. A clock started in such a
+<kbd>M-x sha256-sum</kbd> sums the copy here and says so; in a list of a directory on
+another machine it says that it works only on files here. A clock started in such a
 file stops when you kill its buffer.</p>
 <p>Exporting such an Org or LaTeX file, as a PDF, a web page, a Word document or
 an OpenDocument text, asks where the result goes: <kbd>h</kbd> a directory here, which
@@ -1032,7 +1063,10 @@ and clipboard managers, can read it and keep it.</p>
 <p><kbd>M-x gpg-sign-file</kbd> signs a file with your key. It asks which kind: a detached
 signature, <code>FILE.sig</code>, which leaves the file as it is; clear-signed text,
 <code>FILE.asc</code>; or a signed file, <code>FILE.gpg</code>. <kbd>M-x gpg-sign-region</kbd> clear-signs the
-selected text in place. <kbd>M-x gpg-verify-file</kbd> and <kbd>M-x gpg-verify-region</kbd> check
+selected text in place. Anyone who has your public key can check a detached
+signature with <code>gpg --verify FILE.sig FILE</code>. The time in a signature is what the
+clock of your computer said, so it does not prove when the file was signed.
+<kbd>M-x gpg-verify-file</kbd> and <kbd>M-x gpg-verify-region</kbd> check
 a signature. They say who signed, when, and how far that key is trusted. Given
 a file with <code>FILE.sig</code>, <code>FILE.sign</code>, <code>FILE.asc</code> or <code>FILE.sig.asc</code> beside it,
 <kbd>M-x gpg-verify-file</kbd> checks
@@ -1115,8 +1149,9 @@ a section. <kbd>M-x gpg-keys-import</kbd> and
 <kbd>M-x gpg-keys-import-region</kbd> add keys from a file or from selected text.
 <kbd>M-x gpg-keys-export</kbd> writes the public part of marked keys to a file, and
 <kbd>M-x gpg-keys-insert</kbd> puts it at the cursor in the buffer the list was opened
-from. Both work in the list of keys alone, and say so elsewhere. The directory
-list (chapter 11) has keys for the same jobs on files.</p>
+from. Both work in the list of keys alone, and say so elsewhere. In the list,
+<kbd>i</kbd> or <kbd>C-c i</kbd> imports from a file, <kbd>e</kbd> or <kbd>C-c e</kbd> exports, and <kbd>I</kbd> or <kbd>C-c I</kbd>
+inserts. The directory list (chapter 11) has keys for the same jobs on files.</p>
 <div class="try">
 <h3>Try it, with an encrypted note</h3>
 <ol>
@@ -1327,7 +1362,7 @@ them are explained in chapters 16 and 19.</p>
 <tr><td><code>--receive-file SIZE:PATH</code></td><td>Write standard input, a file dropped on the window of a client on another machine, SIZE octets of it, at PATH, from your home directory unless it begins with /, for you alone and under a name nothing has yet; say where, and exit.</td></tr>
 <tr><td><code>--start</code></td><td>With –client: start the daemon first when none runs. Use it in a script or as git's editor, where there may be no daemon yet: the first call starts one and later calls find it. Without it, a client with no daemon exits 1.</td></tr>
 <tr><td><code>--fallback</code></td><td>With –client: when no daemon runs, start Tuatara as it starts without –client instead, the files opened in an editor of its own; the desktop's Tuatara (client) starts it so. Use it where an editor must always open, as in a desktop entry. When no daemon runs it costs the ordinary start and gives an editor of its own, not shared with later clients.</td></tr>
-<tr><td><kbd>--stop[=NAME]</kbd></td><td>Stop the daemon NAME without asking anything: the changes not saved in it are kept as auto-saved copies that M-x recover-file offers; when a change can have no copy (a new buffer, an encrypted file, a file opened safely), the daemon goes on and the buffers are named. Use it to free the memory of a daemon you no longer need, or to start it again after you change the init file or a package. Nothing is asked, so a script can stop it without waiting; to be asked about each change, stop it from a client with C-x C-d.</td></tr>
+<tr><td><kbd>--stop[=NAME]</kbd></td><td>Stop the daemon NAME without asking anything: the changes not saved in it are kept as auto-saved copies that M-x recover-file offers; when a change can have no copy (a new buffer, an encrypted file, a file opened safely), the daemon goes on and the buffers are named. Use it to free the memory of a daemon you no longer need, or to start it again after you change the init file or a package. Nothing is asked, so a script can stop it without waiting; to be asked about each change, stop it from a client with C-x C-d. A daemon busy for a minute stops once it is free: that is said, and the exit code is 1.</td></tr>
 <tr><td><code>-Q, --no-init</code></td><td>Start without the init file and so without packages, with what Tuatara keeps between sessions (files visited lately, the session, bookmarks) kept apart in a directory that goes with the session, the real one neither read nor changed. Use it when something in the init file or a package gets in the way: a setting that slows the editor or a package that fails to load. You get the editor as it ships, so you can tell whether the fault is yours. What you do meanwhile is not remembered. It is no faster to start: with the starter init file the first screen takes the same time with and without it.</td></tr>
 <tr><td><code>--generate-config</code></td><td>Write the init file Tuatara writes when there is none, every setting in it commented out, as ~/.config/tuatara/generated-init.lisp, and exit; a file there already is left as it is. Use it for a fresh list of every setting after an update, to compare with your own init file. It never replaces a file that is there, and the list is all comments, so you copy out the few settings you want to change.</td></tr>
 <tr><td><code>--generate-autostart</code></td><td>Write the entry that has the desktop start the daemon as you log in, ~/.config/autostart/tuatara-daemon.desktop, running tuatara –daemon, and exit; with –daemon=NAME, the daemon NAME's, tuatara-daemon-NAME.desktop; a file there already is left as it is. Use it for a daemon that is ready from login, so that the first terminal or window you open starts quickly. It costs the daemon's memory from the start of every session, whether or not you edit that day. Delete the file to undo it.</td></tr>

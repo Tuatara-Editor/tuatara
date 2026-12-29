@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.79</small>
+<small>for version 0.90.80</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -286,19 +286,45 @@ closes the list. It looks past five kinds of difference:</p>
 <p>The table of letters drawn alike is a small one, so a text can still hold
 others. Characters of a plain English keyboard are never taken for each other: a
 tab for a space, a capital O for a zero or a small l for a one is not listed.</p>
-<p>A regex works too. The dot, a set such as <code>[a-z]</code> or <code>[^,]</code>, <code>\S</code> and a count
+<p>A regex works too. A place counts as found when one match of the search holds all
+of it that you can see. With a zero-width space inside the number of <code>ID 1234</code>,
+a search for <code>ID \d+</code> stops at <code>ID 12</code>, so the place is listed as found in part.
+A dot takes an invisible character by itself and the letter after it by itself,
+so that letter is found and not listed.</p>
+<p>The dot, a set such as <code>[a-z]</code> or <code>[^,]</code>, <code>\S</code> and a count
 such as <code>.{4}</code> go by the characters you see, so <code>k.wi</code> lists a <code>kiwi</code> with a soft
 hyphen in it. For <code>\d</code> and <code>[0-9]</code>, a letter drawn like a digit counts where a
 real digit stands in the same place: <code>\d{4}</code> lists a 2026 written with a Cyrillic
 o, but not the words of a Russian text. How many places were left out for that
-is said above the list.</p>
+is said above the list. With a count the places follow one another, as the
+matches of the search do: <code>.{4}</code> lists fours that begin where the last one
+ended, not every four there is. A set turned round, as <code>[^a]</code>, takes a Cyrillic
+а as it is written, so that one is found and not listed. Look for the word
+itself, without a dot or a count beside it, when a disguised one must not be
+missed.</p>
+<p><code>\w</code> takes a letter, a digit or an underscore that you see, never an invisible
+character alone. A zero-width space between an a and a b reads as <code>ab</code>, which
+<code>a\wb</code> does not match, so it is not listed. Up to 0.90.79 it was.</p>
+<p><code>\b</code> stands where a word you see begins or ends. <code>\bbar</code> does not list <code>foobar</code>
+with a zero-width space before the <code>bar</code>, and <code>foo\s+\bbar</code> lists <code>foo bar</code> with
+one there.</p>
 <p>A few things are taken as you wrote them: a back-reference, a lookbehind, a
 negative lookahead, a named pattern such as <code>[[:ipv4:]]</code> and a property such as
 <code>\p{L}</code>. When your pattern has one, a line above the list says so.</p>
 <p>A match that begins or ends inside a character for two letters is listed with the
 whole of it: <code>ile</code> lists <code>ﬁle</code>. Such a character is not looked for where a set, a
-group or a repeat stands between its letters, as in <code>f[a-z]le</code>. When the text has
-any, the line above the list says how many.</p>
+group or a repeat stands between its letters, as in <code>f[a-z]le</code>, nor where a
+lookahead begins between them, as in <code>f(?=i)</code>, nor in every place of a row of more
+than eight such letters, as <code>ssssssssss</code>. When the text has any, the line above
+the list says how many. A pattern longer than 4,000 characters is not looked
+for, nor one that is too large once all that looks like it is written out, as a
+text of some thousand characters or a repeat six deep in others may be. Either
+is said.</p>
+<p>Up to 0.90.79 look-alikes were looked for with some very repetitive patterns that
+are refused now. More ways of writing what such a pattern matches are looked for,
+so it reaches the limit sooner: <code>s?</code> can stand 11 times in a row at the most, and
+<code>a+</code> 326 times. The 4,000 characters are counted as you type them, notes in the
+pattern too. Such a pattern still works in the search itself.</p>
 <p>Some patterns take very long on a long row without a break: <code>[0-9]+x</code> on
 thousands of digits with no x after them. After two seconds the line is passed
 over, or a part of it when it is very long. The line above the list says how many
@@ -555,6 +581,19 @@ which column first. The lists and the data chapters describe columns in
 full. A list whose entries have named parts, as a mailbox's messages have
 headers, offers those parts in place of its columns: the filter then looks at
 that part of each entry alone, and an entry without it is no match.</p>
+<p>Which columns a file offers goes by its kind, each by its name or its number:</p>
+<ul>
+<li>CSV and TSV: the columns its header names, quotes taken off.</li>
+<li>A log: its words, apart by spaces, with names once <kbd>C-x / t</kbd> makes its first
+  line a header.</li>
+<li>The hosts file: address and name. The password file: user, password, uid, gid,
+  info, home and shell.</li>
+<li><code>.env</code>: name and value. A Python requirements file: name, version and markers.</li>
+<li><code>todo.txt</code>: done, priority, completed, created, text, project, context and the
+  keys of its <code>key:value</code> tags.</li>
+<li>JSON Lines: its keys, <code>user.id</code> reaching a key inside another.</li>
+</ul>
+<p>A <code>.gitignore</code> has none, and the whole line is tried.</p>
 <p><kbd>C-x / H</kbd> hides records with no pattern at all: the ones the selection takes,
 those of every cursor, the rows of a rectangle, or the record at point. With
 <kbd>C-u</kbd> first it keeps only those and hides the rest. The records are held by
@@ -664,10 +703,12 @@ characters is listed by its start, with <code>…</code> after it.</p>
 zero bytes), pictures, archives and encrypted files, and files you may not
 read. A text that only begins with the letters such a file begins with,
 <code>GIF89a</code> or <code>070701</code>, is text and is searched. The question counts them in
-brackets, as in <code>[3 files not searched]</code>, and so does the first line of the
-list. A directory you may not read is not searched either, nor what is in it, and
-is counted the same way: <code>[1 directory not searched]</code>. The question counts what
-it skipped too, as in <code>[12 left out]</code>, and the first line
+brackets, as in <code>[3 files not searched whole]</code>, and so does the first line of
+the list. A file that could be read only in part is among them, and so is one
+with a line longer than 64 MiB, which is searched in pieces; the lines found in
+that part are listed. A directory you may not read is not searched either, nor
+what is in it, and is counted the same way: <code>[1 directory not searched]</code>. The
+question counts what it skipped too, as in <code>[12 left out]</code>, and the first line
 of the list says how many of each kind: hidden, backups, symbolic links and
 those <code>.gitignore</code> leaves out. A directory skipped counts as one. Text in
 another encoding than UTF-8, such as Latin-1, is searched as the bytes stored,

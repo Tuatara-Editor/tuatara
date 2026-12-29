@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.79</small>
+<small>for version 0.90.80</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -143,7 +143,8 @@ time:</p>
   rewriting a column</li>
 <li>a change at every row of a tall rectangle or at a great many cursors</li>
 <li>a save that takes more than a moment</li>
-<li>a count of words (<kbd>M-=</kbd>) and a checksum of a file (<kbd>M-x sha256-sum</kbd>)</li>
+<li>a count of words (<kbd>M-=</kbd>) and a checksum of a file, or of all
+  the files marked in a list (<kbd>M-x sha256-sum</kbd>)</li>
 <li>copying, moving and deleting files from a directory listing (chapter 11)</li>
 <li>reading a file from another machine</li>
 <li>making a list of many thousands of rows, such as a package's list of every
@@ -476,7 +477,8 @@ that size, save with <kbd>C-x C-s</kbd> when you have made changes you want to k
 change to all of a large file is remembered in a compact way, but a long day
 of such changes adds up. As standard there is no limit. If memory runs
 short, <code>*undo-limit*</code> sets the most memory, in octets or words such as <code>&quot;512M&quot;</code>,
-that one buffer's history may hold.</p>
+that one buffer's history may hold. A buffer that follows a file rewritten all
+the time keeps only two of the texts read (chapter 10).</p>
 <h3 id="collecting-garbage"><span class="num">12.6.6</span> Collecting garbage</h3>
 <p>As it works, Tuatara makes short-lived data: the text of a message, the result
 of a search. When that data is no longer needed it is garbage, and from time
