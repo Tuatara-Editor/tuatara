@@ -161,7 +161,7 @@ frontend, the editor, and the options read."
 
 (define-test (command-line evidence-file-at-a-line-stays-a-safe-visit)
   (with-case-directory (root evidence work)
-    (with-fresh-recent-files
+    (with-fresh-state
       (with-evidence-directories (`(,(concatenate 'string root "cases/*/evidence/")))
         (let ((path (concatenate 'string evidence "lines.txt")))
           (put-file path (lines-saying-their-number 20))
@@ -449,7 +449,7 @@ frontend, the editor, and the options read."
   ;; a file with two names, one in an evidence directory: whichever is opened first, the evidence is never
   ;; given as an editable buffer, and the other name is shown the safe buffer
   (with-case-directory (root evidence work)
-    (with-fresh-recent-files
+    (with-fresh-state
       (with-evidence-directories (`(,(concatenate 'string root "cases/*/evidence/")))
         (let ((ev (concatenate 'string evidence "y.org")) (wk (concatenate 'string work "x.org")))
           (put-file ev (format nil "* kept as found~%"))

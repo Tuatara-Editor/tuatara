@@ -291,11 +291,14 @@ list opened as usual is not opened, and that is said."
                                     (:here #'show-buffer)
                                     (:display #'rimu-display-show))))
           ((and safe (not (tuatara.io:safe-visit-p buffer)))
-           (message "~a does not open safely from here: open the directory safely, then \\[git-rewind]"
-                    (escape-controls (tuatara.io:listed-name entry))))
+           (refuse (substitute-command-keys
+                    "~a does not open safely from here: open the directory safely, then \\[git-rewind]"
+                    :for-format t)
+                   (escape-controls (tuatara.io:listed-name entry))))
           ((eq where :display)
-           (message "~a is listed only in this list: \\<rimu-mode>\\[rimu-open] lists it"
-                    (escape-controls (tuatara.io:listed-name entry))))
+           (refuse (substitute-command-keys "~a is listed only in this list: \\<rimu-mode>\\[rimu-open] lists it"
+                                            :for-format t)
+                   (escape-controls (tuatara.io:listed-name entry))))
           (t (rimu-enter buffer (directory-name path :clean t))))))
 
 (defun rimu-rewind-leave (buffer)
@@ -324,5 +327,6 @@ files as they are now."
   (rimu-set-column :git 'rimu-git-cells :place :after :shown 'rimu-git-p :keep-while 'rimu-git-state
                    :documentation "The entry's last commit: when, and the first line of its message.")
   (define-key *rimu-keymap* "G" 'rimu-toggle-git)
+  (commands-for-mode 'rimu-mode "a rimu list (\\[rimu])" 'rimu-toggle-git)
   (dolist (command '(rimu-toggle-git git-file-menu git-blame git-log-file git-diff-file))
     (pushnew command *rimu-disk-commands*)))

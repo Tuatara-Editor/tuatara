@@ -27,6 +27,7 @@
     (:work-line "rimu-hardlink" "rename-visited-file")
     (:work-archive "rimu-archive-extract" "rimu-make-directory")
     (:list-before "rimu-wipe-files" "list-delete-marked")
+    (:names "rimu-names-finish") (:new-name "rimu-rename" "rimu-touch")
     (:work-org "tangle-this-code-block" "org-export-html")
     (:git-work "git-save-patch" "git-bundle-create"))
   "Steps that write in kept/ when it is no evidence: a place of the walk and the commands given there.")

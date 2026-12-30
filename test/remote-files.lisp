@@ -1518,6 +1518,663 @@ the steps waiting until it is shown and until \\[recover-file] asks; its buffers
                     (tuatara.buffer:buffer-local buffer 'tuatara.defaults::rimu-listing)))
              tuatara.buffer:*buffers*)))
 
+(define-test (remote-files path-typed-from-a-directory)
+  ;; a path typed is on the machine of the directory it is typed for, unless it names its own
+  (flet ((place (path directory)
+           (tuatara.io:native (tuatara.defaults::place-from path directory))))
+    (loop for (path directory place) in '(("/etc/hosts" "/ssh:box:/srv/" "/ssh:box:/etc/hosts")
+                                          ("~/x" "/ssh:box:/srv/" "/ssh:box:~/x")
+                                          ("~" "/ssh:me@box:/srv/" "/ssh:me@box:~")
+                                          ("~x" "/ssh:box:/srv/" "/ssh:box:/srv/~x")
+                                          ("a/b" "/ssh:box:/srv/" "/ssh:box:/srv/a/b")
+                                          ("a" "/ssh:box:" "/ssh:box:a")
+                                          ("" "/ssh:box:/srv/" "/ssh:box:/srv/")
+                                          ("/ssh:other:/etc" "/ssh:box:/srv/" "/ssh:other:/etc")
+                                          ("/ssh:other:/etc" "/srv/" "/ssh:other:/etc")
+                                          ("/etc/hosts" "/srv/" "/etc/hosts")
+                                          ("a" "/srv/" "/srv/a")
+                                          ("" "/srv/" "/srv/"))
+          do (is string= place (place path directory) "~s from ~a" path directory))
+    (is string= (tuatara.io:native (tuatara.io:expand-path "./")) (place "" nil))
+    (is string= (tuatara.io:native (tuatara.io:expand-path "~/x")) (place "~/x" "/srv/"))))
+
+(defun remote-list-on (directory name)
+  "A function true once the selected window shows the rimu list of DIRECTORY,
+read, with point on the entry NAME, or with NAME NIL on any."
+  (lambda ()
+    (let ((list (funcall (remote-list-of directory))))
+      (and list (eq list (session-buffer tuatara.command:*editor*))
+           (or (null name)
+               (let ((entry (tuatara.defaults::list-entry-at list (tuatara.buffer:buffer-point list))))
+                 (and entry (string= name (tuatara.io:listed-name entry)))))))))
+
+(defun list-there-keys (directory)
+  "The step of REMOTE-SESSION listing DIRECTORY, a name on another machine."
+  (format nil "C-x C-f C-a C-k ~a C-j" (typed-keys directory)))
+
+(defun goto-path-keys (path)
+  "The keys going to PATH, taken as typed, from a rimu list."
+  (format nil "g p ~a C-j" (typed-keys path)))
+
+(defmacro with-lists-there ((there top) &body body)
+  "Run BODY with a stand-in for another machine, THERE its test directory and
+TOP the name of that on the machine box, holding sub/inner.txt, .hidden, plain.txt
+and links to a directory, to a file and to nothing; its lists killed after."
+  (let ((dir (gensym)) (log (gensym)))
+    `(if (null (sftp-server-program))
+         (skip "no sftp-server here" (true nil))
+         (with-stand-in-sftp (,dir ,log)
+           (let* ((,there (namestring ,dir)) (,top (concatenate 'string "/ssh:box:" ,there)))
+             (put-file (ensure-directories-exist (merge-pathnames "sub/inner.txt" ,dir)) "x")
+             (put-file (merge-pathnames ".hidden" ,dir) "x")
+             (put-file (merge-pathnames "plain.txt" ,dir) "x")
+             (loop for (to name) in '(("sub" "to-sub") ("sub/inner.txt" "to-inner") ("nowhere" "to-nothing"))
+                   do (sb-posix:symlink to (concatenate 'string ,there name)))
+             (unwind-protect (progn ,@body)
+               (kill-remote-lists)
+               (rimu-forget)))))))
+
+(define-test (remote-files rimu-path-there-lands-in-a-directory-or-on-a-file)
+  ;; g p in a list there: a path from the root, from the home there and from the list's directory, each a directory
+  ;; listed or a file listed in its directory, point on it and not opened, links to either too
+  (with-lists-there (there top)
+    (let* ((home (tuatara.io:slash-ended (tuatara.defaults::remote-real-path "box" "")))
+           (own (concatenate 'string "in-home-" (tuatara.io:native-file-name there)))
+           (in-home (concatenate 'string home own)))
+      (put-file in-home "x")
+      (unwind-protect
+           (loop for (typed directory name) in `((,(concatenate 'string there "sub") "sub/" nil)
+                                                 (,(concatenate 'string there "sub/") "sub/" nil)
+                                                 (,(concatenate 'string there "sub/inner.txt") "sub/" "inner.txt")
+                                                 (,(concatenate 'string there "sub/inner.txt/") "sub/" "inner.txt")
+                                                 (,(concatenate 'string there "sub/../plain.txt") "" "plain.txt")
+                                                 ("plain.txt" "" "plain.txt")
+                                                 ("sub/inner.txt" "sub/" "inner.txt")
+                                                 (".hidden" "" ".hidden")
+                                                 ("to-sub" "to-sub/" nil)
+                                                 ("to-inner" "" "to-inner")
+                                                 (,(concatenate 'string "~/" own) :home ,own)
+                                                 ("~/" :home nil)
+                                                 ("~" :home nil)
+                                                 ("/" :root nil))
+                 for lands = (case directory
+                               (:home (concatenate 'string "/ssh:box:" home))
+                               (:root "/ssh:box:/")
+                               (t (concatenate 'string top directory)))
+                 do (kill-remote-lists)
+                    (let ((landed nil))
+                      (remote-session (list-there-keys top) (list :until (remote-list-on top nil))
+                                      (goto-path-keys typed)
+                                      (list :until (lambda () (setf landed (funcall (remote-list-on lands name)))) 10))
+                      (true landed "~a lands in ~a~@[ on ~a~]" typed lands name)
+                      (false (remote-buffer-of (concatenate 'string top "plain.txt")) "nothing is opened")))
+        (delete-file in-home)))))
+
+(define-test (remote-files rimu-path-names-its-own-machine)
+  ;; a path /ssh:HOST:/path is on the machine it names, a file listed in its directory, from a list here and from one
+  ;; of another machine
+  (with-lists-there (there top)
+    (let ((other (concatenate 'string "/ssh:other:" there)))
+      (dolist (from (list there top))
+        (kill-remote-lists)
+        (let ((landed nil))
+          (remote-session (list-there-keys from) (list :until (remote-list-on from nil))
+                          (goto-path-keys (concatenate 'string other "plain.txt"))
+                          (list :until (lambda () (setf landed (funcall (remote-list-on other "plain.txt")))) 10))
+          (true landed "from ~a" from))))))
+
+(define-test (remote-files rimu-path-that-names-nothing-there)
+  ;; a path that names nothing there, or a link that leads nowhere, is said and the list stays, from a list here too;
+  ;; what would not show as it is in the name typed is written out
+  (with-lists-there (there top)
+    (dolist (from (list there top))
+      (dolist (name (list "nothing-here" "to-nothing" (format nil "odd~cname" (code-char #x202E))))
+        (let ((stays nil))
+          (let ((said (session-messages (list-there-keys from) (list :until (remote-list-on from nil))
+                                        (goto-path-keys (concatenate 'string top name))
+                                        (list :until (lambda () (search "nothing is there" (messages-since-step))) 10)
+                                        (lambda () (setf stays (funcall (remote-list-on from nil)))))))
+            (true (search "nothing is there" said) "~a from ~a: ~a" name from said)
+            (false (find (code-char #x202E) said))
+            (true stays)))))))
+
+(define-test (remote-files rimu-path-on-a-machine-that-does-not-answer)
+  ;; a machine that cannot be reached, and one ssh cannot be given, are said with why, and the list stays
+  (with-stand-in-sftp (dir log :before "echo 'connect to host box port 22: Connection refused' >> \"$own\"; exit 255")
+    (let ((here (namestring dir)))
+      (unwind-protect
+           (loop for (path words) in '(("/ssh:box:/etc/hosts" "Connection refused") ("/ssh:-oX:/etc" "-oX"))
+                 do (let* ((stays nil)
+                           (said (session-messages (list-there-keys here) (list :until (remote-list-on here nil))
+                                                   (goto-path-keys path)
+                                                   (list :until (lambda () (search words (messages-since-step))) 20)
+                                                   (lambda () (setf stays (funcall (remote-list-on here nil)))))))
+                      (true (search words said) "~a: ~a" path said)
+                      (true stays)
+                      (false (remote-rimu-buffer))))
+        (rimu-forget)))))
+
+(define-test (remote-files rimu-path-there-completed-from-there)
+  ;; the entries offered are those of the machine, asked for by its name: of the list's directory while nothing is
+  ;; typed, of / and ~/ there; the question names the machine
+  (with-lists-there (there top)
+    (let ((asked '()) (f nil))
+      (sb-int:encapsulate 'tuatara.defaults::directory-candidates 'seen
+                          (lambda (function expanded &rest arguments)
+                            (push (tuatara.io:native expanded) asked)
+                            (apply function expanded arguments)))
+      (unwind-protect
+           (setf f (remote-session (list-there-keys top) (list :until (remote-list-on top nil))
+                                   (lambda () (setf asked '()))
+                                   "g p"
+                                   (list :until (lambda ()
+                                                  (tuatara.frontend.fake:fake-frame-showing
+                                                   (tuatara.command:editor-frontend tuatara.command:*editor*)
+                                                   "to-inner"))
+                                         10)
+                                   "~ /" (list :wait 0.2) "C-a C-k /" (list :wait 0.2) "C-g"))
+        (sb-int:unencapsulate 'tuatara.defaults::directory-candidates 'seen))
+      (is equal (list top "/ssh:box:~/" "/ssh:box:/") (remove-duplicates (reverse asked) :test #'string= :from-end t))
+      (true (tuatara.frontend.fake:fake-frame-showing f "Go to path on box: "))
+      ;; an entry chosen is gone to
+      (let ((landed nil))
+        (remote-session (list-there-keys top) (list :until (remote-list-on top nil))
+                        "g p p l a i n" (list :wait 0.3) "RET"
+                        (list :until (lambda () (setf landed (funcall (remote-list-on top "plain.txt")))) 10))
+        (true landed)))))
+
+(define-test (remote-files rimu-path-from-a-safe-list-there)
+  ;; a list opened safely opens the next safely
+  (with-lists-there (there top)
+    (let ((sub (concatenate 'string top "sub/")))
+      (remote-session (list-there-keys top) (list :until (remote-list-on top nil))
+                      (lambda () (setf (tuatara.io:safe-visit-p (remote-rimu-buffer)) t))
+                      (goto-path-keys "sub/inner.txt") (list :until (remote-list-on sub "inner.txt") 10))
+      (let ((list (funcall (remote-list-of sub))))
+        (true list)
+        (true (and list (tuatara.io:safe-visit-p list)))))))
+
+(defun call-with-answers-held (path function)
+  "Call FUNCTION with a function that lets the server's answers about PATH
+come; until it is called whoever asks what PATH is waits, or is stopped."
+  (let ((free nil))
+    (sb-int:encapsulate 'tuatara.defaults::remote-attributes 'held
+                        (lambda (inner host asked &rest arguments)
+                          (when (string= asked path)
+                            (loop until free do (tuatara.runtime:job-check-stop) (sleep 0.01)))
+                          (apply inner host asked arguments)))
+    (unwind-protect (funcall function (lambda () (setf free t)))
+      (setf free t)
+      (sb-int:unencapsulate 'tuatara.defaults::remote-attributes 'held))))
+
+(define-test (remote-files rimu-path-there-late-or-given-up)
+  ;; while the machine has not answered, keys are; C-g gives the place up; another place asked for since is the one
+  ;; gone to; a window that shows something else by the time of the answer is left so
+  (with-lists-there (there top)
+    (let ((sub (concatenate 'string top "sub/")) (slow (concatenate 'string there "sub")))
+      (flet ((looking-p () (tuatara.runtime:jobs-of (funcall (remote-list-of top)) :running t))
+             (current () (tuatara.buffer:buffer-name (session-buffer tuatara.command:*editor*))))
+        (macrolet ((held ((release) &body steps)
+                     `(progn
+                        (kill-remote-lists)
+                        (call-with-answers-held
+                         slow
+                         (lambda (,release)
+                           (session-messages (list-there-keys top) (list :until (remote-list-on top nil))
+                                             (goto-path-keys slow) (list :until #'looking-p 10)
+                                             ,@steps))))))
+          ;; C-g
+          (let ((said (held (release)
+                        "C-g" (list :until (lambda () (not (looking-p))) 10) release (list :wait 0.3)
+                        (lambda () (true (funcall (remote-list-on top nil)))))))
+            (false (funcall (remote-list-of sub)))
+            (false (search "not done" said)))
+          ;; another place asked for since
+          (held (release)
+            (goto-path-keys "plain.txt") (list :until (remote-list-on top "plain.txt") 10)
+            release (list :wait 0.3)
+            (lambda () (true (funcall (remote-list-on top "plain.txt")))))
+          (false (funcall (remote-list-of sub)))
+          ;; gone on to another buffer, the keys answered meanwhile
+          (let ((said (held (release)
+                        "C-x b * M e s s a g e s * RET" (lambda () (is string= "*Messages*" (current)))
+                        release
+                        (list :until (lambda () (search "went on to something else" (messages-since-step))) 10)
+                        (lambda () (is string= "*Messages*" (current))))))
+            (true (search "went on to something else" said)))
+          (false (funcall (remote-list-of sub)))
+          ;; answered late, the window as it was
+          (held (release) release (list :until (remote-list-on sub nil) 10))
+          (true (funcall (remote-list-of sub))))))))
+
+(defun window-lists ()
+  "The names of the buffers the windows of the frame show."
+  (mapcar (lambda (window) (tuatara.buffer:buffer-name (tuatara.display:window-buffer window)))
+          (tuatara.defaults::frames-windows)))
+
+(define-test (remote-files rimu-path-there-left-by-other-ways)
+  ;; the list gone into another directory, or another path asked for from it that is on this computer: a late answer
+  ;; moves nothing and says nothing; another window selected: said, neither window moved
+  (with-lists-there (there top)
+    (put-file (ensure-directories-exist (concatenate 'string there "aside/x.txt")) "x")
+    (let ((aside (concatenate 'string top "aside/")) (sub (concatenate 'string top "sub/"))
+          (slow (concatenate 'string there "sub")))
+      (labels ((looking-p () (find-if (lambda (job) (search "looking for" (tuatara.runtime:job-told job)))
+                                      tuatara.runtime:*jobs*))
+               (said-late (from typed &rest steps)
+                 (kill-remote-lists)
+                 (call-with-answers-held
+                  slow
+                  (lambda (release)
+                    (apply #'session-messages (list-there-keys from) (list :until (remote-list-on from nil))
+                           (goto-path-keys typed) (list :until #'looking-p 10)
+                           (substitute release :release steps))))))
+        (let ((said (said-late top slow "RET" (list :until (remote-list-on aside nil) 10)
+                               :release (list :until (lambda () (not (looking-p))) 10) (list :wait 0.3)
+                               (lambda () (true (funcall (remote-list-on aside nil)) "the list stays where it went")))))
+          (false (search "not listed" said)))
+        (false (funcall (remote-list-of sub)))
+        (let ((said (said-late there (concatenate 'string "/ssh:box:" slow)
+                               (goto-path-keys (concatenate 'string there "aside/x.txt"))
+                               (list :until (remote-list-on (concatenate 'string there "aside/") "x.txt") 10)
+                               :release (list :until (lambda () (not (looking-p))) 10) (list :wait 0.3)
+                               (lambda ()
+                                 (true (funcall (remote-list-on (concatenate 'string there "aside/") "x.txt")))))))
+          (false (search "not listed" said)))
+        (false (funcall (remote-list-of sub)))
+        (let* ((before nil)
+               (said (said-late top slow "C-x 2 C-x o" (lambda () (setf before (window-lists)))
+                                :release
+                                (list :until (lambda () (search "went on to something else" (messages-since-step))) 10)
+                                (lambda ()
+                                  (is = 2 (length before))
+                                  (is equal before (window-lists))))))
+          (true (search "went on to something else" said)))
+        (false (funcall (remote-list-of sub)))))))
+
+(defun play-steps (keys)
+  "The steps of REMOTE-SESSION that play KEYS, as recorded, a prefix argument
+before the key that plays them when KEYS is a list (KEYS ARGUMENT)."
+  (destructuring-bind (keys &optional argument) (if (listp keys) keys (list keys))
+    (list (lambda ()
+            (tuatara-user:define-recorded-keys 'tuatara-user::test-recorded-there keys)
+            (tuatara-user:bind-key "C-c y" 'tuatara-user::test-recorded-there))
+          (format nil "~@[C-u ~{~a ~}~]C-c y" (and argument (coerce (format nil "~d" argument) 'list))))))
+
+(defun marked-names (directory)
+  "The names marked in the rimu list of DIRECTORY there is, in order; NIL for no list."
+  (let ((list (find-if (lambda (buffer)
+                         (and (tuatara.defaults::rimu-list-p buffer)
+                              (equal directory (tuatara.defaults::rimu-list-directory buffer))))
+                       tuatara.buffer:*buffers*)))
+    (when list
+      (let ((marks (tuatara.defaults::rimu-marks-here list)))
+        (sort (loop for key being the hash-keys of (or marks (make-hash-table))
+                    collect (tuatara.io:native-file-name key))
+              #'string<)))))
+
+(defun call-with-listings-held (function)
+  "Call FUNCTION with a function of the path of a directory on the server, whose
+listing whoever reads it then waits for, until that is called with another or
+with NIL."
+  (let ((held nil))
+    (flet ((bare (path) (string-right-trim "/" path)))
+      (sb-int:encapsulate 'tuatara.defaults::remote-listing 'held
+                          (lambda (inner host asked &rest arguments)
+                            (loop while (and held (string= (bare asked) (bare held))) do (sleep 0.01))
+                            (apply inner host asked arguments)))
+      (unwind-protect (funcall function (lambda (path) (setf held path)))
+        (setf held nil)
+        (sb-int:unencapsulate 'tuatara.defaults::remote-listing 'held)))))
+
+(defun said-now ()
+  "What the echo area of the running editor says, or the empty string."
+  (or (tuatara.command:editor-message tuatara.command:*editor*) ""))
+
+(define-test (remote-files recorded-keys-act-in-the-place-gone-to)
+  ;; the keys after g p, RET, h, g l and g h in a play act in the list gone to, on the file gone to, never in the list
+  ;; left; a key that marks nothing too, and so in each of many plays
+  (with-lists-there (there top)
+    (put-file (concatenate 'string there "sub/a.txt") "x")
+    (put-file (ensure-directories-exist (concatenate 'string there "aside/x.txt")) "x")
+    (let ((sub (concatenate 'string top "sub/")) (aside (concatenate 'string top "aside/"))
+          ;; a busy computer is no reason to stop here
+          (tuatara.defaults::*save-wait* 10))
+      (flet ((played (keys)
+               (kill-remote-lists)
+               (let ((said nil))
+                 (apply #'remote-session
+                        (append (list (list-there-keys top) (list :until (remote-list-on top nil)))
+                                (play-steps keys) (list (lambda () (setf said (said-now))))))
+                 (false (search "stopped" said) "~s: ~a" keys said))))
+        (played (format nil "~a d" (goto-path-keys "sub")))
+        (is equal '("a.txt") (marked-names sub))
+        (is equal '() (marked-names top))
+        ;; the list of sub is there already, point elsewhere in it
+        (played (format nil "~a ~a ~a d" (goto-path-keys "sub") (goto-path-keys (concatenate 'string there "plain.txt"))
+                        (goto-path-keys (concatenate 'string there "sub/inner.txt"))))
+        (is equal '("inner.txt") (marked-names sub))
+        (is equal '() (marked-names top))
+        (played (format nil "~a H" (goto-path-keys "sub")))
+        (true (tuatara.buffer:buffer-local (funcall (remote-list-of sub)) 'tuatara.defaults::rimu-dotfiles))
+        ;; into aside, the first entry, back out and in again
+        (played "RET d")
+        (is equal '("x.txt") (marked-names aside))
+        (played "RET h d")
+        (is equal '("aside") (marked-names top))
+        (played "RET h g l d")
+        (is equal '("x.txt") (marked-names aside))
+        (is equal '() (marked-names top))
+        (played (list (format nil "~a d ~a d" (goto-path-keys (concatenate 'string there "sub/inner.txt"))
+                              (goto-path-keys (concatenate 'string there "aside")))
+                      20))
+        (is equal '("inner.txt") (marked-names sub))
+        (is equal '("x.txt") (marked-names aside))))))
+
+(define-test (remote-files recorded-keys-stop-where-the-place-is-not-reached)
+  ;; a play whose g p, RET, h, g l or g h does not get there stops before the next key, however many plays were asked
+  ;; for: nothing there, an answer or a listing that comes late, which moves the list after the play, or is given up
+  ;; with C-g and then moves nothing
+  (with-lists-there (there top)
+    (put-file (concatenate 'string there "sub/a.txt") "x")
+    (put-file (ensure-directories-exist (concatenate 'string there "aside/x.txt")) "x")
+    (let ((sub (concatenate 'string top "sub/")) (aside (concatenate 'string top "aside/")) (said nil))
+      (labels ((played (keys &key before after)
+                 (kill-remote-lists)
+                 (setf said nil)
+                 (apply #'remote-session
+                        (append (list (list-there-keys top) (list :until (remote-list-on top nil)))
+                                before (play-steps keys) (list (lambda () (setf said (said-now)))) after))
+                 (true (search "topped" said) "~s: ~a" keys said)
+                 (dolist (directory (list top sub aside))
+                   (is equal '() (marked-names directory) "~s in ~a" keys directory))))
+        (dolist (argument '(1 50))
+          (played (list (format nil "~a d" (goto-path-keys "nowhere")) argument))
+          (true (search "nothing is there" said) "~a" said))
+        (call-with-answers-held
+         (concatenate 'string there "sub")
+         (lambda (release)
+           (played (list (format nil "~a d" (goto-path-keys "sub")) 50)
+                   :after (list release (list :until (remote-list-on sub nil) 10)))))
+        (true (funcall (remote-list-of sub)) "the list goes there after the play")
+        (call-with-answers-held
+         (concatenate 'string there "sub")
+         (lambda (release)
+           (played (format nil "~a d" (goto-path-keys "sub"))
+                   :after (list "C-g" release (list :wait 0.5) (lambda () (true (funcall (remote-list-on top nil))))))))
+        (false (funcall (remote-list-of sub)))
+        ;; what the place is known at once, its entries late: a new list, one there already with point on another
+        ;; entry, and each of the other keys that go somewhere
+        (call-with-listings-held
+         (lambda (hold)
+           (flet ((late (path keys &rest before)
+                    (played keys :before (append before (list (lambda () (funcall hold path))))
+                                 :after (list (lambda () (funcall hold nil)) (list :wait 0.3)))
+                    (true (search "still being read" said) "~s: ~a" keys said)))
+             (let ((in-sub (concatenate 'string there "sub")) (in-aside (concatenate 'string there "aside"))
+                   (inside (list :until (remote-list-on aside nil))) (back (list :until (remote-list-on top "aside"))))
+               (late in-sub (format nil "~a d" (goto-path-keys "sub")))
+               (late in-sub (format nil "~a d" (goto-path-keys "sub/inner.txt"))
+                     (goto-path-keys "sub") (list :until (remote-list-on sub "a.txt"))
+                     (goto-path-keys (concatenate 'string there "plain.txt"))
+                     (list :until (remote-list-on top "plain.txt")))
+               (late in-aside "RET d")
+               (late there "h d" "RET" inside)
+               (late in-aside "g l d" "RET" inside "h" back)
+               (late (tuatara.defaults::remote-real-path "box" "") "g h d")))))))))
+
+(define-test (remote-files keys-recorded-wait-for-the-place-gone-to)
+  ;; while keys are recorded, g p and RET wait for the place as they do in a play, so that the next key marks an entry
+  ;; there; one still late is told of, and the keys then act on the list as it is
+  (with-lists-there (there top)
+    (put-file (concatenate 'string there "sub/a.txt") "x")
+    (put-file (ensure-directories-exist (concatenate 'string there "aside/x.txt")) "x")
+    (let ((sub (concatenate 'string top "sub/")) (aside (concatenate 'string top "aside/")) (said nil)
+          (tuatara.defaults::*rimu-read-wait* 0.001))
+      (flet ((recorded (keys &rest after)
+               (kill-remote-lists)
+               (apply #'remote-session (list-there-keys top) (list :until (remote-list-on top nil))
+                      "C-x (" keys (lambda () (setf said (said-now))) (append after (list "d" "C-x )")))))
+        (sb-int:encapsulate 'tuatara.defaults::remote-listing 'slow
+                            (lambda (function &rest arguments) (sleep 0.3) (apply function arguments)))
+        (unwind-protect
+             (let ((tuatara.defaults::*save-wait* 10))
+               (recorded (goto-path-keys "sub"))
+               (is equal '("a.txt") (marked-names sub))
+               (recorded "RET")
+               (is equal '("x.txt") (marked-names aside)))
+          (sb-int:unencapsulate 'tuatara.defaults::remote-listing 'slow))
+        (let ((tuatara.defaults::*save-wait* 0.1))
+          (call-with-answers-held
+           (concatenate 'string there "sub")
+           (lambda (release)
+             (recorded (goto-path-keys "sub") release (list :until (remote-list-on sub nil) 10))
+             (true (search "Keys recorded now act on the list as it is" said) "~a" said)))
+          (call-with-listings-held
+           (lambda (hold)
+             (funcall hold (concatenate 'string there "aside"))
+             (recorded "RET" (lambda () (funcall hold nil)) (list :until (remote-list-on aside "x.txt") 10))
+             (true (search "Keys recorded now act on the list as it is" said) "~a" said))))))))
+
+(define-test (remote-files recorded-keys-stop-at-a-machine-not-reached)
+  ;; a machine that refuses, one still connecting and one that asks for a password: the play stops, the next key marks
+  ;; nothing in the list left, and the question is left to you, its answer none of the recorded keys
+  (dolist (kind '(:refuses :slow :asks))
+    (with-stand-in-sftp (dir log :before (ecase kind
+                                           (:refuses "echo 'port 22: Connection refused' >> \"$own\"; exit 255")
+                                           (:slow "sleep 2")
+                                           (:asks (asking-before dir "me@box's password: "))))
+      (let ((here (namestring dir)) (said nil) (list-here nil))
+        (put-file (merge-pathnames "plain.txt" dir) "x")
+        (unwind-protect
+             (progn
+               (setf said (apply #'session-messages
+                                 (append (list (list-there-keys here)
+                                               (list :until (lambda ()
+                                                              (setf list-here (funcall (remote-list-on here nil))))))
+                                         (play-steps (format nil "~a d" (goto-path-keys
+                                                                         (concatenate 'string "/ssh:box:" here))))
+                                         (when (eq kind :asks)
+                                           (list (list :until #'minibuffer-up-p 20) "C-g" (list :wait 0.3))))))
+               (true (search "stopped" said) "~(~a~): ~a" kind said)
+               (true list-here)
+               (is equal '() (marked-names here) "~(~a~)" kind)
+               (when (eq kind :asks)
+                 (false (probe-file (merge-pathnames "said" dir)) "no recorded key answered the question")))
+          (kill-remote-lists)
+          (rimu-forget))))))
+
+(define-test (remote-files connecting-said-to-who-comes-later)
+  ;; the path typed there is given up before a connection has taken long enough to be told of, and another one asked
+  ;; for after that, while it is still being made: that it is, is said then
+  (with-stand-in-sftp (dir log :before "sleep 5")
+    (let* ((here (namestring dir)) (there (concatenate 'string "/ssh:box:" here)) (early nil) (said nil))
+      (unwind-protect
+           (remote-session (list-there-keys here) (list :until (remote-list-on here nil))
+                           (format nil "g p ~a" (typed-keys there)) (list :until (lambda () (probe-file log)) 10)
+                           "C-g" (list :wait 2) (lambda () (setf early (said-now)))
+                           (goto-path-keys there)
+                           (list :until (lambda () (setf said (equal "Connecting to box..." (said-now)))) 2.5))
+        (kill-remote-lists)
+        (rimu-forget))
+      (is equal "Quit" early)
+      (true said))))
+
+(define-test (remote-files sizes-there-given-by-their-own-thread)
+  ;; whether the sizes are wanted is asked by other threads too, those waiting for the same connection: that only
+  ;; looks, and gives the lists nothing, though a size found has not been given yet
+  (with-lists-there (there top)
+    (dolist (name '("aa/" "bb/" "cc/")) (ensure-directories-exist (concatenate 'string there name)))
+    (let ((walks 0) (asked nil) (given-by '()) (other nil))
+      (sb-int:encapsulate 'tuatara.defaults::remote-tree-size 'asked
+                          (lambda (inner host directory &rest arguments &key wanted &allow-other-keys)
+                            (when (= 3 (incf walks))
+                              ;; long enough for the lists to be given the size found before
+                              (sleep 1)
+                              (sb-thread:join-thread
+                               (sb-thread:make-thread (lambda ()
+                                                        (setf other sb-thread:*current-thread*
+                                                              asked (multiple-value-list (funcall wanted)))))))
+                            (apply inner host directory arguments)))
+      (sb-int:encapsulate 'tuatara.defaults::rimu-column-ready 'by
+                          (lambda (inner &rest arguments)
+                            (push sb-thread:*current-thread* given-by)
+                            (apply inner arguments)))
+      (unwind-protect
+           (remote-session (list-there-keys top) (list :until (remote-list-on top nil)) "S"
+                           (list :until (lambda () asked) 20) (list :wait 0.3))
+        (sb-int:unencapsulate 'tuatara.defaults::rimu-column-ready 'by)
+        (sb-int:unencapsulate 'tuatara.defaults::remote-tree-size 'asked))
+      (is equal '(t) asked "still wanted")
+      (true given-by)
+      (false (member other given-by)))))
+
+(define-test (remote-files connecting-said-while-someone-waits)
+  ;; typing a name there has the listing offered make the connection: with it given up in the question, or with the
+  ;; path gone to and that given up, Quit stays; not given up, the connection is told of though the listing is not
+  ;; wanted any more, and the words go once it is made
+  (dolist (given-up '(:in-the-question :once-gone nil))
+    (with-stand-in-sftp (dir log :before "sleep 4")
+      (let* ((here (namestring dir)) (there (concatenate 'string "/ssh:box:" here)) (shown nil))
+        (flet ((message-now () (tuatara.command:editor-message tuatara.command:*editor*))
+               (looking-p () (find-if (lambda (job) (search "looking for" (tuatara.runtime:job-told job)))
+                                      tuatara.runtime:*jobs*)))
+          (unwind-protect
+               (progn
+                 (apply #'remote-session (list-there-keys here) (list :until (remote-list-on here nil))
+                        (format nil "g p ~a" (typed-keys there))
+                        ;; the stand-in is started: by the listing
+                        (list :until (lambda () (probe-file log)) 10)
+                        (ecase given-up
+                          (:in-the-question
+                           (list "C-g" (list :wait 2.5) (lambda () (setf shown (message-now)))))
+                          (:once-gone
+                           (list "C-j" (list :until #'looking-p 10) "C-g" (list :wait 2.5)
+                                 (lambda () (setf shown (message-now)))))
+                          ((nil)
+                           (list "C-j" (list :until (lambda () (equal "Connecting to box..." (message-now))) 10)
+                                 (list :until (remote-list-on there nil) 20) (list :wait 0.3)
+                                 (lambda () (setf shown (message-now)))))))
+                 (is equal (and given-up "Quit") shown "~(~a~)" given-up))
+            (kill-remote-lists)
+            (rimu-forget)))))))
+
+(define-test (remote-files rimu-path-there-given-up-says-nothing)
+  ;; a machine that answers while another path is being typed, which gives its own up: what is said of the other path
+  ;; stays in the echo area, that a connection was made put off till then and no longer said
+  (with-stand-in-sftp (dir log :before "sleep 4")
+    (let ((here (namestring dir)) (shown nil) (seconds tuatara.defaults::*ssh-connecting-seconds*))
+      (flet ((ended-p () (notany (lambda (job) (search "looking for" (tuatara.runtime:job-told job)))
+                                 (remove-if-not #'tuatara.runtime:job-running-p tuatara.runtime:*jobs*))))
+        (unwind-protect
+             (remote-session (lambda ()
+                               ;; for every thread; said once the second question is open
+                               (setf tuatara.defaults::*ssh-connecting-seconds* 2.5))
+                             (list-there-keys here) (list :until (remote-list-on here nil))
+                             (goto-path-keys (concatenate 'string "/ssh:box:" here)) "g p"
+                             (list :until #'ended-p 20) (list :wait 0.3)
+                             (format nil "~a C-j" (typed-keys "nowhere-at-all")) (list :wait 0.5)
+                             (lambda ()
+                               (setf shown (tuatara.command:editor-message tuatara.command:*editor*))
+                               (true (funcall (remote-list-on here nil)))))
+          (setf tuatara.defaults::*ssh-connecting-seconds* seconds)
+          (kill-remote-lists)
+          (rimu-forget)))
+      (true (search "nothing is there" (or shown "")) "shown: ~a" shown))))
+
+(define-test (remote-files rimu-path-there-hidden-by-a-filter)
+  ;; a file there that a search filter hides is said to be there, the filter kept
+  (with-lists-there (there top)
+    (let ((said (session-messages (list-there-keys top) (list :until (remote-list-on top nil))
+                                  "C-x / s t o - RET" (goto-path-keys "plain.txt")
+                                  (list :until (lambda () (search "is there" (messages-since-step))) 10)
+                                  (lambda () (true (tuatara.defaults::list-filters-on-p (remote-rimu-buffer)))))))
+      (true (search "plain.txt is there, but a search filter hides it" said) "~a" said))))
+
+(define-test (remote-files rimu-path-reason-seen-in-a-narrow-frame)
+  ;; at 80 columns the reason a machine gives is seen, the place named once at most, and *Messages* has it whole
+  (flet ((shown (path until)
+           (let ((tuatara-user:*modal-editing* nil) (row nil))
+             (auto-save-session
+              (list (list-there-keys (namestring (uiop:temporary-directory)))
+                    (list :until (lambda ()
+                                   (tuatara.defaults::rimu-list-p (session-buffer tuatara.command:*editor*))))
+                    (goto-path-keys path)
+                    (list :until (lambda () (search until (messages-since-step))) 20)
+                    (lambda () (setf row (tuatara.command:editor-message tuatara.command:*editor*))))
+              :width 80 :height 20)
+             (subseq row 0 (min 80 (length row))))))
+    (with-stand-in-sftp (dir log :before (format nil "echo 'ssh: connect to host ~a port 22: Connection refused' ~
+                                                      >> \"$own\"; exit 255"
+                                                 "a-long-name.of-a-machine.example.org"))
+      (let ((row (shown "/ssh:a-long-name.of-a-machine.example.org:/etc/hosts" "Connection refused")))
+        (true (search "ssh's log (may quote the server): ssh: " row) "~a" row)
+        (true (search "Connection refused" row) "~a" row)
+        (true (>= 1 (cl-ppcre:count-matches "/ssh:" row)))))
+    (with-lists-there (there top)
+      (let ((closed (concatenate 'string there "closed/")))
+        (put-file (ensure-directories-exist (concatenate 'string closed "x.txt")) "x")
+        (sb-posix:chmod closed 0)
+        (unwind-protect
+             (let ((row (shown (concatenate 'string top "closed/x.txt") "permission denied")))
+               (is eql 0 (search "permission denied" row) "~a" row)
+               (true (>= 1 (cl-ppcre:count-matches "/ssh:" row))))
+          (sb-posix:chmod closed #o755)))
+      ;; a long path that names nothing leaves room for the words, and is whole in *Messages*
+      (let ((path (format nil "~a~a" top (make-string 90 :initial-element #\n))) (start (messages-mark)))
+        (true (search "nothing is there" (shown path "nothing is there")))
+        (true (search (format nil "~a: nothing is there" path) (messages-since start)))))))
+
+(define-test (remote-files ssh-said-in-few-words)
+  ;; the last line of ssh's log, its middle left out when long, its control characters gone; NIL for an empty log
+  (flet ((brief (log) (tuatara.defaults::ssh-said-briefly (list (list nil log "")))))
+    (is equal "ssh's log (may quote the server): last" (brief (format nil "first~%last~%~%")))
+    (is equal "ssh's log (may quote the server): a[2Jb" (brief (format nil "a~c[2Jb" (code-char 27))))
+    (is equal nil (brief ""))
+    (let ((long (brief (format nil "start~a end" (make-string 100 :initial-element #\m)))))
+      (true (uiop:string-prefix-p "ssh's log (may quote the server): start" long))
+      (true (uiop:string-suffix-p long " end"))
+      (is = 80 (length long)))))
+
+(define-test (remote-files rimu-path-there-of-a-kind-not-told)
+  ;; a server that gives no permissions does not say what a place is: it is listed as a directory, not in the one
+  ;; above
+  (with-lists-there (there top)
+    (let ((landed nil))
+      (sb-int:encapsulate 'tuatara.defaults::remote-attributes 'untold
+                          (lambda (inner host asked &rest arguments)
+                            (let ((attributes (copy-list (apply inner host asked arguments))))
+                              (remf attributes :permissions)
+                              attributes)))
+      (unwind-protect
+           (remote-session (list-there-keys top) (list :until (remote-list-on top nil))
+                           (goto-path-keys "sub")
+                           (list :until (lambda ()
+                                          (setf landed (funcall (remote-list-on (concatenate 'string top "sub/") nil))))
+                                 10))
+        (sb-int:unencapsulate 'tuatara.defaults::remote-attributes 'untold))
+      (true landed))))
+
+(define-test (remote-files ssh-connecting-not-said-once-stopped)
+  ;; work asked to stop as it comes to say that it connects says nothing: Quit stays in the echo area
+  (dolist (stopped '(t nil))
+    (let ((job nil) (go-on nil) (shown nil))
+      (remote-session
+       (lambda ()
+         (setf job (tuatara.defaults::work-later
+                    nil "connecting"
+                    (lambda ()
+                      (sb-sys:without-interrupts
+                        (loop until go-on do (sleep 0.01))
+                        (tuatara.defaults::say-connecting "box" (tuatara.defaults::remote-work-wanted))))
+                    #'identity :failed #'identity))
+         (tuatara.command:message "Quit")
+         (when stopped (setf (car (tuatara.runtime:job-cancel job)) t))
+         (setf go-on t))
+       (list :until (lambda () (not (tuatara.runtime:job-running-p job))) 10) (list :wait 0.3)
+       (lambda () (setf shown (tuatara.command:editor-message tuatara.command:*editor*))))
+      (is equal (if stopped "Quit" "Connecting to box...") shown))))
+
 (define-test (remote-files rimu-jump-lists-the-directory-there)
   ;; C-x C-j in the buffer of a file there lists its directory there, never the copy's directory here
   (if (null (sftp-server-program))
@@ -2294,19 +2951,18 @@ the steps waiting until it is shown and until \\[recover-file] asks; its buffers
                (name (concatenate 'string "/ssh:box:" file)))
           (alexandria:write-string-into-file "one" file)
           (unwind-protect
-               (progn
-                 (remote-session (visit-keys name) (list :until (lambda () (remote-buffer-of name)))
-                                 ;; changed there meanwhile, and not to be read now
-                                 (list :until (lambda ()
-                                                (alexandria:write-string-into-file "changed elsewhere" file
-                                                                                   :if-exists :supersede)
-                                                (sb-posix:chmod file 0)
-                                                t))
-                                 "M->" (typed-keys "!") "C-x C-s"
-                                 (list :until (lambda () (search "is not written there" (messages-since-step)))))
-                 (let ((said (tuatara.buffer:buffer-string (tuatara.command::messages-buffer))))
-                   (true (search "changed on the server" said))
-                   (false (search "permission denied" said))))
+               (let ((said (session-messages
+                            (visit-keys name) (list :until (lambda () (remote-buffer-of name)))
+                            ;; changed there meanwhile, and not to be read now
+                            (list :until (lambda ()
+                                           (alexandria:write-string-into-file "changed elsewhere" file
+                                                                              :if-exists :supersede)
+                                           (sb-posix:chmod file 0)
+                                           t))
+                            "M->" (typed-keys "!") "C-x C-s"
+                            (list :until (lambda () (search "is not written there" (messages-since-step)))))))
+                 (true (search "changed on the server" said))
+                 (false (search "permission denied" said)))
             (sb-posix:chmod file #o600)
             (kill-remote-buffers))))))
 
@@ -3204,14 +3860,15 @@ through SSH_ASKPASS, writes the answer in said, and goes no further without one.
   (is string= "a b" (tuatara.defaults::ssh-question-words (format nil "a~%~%b~%"))))
 
 (define-test (remote-files ssh-connecting-said)
-  ;; a slow connection says so in the echo area, and no longer once done
+  ;; a slow connection says so in the echo area, and no longer once done; the name taken as typed, as
+  ;; RET waits in the question, where it is not said, for the entries offered
   (when (sftp-server-program)
-    (with-stand-in-sftp (dir log :before "sleep 2")
+    (with-stand-in-sftp (dir log :before "sleep 4")
       (let* ((file (format nil "~an.txt" (namestring dir))) (name (format nil "/ssh:box:~a" file)))
         (alexandria:write-string-into-file "text" file)
         (unwind-protect
              (let ((frontend
-                     (remote-session (visit-keys name)
+                     (remote-session (list-there-keys name)
                                      (list :until (lambda ()
                                                     (let ((buffer (remote-buffer-of name)))
                                                       (and buffer
@@ -4515,12 +5172,12 @@ killed after."
           (alexandria:write-byte-vector-into-file
            (make-array (* 64 tuatara.defaults::+sftp-piece+) :element-type '(unsigned-byte 8) :initial-element 7) file)
           (let ((link (tuatara.defaults::sftp-link "box")))
-            (sb-ext:atomic-incf (tuatara.defaults::sftp-link-wanting link))
+            (push (constantly t) (tuatara.defaults::sftp-link-wanting link))
             (let ((fd (sb-posix:open copy (logior sb-posix:o-creat sb-posix:o-wronly) #o600)))
               (unwind-protect
                    (tuatara.defaults::remote-download "box" file fd :on-piece (lambda () (incf lots)))
                 (sb-posix:close fd)
-                (sb-ext:atomic-decf (tuatara.defaults::sftp-link-wanting link)))))
+                (pop (tuatara.defaults::sftp-link-wanting link)))))
           (true (> lots 1) "more than one lot, ~d" lots)))))
 
 
@@ -4882,7 +5539,7 @@ answers each of the names NAMES."
                (is eq :done ended "the waiting work ended")
                (is equal '(:stopped nil nil) results)
                ;; none is counted as waiting still, and the lock is its holder's as before
-               (is = 0 (tuatara.defaults::sftp-link-wanting link))
+               (is eq '() (tuatara.defaults::sftp-link-wanting link))
                (true (sb-thread:holding-mutex-p (tuatara.defaults::sftp-link-lock link)))))
         (sb-thread:release-mutex (tuatara.defaults::sftp-link-lock link))
         (when (and thread (sb-thread:thread-alive-p thread))

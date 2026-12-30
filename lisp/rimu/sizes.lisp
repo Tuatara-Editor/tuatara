@@ -267,7 +267,10 @@ that time too."
                         ;; and such a sum is shown but not kept
                         (if (remote-name-p path)
                             (handler-case (multiple-value-bind (host there) (remote-name-parts path)
-                                            (remote-tree-size host (tuatara.io:slash-ended there) :wanted #'wanted))
+                                            (remote-tree-size host (tuatara.io:slash-ended there)
+                                                              :wanted (lambda ()
+                                                                        (rimu-size-wanted-p directory entries))
+                                                              :before-each #'tell))
                               (tuatara.io:file-system-error () (setf lost t) :none))
                             (handler-case (tuatara.io:tree-size path :wanted #'wanted)
                               (tuatara.io:file-system-error () :none)))))
@@ -316,5 +319,6 @@ each save forget the sizes kept above the file saved."
                    :documentation "How much the entry takes: a directory with everything under it; on another
 machine a file of several names counted once for each, a drive mounted below counted in.")
   (define-key *rimu-keymap* "S" 'rimu-toggle-sizes)
+  (commands-for-mode 'rimu-mode "a rimu list (\\[rimu])" 'rimu-toggle-sizes)
   (pushnew 'rimu-toggle-sizes *rimu-disk-commands*)
   (pushnew 'rimu-forget-saved *after-save-functions*))

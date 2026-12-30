@@ -366,6 +366,20 @@ that the machine on the way to HOST, the host as you named it, was not reached
                            (and way (list way))))))
       (and parts (format nil "~{~a~^; ~}" parts)))))
 
+(defun ssh-said-briefly (written &optional host)
+  "What matters most of what ssh wrote, WRITTEN (SSH-WRITTEN): that the machine
+on the way to HOST was not reached (SSH-WAY-WORDS), which may be longer than a
+line of a terminal; else the last line of its log, cleaned and said to be one
+that may quote the server, in 80 columns at most, a long one without its middle,
+as its end says what went wrong. NIL when its log is empty. SSH-SAID-WORDS gives
+the whole."
+  (or (ssh-way-words written host)
+      (let ((line (car (last (loop for part in written append (ssh-log-lines (second part)))))))
+        (and line
+             ;; 80 columns in all
+             (format nil "ssh's log (may quote the server): ~a"
+                     (tuatara.display:fit-columns (tuatara.frontend:shown-words line) '() 46 :middle t))))))
+
 (defun ssh-machine (host)
   "The machine ssh reaches for HOST ([user@]machine, or an alias of its
 configuration), as hostname:port from what ssh makes of its configuration

@@ -767,7 +767,8 @@ no git column, and the list is read again after each change you make, not as
 files change. ~S~ does show sizes there, read in the background a directory at
 a time over the same connection, with nothing run on the server; chapter 11
 says how they may differ from sizes on your computer. ~g h~ lists your home
-directory on the server, and ~g l~ the directory listed before. In the buffer
+directory on the server, ~g l~ the directory listed before, and ~g p~ the place
+a path typed names on the server. In the buffer
 of a file on the server, ~C-x C-j~ lists its directory there, with the cursor
 on the file.
 

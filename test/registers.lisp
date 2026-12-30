@@ -191,7 +191,7 @@ text, a rectangle or a number in, C-x r j goes back to a place, C-x r + adds, C-
 (define-test (registers safe-places-reopen-safely)
   ;; a place set in a file opened safely, and one in an evidence directory, reopen as safe buffers
   (with-case-directory (root evidence work)
-    (with-fresh-recent-files
+    (with-fresh-state
       (with-clean-registers
         (let ((plain (concatenate 'string work "plain.txt")) (a (concatenate 'string evidence "a.txt")))
           (put-file plain (format nil "one~%two~%"))
@@ -209,7 +209,7 @@ text, a rectangle or a number in, C-x r j goes back to a place, C-x r + adds, C-
 
 (define-test (registers insert-refused-in-read-only-buffers)
   (with-case-directory (root evidence work)
-    (with-fresh-recent-files
+    (with-fresh-state
       (with-clean-registers
         (let ((plain (concatenate 'string work "plain.txt")))
           (put-file plain "one")

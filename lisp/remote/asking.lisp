@@ -537,18 +537,26 @@ its values are returned."
                (when answering (sb-thread:join-thread answering :default nil))
                (when asking (close-ssh-asking asking)))))))))
 
-(defun say-connecting (host)
+(defun say-connecting (host wanted)
   "Say in the echo area, not in the record of messages, that a connection to
-HOST is being made; the words said, for UNSAY-CONNECTING."
-  (let ((words (format nil "Connecting to ~a..." host)))
+HOST is being made; returns a cell for UNSAY-CONNECTING, its first part the words
+said. Put off while a question is asked, it is never said once that was called or
+WANTED, a function of no arguments, is false, nobody waiting for the connection
+any more, so that it takes the place of nothing said since."
+  (let ((saying (list (format nil "Connecting to ~a..." host))))
     (when (away-from-editor-p)
-      (defer-action (lambda () (echo "~a" words)) :without-screen t))
-    words))
+      (defer-action (lambda ()
+                      (let ((words (car saying)))
+                        (when (and words (funcall wanted)) (echo "~a" words))))
+          :without-screen t))
+    saying))
 
-(defun unsay-connecting (words)
-  "Clear WORDS, as SAY-CONNECTING said them, from the echo area, unless something else is shown there now."
-  (when (away-from-editor-p)
-    (defer-action (lambda ()
-                    (when (equal words (editor-message *editor*))
-                      (setf (editor-message *editor*) nil)))
-        :without-screen t)))
+(defun unsay-connecting (saying)
+  "Clear from the echo area what SAY-CONNECTING, which returned SAYING, said, unless
+something else is shown there now."
+  (let ((words (shiftf (car saying) nil)))
+    (when (away-from-editor-p)
+      (defer-action (lambda ()
+                      (when (equal words (editor-message *editor*))
+                        (setf (editor-message *editor*) nil)))
+          :without-screen t))))

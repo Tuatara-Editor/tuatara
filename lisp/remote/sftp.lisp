@@ -225,9 +225,10 @@ thread at a time, holding LOCK. PROCESS is the ssh reaching it. FD is this end
 of the local socket ssh reads and writes. INBOX and OUTBOX are what the server
 said and not yet read, and what is to be sent. DIRECTORY is a private directory
 holding what ssh said on its error output. NEXT-ID is the number of the last
-request. WAITING is how many requests sent have no answer yet. WANTING is how
-many threads wait for the connection, for which whoever holds it gives it up
-between its pieces (SFTP-LET-OTHERS-IN). GENERATION is counted up as the
+request. WAITING is how many requests sent have no answer yet. WANTING has
+a function for each thread that waits for the connection, true while its work is
+still wanted (REMOTE-WORK-WANTED); for them whoever holds it gives it up between
+its pieces (SFTP-LET-OTHERS-IN). GENERATION is counted up as the
 connection is closed, so that a handle of one connection is never used on the
 next. EXTENSIONS is the names of the extensions the server offers. REAL-PATHS
 is where paths lead there as asked once for this connection
@@ -245,7 +246,8 @@ held again. FD is NIL while no connection is open."
   (next-id 0 :type (unsigned-byte 32) :documentation "The number of the last request sent over LINK.")
   (waiting 0 :type fixnum :documentation "How many requests sent over LINK have no answer yet.")
   (extensions '() :documentation "The names of the extensions LINK's server offers.")
-  (wanting 0 :type sb-ext:word :documentation "How many threads wait for LINK's connection.")
+  (wanting '() :type list
+           :documentation "For each thread waiting for LINK's connection, a function true while its work is wanted.")
   (generation 0 :type fixnum :documentation "How many times LINK's connection has been closed.")
   (asking nil :documentation "How LINK's ssh asks you what it needs, an SSH-ASKING, while it connects, or NIL.")
   (real-paths (make-hash-table :test 'equal) :read-only t
@@ -311,9 +313,18 @@ connected again when next used."
 this end refuses what it would do there: the connection stays good. CODE is the
 status the server answered with, NIL for a refusal of this end's own."))
 
-(define-condition sftp-broken (tuatara.io:file-system-error) ()
+(define-condition sftp-broken (tuatara.io:file-system-error)
+  ((brief :initarg :brief :initform nil :reader sftp-broken-brief))
   (:documentation "Signalled when the connection to a server is lost, or the
-server takes or says nothing in time: the connection is closed."))
+server takes or says nothing in time: the connection is closed. BRIEF is the
+reason in few words, for one line, or NIL when it has no shorter form."))
+
+(defun remote-failure-reason (condition)
+  "Why CONDITION, a TUATARA.IO:FILE-SYSTEM-ERROR of work on another machine, was
+signalled, in as few words as there are for it, to be shown on one line; the
+place it concerns is not named."
+  (or (and (typep condition 'sftp-broken) (sftp-broken-brief condition))
+      (tuatara.io:file-system-error-reason condition)))
 
 (define-condition sftp-left (tuatara.runtime:job-stopped) ()
   (:documentation "Signalled when work stopped while it waited to take back a
@@ -357,9 +368,10 @@ for the REASON FORMAT makes of ARGUMENTS, the connection lost."
 
 (defun sftp-await-ssh (link on-slow)
   "Wait until LINK's ssh has something to say or is gone, answering what it
-asks meanwhile (ANSWER-SSH-QUESTION); calling ON-SLOW, once, when that has
-taken *SSH-CONNECTING-SECONDS*. Time you take to answer does not count. The
-deadline for its first answer: *REMOTE-SECONDS* after the last question. A
+asks meanwhile (ANSWER-SSH-QUESTION). Once that has taken
+*SSH-CONNECTING-SECONDS*, ON-SLOW is called again and again until it gives
+true. Returns the deadline for ssh's first answer: *REMOTE-SECONDS* after the
+last question, as the time you take to answer does not count. A
 FILE-SYSTEM-ERROR when a question goes unanswered."
   (let* ((fd (sftp-link-fd link))
          (asking (sftp-link-asking link))
@@ -377,20 +389,22 @@ FILE-SYSTEM-ERROR when a question goes unanswered."
              ((and (consp ready) (member fd ready)) (return deadline))
              ((tuatara.runtime:deadline-passed-p deadline) (return deadline))
              ((and (not slow) (tuatara.runtime:deadline-passed-p slow-at))
-              (setf slow t)
-              (funcall on-slow)))))))
+              (setf slow (funcall on-slow))))))))
 
 (defun sftp-connect (link)
   "Connect LINK: ssh started, killed with the editor, what it asks put to
 you when there is an editor to ask in (SFTP-AWAIT-SSH), and the version of the
 protocol agreed. A FILE-SYSTEM-ERROR saying why when it cannot be. The echo
-area says so while a connection takes more than a moment."
-  (let ((host (sftp-link-host link)) (said nil))
-    (unwind-protect
-         (progn (sftp-start-ssh link)
-                (sftp-agree-version link (lambda () (setf said (say-connecting host)))))
-      (close-link-asking link)
-      (when said (unsay-connecting said)))))
+area says so while a connection takes more than a moment and someone still waits
+for it: this work, or other work waiting for LINK, may be given up meanwhile."
+  (let ((host (sftp-link-host link)) (said nil) (mine (remote-work-wanted)))
+    (flet ((wanted-p () (or (funcall mine) (some #'funcall (sftp-link-wanting link)))))
+      (unwind-protect
+           (progn (sftp-start-ssh link)
+                  (sftp-agree-version link (lambda ()
+                                             (when (wanted-p) (setf said (say-connecting host #'wanted-p))))))
+        (close-link-asking link)
+        (when said (unsay-connecting said))))))
 
 (defun sftp-start-ssh (link)
   "Start LINK's ssh, this end of its socket in LINK, ready to ask what it
@@ -447,11 +461,14 @@ to be, or to quote, what may be the server's (SSH-SAID-WORDS)."
     (multiple-value-bind (words kind)
         (ssh-refusal-words written :host host :script (and directory (ssh-asking-script-path directory)))
       (if (member kind '(nil :unknown))
-          (sftp-break link "reach" "" "ssh could not reach it~@[: ~a~]~:[~;; a machine whose key ssh does not know yet ~
-                                       is refused: connect once with ssh ~a and check its key~]"
-                      (or words (ssh-said-words written host))
-                      (and (null (sftp-link-asking link)) (eq kind :unknown))
-                      host)
+          (error (sftp-condition
+                  'sftp-broken link "reach" ""
+                  "ssh could not reach it~@[: ~a~]~:[~;; a machine whose key ssh does not know yet ~
+                   is refused: connect once with ssh ~a and check its key~]"
+                  (list (or words (ssh-said-words written host))
+                        (and (null (sftp-link-asking link)) (eq kind :unknown))
+                        host)
+                  :brief (or words (ssh-said-briefly written host))))
           (sftp-break link "reach" "" "~a" words)))))
 
 (defun sftp-put-packet (link kind fields)
@@ -561,40 +578,45 @@ doing it is asked to stop."
 (defvar *remote-cancel* nil
   "A cons whose car turns true when the work on this thread with a server is
 no longer wanted, or a function of no arguments that then gives true; NIL for
-work that is only stopped as a job is.")
+work that is only stopped as a job is. Any thread may call the function, several
+at once, also for a moment after the work has ended (REMOTE-WORK-WANTED): it
+only looks, quickly, and changes nothing.")
+
+(defun remote-work-wanted ()
+  "A function of no arguments, for any thread to call, true while the work on this
+thread with a server is wanted: neither its job asked to stop nor the work
+itself cancelled (*REMOTE-CANCEL*)."
+  (let ((cancel *remote-cancel*) (stop (tuatara.runtime:current-job-cancel)))
+    (lambda () (not (or (car stop) (if (functionp cancel) (funcall cancel) (car cancel)))))))
 
 (defun remote-cancelled-p ()
-  "True when the work on this thread with a server is no longer wanted (*REMOTE-CANCEL*)."
-  (let ((cancel *remote-cancel*))
-    (if (functionp cancel) (funcall cancel) (and cancel (car cancel)))))
+  "True when the work on this thread with a server is to end: its job was asked
+to stop, or it is no longer wanted (REMOTE-WORK-WANTED)."
+  (not (funcall (remote-work-wanted))))
 
 (defun call-holding-sftp-link (link function)
   "Call FUNCTION, of no arguments, holding LINK's lock, and return what it
-returns. Whoever holds the lock is waited for, a quarter of a second at a
-time, with LINK told that one more waits (SFTP-LET-OTHERS-IN). The wait ends,
-the lock not taken, as a job asked to stop does, once the job doing the work
-is asked to stop or the work is no longer wanted (*REMOTE-CANCEL*). The lock
-is let go however FUNCTION ends, and a stop that comes just as the lock is
-taken leaves it free too."
-  (let ((waiting nil))
+returns. Whoever holds the lock is waited for, a quarter of a second at a time,
+with LINK told of the wait (SFTP-LINK-WANTING). The wait ends, the lock not
+taken, as a job asked to stop does, once the job doing the work is asked to stop
+or the work is no longer wanted (*REMOTE-CANCEL*). The lock is let go however
+FUNCTION ends, and a stop that comes just as the lock is taken leaves it free
+too."
+  (let ((wanted (remote-work-wanted)))
     (flet ((waited ()
-             ;; once, when the lock is taken or the wait ends
+             ;; when the lock is taken or the wait ends, however far it came
              (sb-sys:without-interrupts
-               (when waiting
-                 (sb-ext:atomic-decf (sftp-link-wanting link))
-                 (setf waiting nil)))))
+               (sb-ext:atomic-update (sftp-link-wanting link) (lambda (waiting) (remove wanted waiting))))))
       (unwind-protect
            (progn
              (sb-sys:without-interrupts
-               (sb-ext:atomic-incf (sftp-link-wanting link))
-               (setf waiting t))
+               (sb-ext:atomic-update (sftp-link-wanting link) (lambda (waiting) (cons wanted waiting))))
              (loop
                ;; taken and let go as one step, which no stop comes between
                (sb-thread:with-mutex ((sftp-link-lock link) :timeout 1/4)
                  (waited)
                  (return (funcall function)))
-               (when (remote-cancelled-p) (error 'tuatara.runtime:job-stopped))
-               (tuatara.runtime:job-check-stop)))
+               (unless (funcall wanted) (error 'tuatara.runtime:job-stopped))))
         (waited)))))
 
 (defun sftp-lost-p (condition)
@@ -856,8 +878,7 @@ longer wanted (*REMOTE-CANCEL*)."
            (when found (return-from sftp-each-name found))))
        (when (> (incf given (max 1 (length names))) most)
          (return :cut))
-       (when (remote-cancelled-p) (error 'tuatara.runtime:job-stopped))
-       (tuatara.runtime:job-check-stop)))))
+       (when (remote-cancelled-p) (error 'tuatara.runtime:job-stopped))))))
 
 (defun remote-listing (host directory)
   "The entries of DIRECTORY on HOST, a path ending in /, each (NAME . ATTRIBUTES),
@@ -971,13 +992,13 @@ ending as a job asked to stop does once the job doing the work is asked to
 stop or the work is no longer wanted (*REMOTE-CANCEL*): SFTP-LEFT is then
 signalled, the connection not held, its handles left to be closed when it
 is held again (SFTP-WITH-HANDLE)."
-  (when (plusp (sftp-link-wanting link))
+  (when (sftp-link-wanting link)
     (let ((generation (sftp-link-generation link)))
       (sb-thread:release-mutex (sftp-link-lock link))
       (sb-thread:thread-yield)
       (sleep 1/100)
       (loop until (sb-thread:grab-mutex (sftp-link-lock link) :timeout 1/4)
-            do (when (or (remote-cancelled-p) (car (tuatara.runtime:current-job-cancel)))
+            do (when (remote-cancelled-p)
                  (error 'sftp-left)))
       (unless (and (sftp-link-fd link) (= generation (sftp-link-generation link)))
         (sftp-unreached link)))))
@@ -1057,9 +1078,6 @@ attributes then, as SFTP-TAKE-ATTRIBUTES gives them."
                            do (let ((offset (arrival-next arrival (offsets))))
                                 (unless offset (return))
                                 (sftp-ask-piece link handle asked offset (arrival-piece-length arrival offset)))))
-                   (stopping ()
-                     (or (remote-cancelled-p)
-                         (car (tuatara.runtime:current-job-cancel))))
                    (finished ()
                      (and (zerop (hash-table-count asked))
                           (if (arrival-opening arrival)
@@ -1068,11 +1086,11 @@ attributes then, as SFTP-TAKE-ATTRIBUTES gives them."
               ;; a file read in order keeps as many asked as it may; one read for a window goes
               ;; a lot at a time, so that what is wanted next is chosen afresh, and others can get in
               ;; whether to stop looked at once a turn: nothing asked once it turns true, nothing is waited for
-              (loop for stop = (stopping)
+              (loop for stop = (remote-cancelled-p)
                     until (finished)
                     do (when (and (not stop)
                                   (or (zerop (hash-table-count asked))
-                                      (and (arrival-in-order arrival) (zerop (sftp-link-wanting link)))))
+                                      (and (arrival-in-order arrival) (null (sftp-link-wanting link)))))
                          (top-up))
                        (when (zerop (hash-table-count asked))
                          (return))
@@ -1089,7 +1107,6 @@ attributes then, as SFTP-TAKE-ATTRIBUTES gives them."
                          (when on-piece (funcall on-piece))
                          (sftp-let-others-in link)))
               (when (remote-cancelled-p) (error 'tuatara.runtime:job-stopped))
-              (tuatara.runtime:job-check-stop)
               (when (< (arrival-end arrival) (arrival-size arrival))
                 (sftp-refuse link "read" path "it became shorter on the server while it was read"))))
           attributes))))))
@@ -1153,8 +1170,7 @@ job is asked to stop."
                                            (lambda (offset)
                                              (declare (ignore offset))
                                              (sftp-fail link "read" path "it ends before ~d" end)))
-                          (when (remote-cancelled-p) (error 'tuatara.runtime:job-stopped))
-                          (tuatara.runtime:job-check-stop))
+                          (when (remote-cancelled-p) (error 'tuatara.runtime:job-stopped)))
                         octets)))))))
 
 (defvar *sftp-octets-sent* nil
@@ -1294,7 +1310,7 @@ session or a later one (SFTP-TAKE-AWAY-LEFT)."
           (tuatara.runtime:ignoring-errors-and-stops ("closing ~a" temporary) (sftp-let-go link handle temporary)))
         ;; the handle goes with the old connection
         (progn (sftp-close link)
-               (unless (or (remote-cancelled-p) (car (tuatara.runtime:current-job-cancel))
+               (unless (or (remote-cancelled-p)
                            (tuatara.runtime:ignoring-errors-and-stops ("connecting again to take away ~a" temporary)
                              (sftp-connect link)
                              t))
