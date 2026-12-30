@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>Tuatara Manual</strong>
-<small>for version 0.90.80</small>
+<small>for version 0.90.81</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -108,13 +108,15 @@ chapter 3, with a few more for the places a list has.</p>
 </tbody></table></div>
 <p>When you go up with <kbd>h</kbd>, the cursor lands on the directory you came from. So you
 can walk down into a directory and back out again without losing your place.
-<kbd>g l</kbd> swaps between the last two directories, so pressing it twice returns to
-where you started. This helps when you are working in two places. Each list
-keeps its own. In a list of a directory on another machine
-(<code>/ssh:HOST:/directory/</code>), <kbd>g h</kbd> lists your home directory there, as the server
-names it, and <kbd>g l</kbd> goes back and forth between directories there. Both are
-read over the list's own connection in the background, and a server that does
-not answer is said in the list in place of its entries.</p>
+When its name starts with a dot, the list shows such names from then on. <kbd>g l</kbd>
+swaps between the last two directories, so pressing it twice returns to where
+you started. This helps when you are working in two places. Each list keeps its
+own, and names starting with a dot that you hid with <kbd>H</kbd> stay hidden. In a list
+of a directory on another machine (<code>/ssh:HOST:/directory/</code>), <kbd>g h</kbd> lists your
+home directory there, as the server names it, and <kbd>g l</kbd> goes back and forth
+between directories there. Both are read over the list's own connection in the
+background, and a server that does not answer is said in the list in place of
+its entries.</p>
 <p><kbd>g f</kbd> is the quickest way to a name in a long list. Type a few letters of the
 name, and <kbd>RET</kbd> puts the cursor on it.</p>
 <p><kbd>g p</kbd> or <kbd>C-c p</kbd> (<code>rimu-goto-path</code>) asks for a path in the minibuffer. The
@@ -123,12 +125,39 @@ directory, and a name typed alone is taken from the directory of the list.
 Otherwise it is the question <kbd>C-x C-f</kbd> asks: the entries of the directory are
 listed as you type, <kbd>DEL</kbd> deletes back by the branches of the path, and <code>/</code> or
 <code>~/</code> starts the path again. A directory is listed. A file is listed in its
-directory with the cursor on it, not opened. A path on another machine
-(<code>/ssh:HOST:/directory/</code>) is listed there, and so is a name typed alone in a
-list of a directory there. A path that names nothing is said in the echo area
-(<code>... nothing is there</code>), and the list stays. A list opened safely opens the
-next one safely too. So does <kbd>h</kbd> from a list of files found or given in one, a
-search begun in one, and <kbd>C-x C-j</kbd> from a file opened safely.</p>
+directory with the cursor on it, not opened; when its name starts with a dot,
+the list shows such names from then on. A file the list does not show, because a
+search filter hides it or its line was taken out with <kbd>K</kbd>, is said to be there,
+and the list stays as you narrowed it. A path that names nothing is said in the
+echo area (<code>... nothing is there</code>), and the list stays. A path that goes by a
+link in an evidence directory is refused, and the link is not read. A list
+opened safely opens the next one safely too. So does <kbd>h</kbd> from a list of files
+found or given in one, a search begun in one, and <kbd>C-x C-j</kbd> from a file opened
+safely.</p>
+<p>The path is one on the machine the list is of. In a list of a directory on
+another machine, <code>/etc/hosts</code> is the file there and <code>~/</code> your home directory
+there, the entries offered are that machine's, and the question names it:
+<code>Go to path on pinetree:</code>. No path on your own computer is asked for from such a
+list; <kbd>C-x C-f</kbd> and <kbd>C-x d</kbd> go to one. A path that names its machine,
+<code>/ssh:HOST:/path</code>, is taken there from any list. The other machine is asked in
+the background what the path names. <kbd>C-g</kbd> in the list gives that up, and so does
+going into another directory or asking for another path. When the machine does
+not answer, the echo area gives the reason in few words, <code>*Messages*</code> has all of
+it, and the list stays. If you have gone on to another buffer when the answer
+comes, nothing moves, and the echo area says so.</p>
+<p>Recorded keys (chapter 4) that go to another place in a list have the rest of
+their keys act there. When the place is not listed in about half a second, as
+the directory is very large or the machine slow or asking for a password, the
+play stops, and so it does when nothing is there, or when the entry the cursor
+was to go back to is gone or not shown. The list goes there once it can, and you
+can play the keys again. This holds for <kbd>g p</kbd>, <kbd>g l</kbd>, <kbd>g h</kbd>, <kbd>h</kbd> and for <kbd>RET</kbd> on
+a directory, on your own computer too. While you record, the list waits as long,
+and the echo area says when a place is later than that: the keys you type then
+act on the list as it is, but played later they act in the place gone to.</p>
+<p>A play stops too at any key in a list that does nothing: <kbd>&gt;</kbd> with no directory
+below, <kbd>RET</kbd> on a link that leads nowhere, <kbd>R</kbd> with a name already there, <kbd>D</kbd>
+with nothing to delete. After <kbd>R</kbd>, <kbd>a</kbd> with a new name and <kbd>C-x C-q</kbd> it waits
+until the list shows the new name, and goes on from there.</p>
 <p><kbd>h j k l</kbd> only move in a list. The keys that move by word or select text do
 nothing here, and the echo area says so. Each line is one whole entry, so
 there is nothing to select inside it.</p>
