@@ -1186,9 +1186,9 @@ background, nothing run and its access time left alone. gpg, when it looks up
 keys, is given your keyring alone, not the file."
   (let* ((path (shown-file-argument "Metadata of file: "))
          (stamp (tuatara.io:path-stamp path)))
-    (cond ((null stamp) (message "~a is not there" (abbreviated-path path)))
-          ((not (eq (tuatara.io:stamp-kind stamp) :regular)) (message "~a is not a regular file: no metadata read"
-                                                                      (abbreviated-path path)))
+    (cond ((null stamp) (refuse "~a is not there" (abbreviated-path path)))
+          ((not (eq (tuatara.io:stamp-kind stamp) :regular)) (refuse "~a is not a regular file: no metadata read"
+                                                                     (abbreviated-path path)))
           (t (let ((look-up-keys (look-up-key-owners-p path))
                    (safe (not (read-here-p path (current-buffer))))
                    (buffer (buffer-in-mode (format nil "*Metadata: ~a*" (tuatara.io:native-file-name path)) 'org-mode)))

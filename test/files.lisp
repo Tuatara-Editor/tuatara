@@ -97,6 +97,36 @@ question passes through your home there."
        (stop-gnupg-homes-under ,directory)
        (uiop:delete-directory-tree ,directory :validate #'tests-own-path-p))))
 
+(defun let-go-of-state-under (directory)
+  "Have the lists kept between sessions written, for a minute at most on a slow
+disk, and what still waits to be written under DIRECTORY, about to be deleted,
+forgotten. FINISH-STATE-WRITES alone gives up after TUATARA.RUNTIME:*STOP-WAIT*:
+a change left behind so is tried again at every later one, and said in the echo
+area of other tests."
+  (let ((tuatara.runtime:*stop-wait* 60))
+    (tuatara.defaults::finish-state-writes))
+  (flet ((under-p (file) (and file (tuatara.io:path-within-p file directory))))
+    (dolist (list tuatara.defaults::*state-lists*)
+      (sb-thread:with-mutex ((tuatara.defaults::state-list-lock list))
+        (setf (tuatara.defaults::state-list-pending list)
+              (remove-if #'under-p (tuatara.defaults::state-list-pending list) :key #'car))
+        (when (under-p (tuatara.defaults::state-list-failing list))
+          (setf (tuatara.defaults::state-list-failing list) nil))))))
+
+(defmacro with-fresh-state (&body body)
+  "Run BODY with a state directory of its own, empty, removed afterwards,
+what is still being written to it written first (LET-GO-OF-STATE-UNDER)."
+  (let ((old (gensym)) (state (gensym)))
+    `(with-test-directory (,state)
+       (let ((,old (sb-posix:getenv "XDG_STATE_HOME")))
+         (sb-posix:setenv "XDG_STATE_HOME" (namestring ,state) 1)
+         (tuatara.defaults::forget-state-paths)
+         (unwind-protect (progn ,@body)
+           ;; put back first: a change a thread makes from here on goes to a directory that stays
+           (if ,old (sb-posix:setenv "XDG_STATE_HOME" ,old 1) (sb-posix:unsetenv "XDG_STATE_HOME"))
+           (tuatara.defaults::forget-state-paths)
+           (let-go-of-state-under (namestring ,state)))))))
+
 ;;; What may end the process, tried in one of its own
 
 (defparameter *survival-seconds* 120

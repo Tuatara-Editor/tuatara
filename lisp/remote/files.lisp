@@ -75,6 +75,22 @@ a host ssh could take for something else (HOST-REFUSAL)."
     (when (host-refusal host) (refuse "~a" (host-refusal host)))
     (values host (remote-path-normal (subseq name (remote-prefix-length name))))))
 
+(defun place-from (path directory)
+  "The place PATH, a path typed, names for one standing in DIRECTORY, a native
+name or one on another machine (/ssh:HOST:PATH), or NIL for the
+DEFAULT-DIRECTORY. A PATH naming its own machine is itself. Any other is on
+the machine of DIRECTORY: from the root there when it begins with /, from the
+home directory there when it is ~ or begins with ~/, else from DIRECTORY; a
+name /ssh:HOST:PATH there, an absolute pathname here (TUATARA.IO:EXPAND-PATH).
+Nothing is asked of the other machine."
+  (cond ((remote-name-p path) path)
+        ((remote-name-p directory)
+         (remote-name (remote-name-host directory)
+                      (if (or (uiop:string-prefix-p "/" path) (string= path "~") (uiop:string-prefix-p "~/" path))
+                          path
+                          (concatenate 'string (subseq directory (remote-prefix-length directory)) path))))
+        (t (tuatara.io:expand-path path :directory directory))))
+
 (defun remote-path-directory-and-name (path)
   "PATH, a path on another machine as REMOTE-PATH-NORMAL gives it, parted at
 its last /, two values: the directory, ending in /, or \"\" for the home

@@ -427,6 +427,186 @@ shown at the end of a row after a space."
     (is eq 'tuatara.defaults::rimu-goto-path
         (tuatara.command:lookup-key tuatara.defaults::*rimu-keymap* (tuatara.frontend:parse-key-sequence "C-c p")))))
 
+(define-test (rimu goto-path-from-the-list)
+  ;; the entries offered while nothing is typed are those of the list's directory, and one chosen is gone to; a file
+  ;; whose name starts with a dot has point on it, such names shown from then on
+  (with-rimu-tree (dir)
+    (alexandria:write-string-into-file "x" (merge-pathnames "only-here.txt" dir))
+    (alexandria:write-string-into-file "x" (merge-pathnames ".kept" dir))
+    (flet ((on (editor name)
+             (let ((point (session-point editor)))
+               (is string= name (subseq (session-text editor) point (+ point (length name)))))))
+      (multiple-value-bind (f editor) (rimu-session dir "g p o n l y RET" :width (width-for dir))
+        (declare (ignore f))
+        (is string= (rimu-list-name dir) (current-name editor))
+        (on editor "only-here.txt"))
+      (dolist (typed (list ".kept" (namestring (merge-pathnames ".kept" dir))))
+        (multiple-value-bind (f editor) (rimu-session dir (format nil "g p ~a C-j" (rimu-typed typed))
+                                                      :width (width-for dir))
+          (declare (ignore f))
+          (is string= (rimu-list-name dir) (current-name editor))
+          (on editor ".kept"))))))
+
+(define-test (rimu goto-path-to-a-line-not-shown)
+  ;; a file a search filter hides, or whose line was taken out of the list, is said to be there and why it is not
+  ;; shown, the filter and the lines left as they are; one that is shown says nothing
+  (with-rimu-tree (dir)
+    (dolist (name '("hidden-one.txt" "seen-two.txt"))
+      (alexandria:write-string-into-file "x" (merge-pathnames name dir)))
+    (flet ((after (keys)
+             (multiple-value-bind (f editor)
+                 (rimu-session dir (list keys (laid-out-again)
+                                         (format nil "g p ~a C-j" (rimu-typed "hidden-one.txt")) (laid-out-again))
+                               :width (width-for dir))
+               (declare (ignore f))
+               (values (or (tuatara.command:editor-message editor) "")
+                       (find-if (lambda (line) (search "hidden-one.txt" line)) (rimu-lines editor))))))
+      (multiple-value-bind (said line) (after "C-x / s t w o RET")
+        (is string= "hidden-one.txt is there, but a search filter hides it" said)
+        (false line))
+      (multiple-value-bind (said line) (after "g f h i d d e n - o n e . t x t RET K")
+        (true (uiop:string-prefix-p "hidden-one.txt is there, its line taken out: " said) "~a" said)
+        (false line))
+      (multiple-value-bind (said line) (after "C-n")
+        (false (search "is there" said))
+        (true line)))))
+
+(define-test (rimu names-with-a-dot-stay-hidden-going-back)
+  ;; g l back to a directory left with point on a name that starts with a dot does not show such names again once H
+  ;; hid them; g p to that name does
+  (with-rimu-tree (dir)
+    (alexandria:write-string-into-file "x" (merge-pathnames ".kept" dir))
+    (flet ((shown-p (&rest more)
+             (let ((editor (nth-value 1 (rimu-session dir (list* "g p . k e p t C-j" (laid-out-again)
+                                                                 "h" (laid-out-again) "H" (laid-out-again)
+                                                                 "g l" (laid-out-again) more)
+                                                      :width (width-for dir)))))
+               (is string= (rimu-list-name dir) (current-name editor))
+               (and (find-if (lambda (line) (search ".kept" line)) (rimu-lines editor)) t))))
+      (false (shown-p))
+      (true (shown-p "g p . k e p t C-j" (laid-out-again))))))
+
+(define-test (rimu up-from-a-directory-with-a-dot)
+  ;; h from a directory whose name starts with a dot has point on it in the list of the one above
+  (with-rimu-tree (dir)
+    (alexandria:write-string-into-file "x" (ensure-directories-exist (merge-pathnames ".kept/x.txt" dir)))
+    (multiple-value-bind (f editor) (rimu-session (merge-pathnames ".kept/" dir) "h" :width (width-for dir))
+      (declare (ignore f))
+      (is string= (rimu-list-name dir) (current-name editor))
+      (let ((point (session-point editor)))
+        (is string= ".kept" (subseq (session-text editor) point (+ point 5)))))))
+
+(defun rimu-played (directory keys &rest before)
+  "List DIRECTORY with rimu, take the steps BEFORE, then play KEYS and d as
+recorded. Returns what the echo area says after, the paths marked in every rimu
+list, in order, and the name of the current buffer."
+  (let ((editor (nth-value 1 (rimu-session
+                              directory
+                              (append (remove nil before)
+                                      (list (lambda ()
+                                              (tuatara-user:define-recorded-keys
+                                                  'tuatara-user::test-recorded-here (format nil "~a d" keys)))
+                                            ;; by name: a file's mode may have a use for any key
+                                            (format nil "M-x ~a RET" (rimu-typed "test-recorded-here"))))
+                              :width (width-for directory)))))
+    (values (session-message editor)
+            (sort (loop for buffer in tuatara.buffer:*buffers*
+                        when (tuatara.defaults::rimu-list-p buffer)
+                          append (alexandria:hash-table-keys (tuatara.defaults::rimu-marks buffer)))
+                  #'string<)
+            (current-name editor))))
+
+(define-test (rimu goto-path-in-recorded-keys)
+  ;; a play stops at a path that names nothing here, or a file whose line is not shown, the next key marking nothing;
+  ;; at one there it goes on in the list gone to
+  (with-rimu-tree (dir)
+    (alexandria:write-string-into-file "x" (ensure-directories-exist (merge-pathnames "deep/inner.txt" dir)))
+    (alexandria:write-string-into-file "x" (merge-pathnames "out.txt" dir))
+    (loop for (typed words . before) in '(("nowhere" "nothing is there")
+                                          ("out.txt" "its line taken out" "g f o u t . t x t RET K"))
+          do (multiple-value-bind (said marked name) (apply #'rimu-played dir (goto-path-keys typed) before)
+               (is string= (rimu-list-name dir) name)
+               (is equal '() marked)
+               (true (search "stopped" said) "~a" said)
+               (true (search words said) "~a" said)))
+    (let ((tuatara.defaults::*save-wait* 10))
+      (is equal '("" ("deep/inner.txt") "deep/")
+          (multiple-value-bind (said marked name) (rimu-played dir (goto-path-keys "deep"))
+            (list (if (search "stopped" said) said "")
+                  (mapcar (lambda (path) (enough-namestring path dir)) marked) name))))))
+
+(define-test (rimu recorded-keys-stop-where-the-entry-is-not-shown)
+  ;; a play that goes back to an entry gone meanwhile, or hidden, stops there: the next key marks no other one. Outside
+  ;; a play one gone is not told of, one that is there but hidden is
+  (loop for (keys words gone . before)
+          in '(("g l" "text.txt is not in this list" "text.txt" "g f t e x t . t x t RET" "g h")
+               ("h" "sub is not in this list" "sub/" "g f s u b RET RET")
+               ("C-x C-j" "data.csv is not in this list" "data.csv" "g f d a t a . c s v RET RET")
+               ("g l" ".dotfile is there, but hidden" nil "g p . d o t f i l e C-j" "g h" "H"))
+        do (with-rimu-tree (dir)
+             (let ((away (and gone (lambda () (tuatara.io:delete-tree
+                                               (string-right-trim "/" (namestring (merge-pathnames gone dir)))))))
+                   (before (loop for step in before collect step collect (laid-out-again))))
+               (multiple-value-bind (said marked) (apply #'rimu-played dir keys (append before (list away)))
+                 (is equal '() marked "~a" keys)
+                 (true (search "stopped" said) "~a: ~a" keys said)
+                 (true (search words said) "~a: ~a" keys said)))))
+  (with-rimu-tree (dir)
+    (flet ((said (&rest steps)
+             (session-message (nth-value 1 (rimu-session
+                                            dir (loop for step in steps collect step collect (laid-out-again))
+                                            :width 200)))))
+      (is string= "" (said "g f t e x t . t x t RET" "g h"
+                           (lambda () (delete-file (merge-pathnames "text.txt" dir))) "g l"))
+      (true (search ".dotfile is there, but hidden: H shows" (said "g p . d o t f i l e C-j" "g h" "H" "g l"))))))
+
+(define-test (rimu recorded-keys-stop-where-a-command-does-nothing)
+  ;; a command that goes nowhere, opens nothing or changes nothing stops the play: the next key marks nothing
+  (loop for (keys words . before)
+          in '(("g l" "No directory listed before") ("h" "/ has nothing above it" "g p / C-j")
+               (">" "No directory below" "g p s u b / d e e p e r C-j") ("<" "No directory above")
+               ("g f" "No files in this list" "g p s u b / d e e p e r C-j")
+               ("RET" "broken-link leads nowhere" "g f b r o k e n - l i n k RET")
+               ("C-o" "broken-link leads nowhere" "g f b r o k e n - l i n k RET")
+               ("o" "broken-link leads nowhere" "g f b r o k e n - l i n k RET")
+               ("RET" "No file on this line" "g p s u b / d e e p e r C-j")
+               ("K" "No file on this line" "g p s u b / d e e p e r C-j")
+               ("R C-a C-k d a t a . c s v RET" "data.csv is there already" "g f t e x t . t x t RET")
+               ("+ s u b C-j" "sub is there already" "g f t e x t . t x t RET")
+               ("M C-a C-k ~ / n o w h e r e C-j" "nothing moved" "g f t e x t . t x t RET")
+               ("c C-a C-k C-j" "nothing archived" "g f t e x t . t x t RET")
+               ("C-x C-q" "No names to edit here" "g p s u b / d e e p e r C-j")
+               ("a RET" "No file named" "g p s u b / d e e p e r C-j"))
+        do (with-rimu-tree (dir)
+             (multiple-value-bind (said marked)
+                 (apply #'rimu-played dir keys (loop for step in before collect step collect (laid-out-again)))
+               (is equal '() marked "~a" keys)
+               (true (search "stopped" said) "~a: ~a" keys said)
+               (true (search words said) "~a: ~a" keys said)))))
+
+(define-test (rimu names-with-a-dot-shown-in-a-new-list-gone-back-to)
+  ;; g l to a directory whose list was killed meanwhile lists it anew: point is on the entry left, a name that starts
+  ;; with a dot shown for it, as nobody hid such names in that list
+  (with-rimu-tree (dir)
+    (let ((own (merge-pathnames "own/" dir)) (left nil))
+      (alexandria:write-string-into-file "x" (ensure-directories-exist (merge-pathnames ".git/HEAD" own)))
+      (alexandria:write-string-into-file "x" (merge-pathnames ".kept" own))
+      (let* ((editor (nth-value 1 (rimu-session
+                                   own (list "g p . k e p t C-j" (laid-out-again) "h" (laid-out-again)
+                                             (lambda ()
+                                               (let ((list (find (namestring own) tuatara.buffer:*buffers*
+                                                                 :key #'tuatara.defaults::rimu-list-directory
+                                                                 :test #'equal)))
+                                                 (setf left (and list (not (eq list (session-buffer
+                                                                                     tuatara.command:*editor*)))))
+                                                 (when left (tuatara.buffer:kill-buffer list))))
+                                             "g l" (laid-out-again))
+                                   :width (width-for dir))))
+             (point (session-point editor)) (text (session-text editor)))
+        (true left "the list of the project was another one")
+        (is string= "own/" (current-name editor))
+        (is string= ".kept" (subseq text point (min (length text) (+ point 5))))))))
+
 (define-test (rimu goto-path-root)
   ;; g p / lists the root, never the list's own directory
   (with-rimu-tree (dir)

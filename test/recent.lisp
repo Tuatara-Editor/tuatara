@@ -6,22 +6,8 @@
 (define-test recent-files
   :description "The list of recent files: kept on disk, private, the latest first and each once; a file visited safely opened safely again; C-x C-r offers them.")
 
-(defmacro with-fresh-recent-files (&body body)
-  "Run BODY with an empty list of recent files of its own, in a new state
-directory removed afterwards."
-  (let ((old (gensym)) (state (gensym)))
-    `(with-test-directory (,state)
-       (let ((,old (sb-posix:getenv "XDG_STATE_HOME")))
-         (sb-posix:setenv "XDG_STATE_HOME" (namestring ,state) 1)
-         (tuatara.defaults::forget-state-paths)
-         (unwind-protect (progn ,@body)
-           ;; what is still being written goes to this directory, before it goes
-           (tuatara.defaults::finish-state-writes)
-           (if ,old (sb-posix:setenv "XDG_STATE_HOME" ,old 1) (sb-posix:unsetenv "XDG_STATE_HOME"))
-           (tuatara.defaults::forget-state-paths))))))
-
 (define-test (recent-files kept-on-disk)
-  (with-fresh-recent-files
+  (with-fresh-state
     ;; the latest first, each once, at most *recent-files-limit*
     (let ((tuatara-user:*recent-files-limit* 3))
       (dolist (path '("/a" "/b" "/c" "/b" "/d")) (tuatara.defaults::remember-file path))
@@ -44,7 +30,7 @@ directory removed afterwards."
       (false (assoc "/never" (tuatara.defaults::read-recent-files) :test #'string=)))))
 
 (define-test (recent-files visiting-again)
-  (with-fresh-recent-files
+  (with-fresh-state
     (with-test-directory (dir)
       (let ((a (namestring (put-file (merge-pathnames "a.txt" dir) (format nil "A~%"))))
             (b (namestring (put-file (merge-pathnames "b.txt" dir) (format nil "B~%"))))
@@ -104,7 +90,7 @@ directory removed afterwards."
           (kill-buffers-visiting dir))))))
 
 (define-modal-test (recent-files ending-a-safe-visit)
-  (with-fresh-recent-files
+  (with-fresh-state
     (with-test-directory (dir)
       (let ((csv (namestring (put-file (merge-pathnames "t.csv" dir) (format nil "id,name~%1,dog~%")))))
         (flet ((open-safely (then &key (width 100))
@@ -144,7 +130,7 @@ directory removed afterwards."
 (define-modal-test (recent-files safe-visit-ended-stays-ended)
   ;; a buffer taken out of its safe visit stays out each time its file is read again, unless the file is evidence
   ;; by then; one still in its safe visit stays in
-  (with-fresh-recent-files
+  (with-fresh-state
     (with-test-directory (dir)
       (let ((path (namestring (put-file (merge-pathnames "r.txt" dir) (format nil "one~%two~%"))))
             (tuatara-user:*untrusted-directories* (list (namestring dir))))
@@ -181,7 +167,7 @@ directory removed afterwards."
           (kill-buffers-visiting dir))))))
 
 (define-test (recent-files opening-safely-by-itself)
-  (with-fresh-recent-files
+  (with-fresh-state
     (with-test-directory (dir)
       (let* ((binary (namestring (put-file (merge-pathnames "blob.dat" dir)
                                            (format nil "MZ~c~cpayload" (code-char 0) (code-char 1)))))
@@ -243,7 +229,7 @@ directory removed afterwards."
 (define-test (recent-files safe-directories-as-written)
   ;; the directories listed open their files safely; a directory alone, or a list with a dotted
   ;; tail, is refused
-  (with-fresh-recent-files
+  (with-fresh-state
     (with-test-directory (dir)
       (let* ((evidence (ensure-directories-exist (merge-pathnames "evidence/" dir)))
              (kept (namestring (put-file (merge-pathnames "note.txt" evidence) "hello")))
@@ -268,7 +254,7 @@ directory removed afterwards."
 
 (define-test (recent-files both-ways)
   ;; a file opened both ways is listed twice, the latest first, the safe one marked
-  (with-fresh-recent-files
+  (with-fresh-state
     (with-test-directory (dir)
       (let ((a (namestring (put-file (merge-pathnames "a.txt" dir) "a"))))
         (unwind-protect
@@ -300,7 +286,7 @@ directory removed afterwards."
           (kill-buffers-visiting dir))))))
 
 (define-test (recent-files cleaned-at-start)
-  (with-fresh-recent-files
+  (with-fresh-state
     (with-test-directory (dir)
       (let* ((here (namestring (put-file (merge-pathnames "here.txt" dir) "x")))
              (gone (namestring (merge-pathnames "gone.txt" dir)))
@@ -332,7 +318,7 @@ directory removed afterwards."
   ;; the files sessions keep together are read, changed and written holding a lock beside
   ;; them, in the background: held by another session, a visit goes on at once, the file
   ;; shown in the list at once and written once the lock is let go
-  (with-fresh-recent-files
+  (with-fresh-state
     (let ((lock (concatenate 'string (tuatara.io:native (tuatara.defaults::state-list-path tuatara.defaults::*recent-files*)) ".lock"))
           (path (tuatara.defaults::state-list-path tuatara.defaults::*recent-files*)))
       (tuatara.defaults::remember-file "/b")
@@ -358,7 +344,7 @@ directory removed afterwards."
 (define-test (recent-files chosen-paths-merged)
   ;; the paths chosen lately: what another session wrote meanwhile is kept, not overwritten,
   ;; and read again here once it changes
-  (with-fresh-recent-files
+  (with-fresh-state
     (let ((file (chosen-paths-path)))
       (tuatara.io:write-private-file file (format nil "/other/session~%"))
       (is equal '("/other/session") (tuatara.defaults::chosen-paths))

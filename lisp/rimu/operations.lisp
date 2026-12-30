@@ -282,7 +282,7 @@ stay as they are, only the list shows fewer, to look at what is left.
   (let* ((buffer (current-buffer))
          (chosen (rimu-chosen buffer #\> :here-only t)))
     (if (null chosen)
-        (message "No file on this line")
+        (refuse "No file on this line")
         (progn
           (dolist (entry chosen)
             (rimu-put-mark buffer (rimu-mark-key (rimu-list-directory buffer) entry) nil))
@@ -357,7 +357,7 @@ of people has. Masters may be marked in any list: such a command takes them
 all."
   (if (rimu-list-p (current-buffer))
       (rimu-mark-and-go-on *rimu-master-mark*)
-      (message "Masters are marked in a rimu list (\\[rimu])")))
+      (refuse (substitute-command-keys "Masters are marked in a rimu list (\\[rimu])"))))
 
 (defun rimu-masters-here (&key files-only)
   "The paths of the masters marked in every rimu list (\\<rimu-mode>\\[rimu-mark-master]),
@@ -962,18 +962,19 @@ entries to a place asked for."
          (paths (rimu-chosen-paths buffer))
          (here (rimu-list-directory buffer)))
     (if (null paths)
-        (message "~a" (rimu-nothing-words buffer (rimu-verb-words verb :verb)))
+        (refuse "~a" (rimu-nothing-words buffer (rimu-verb-words verb :verb)))
         (let* ((offered (or (rimu-other-directory buffer)
                             here))
                (target (ask-list-question (read-native-path :end " ")
                          (rimu-question (rimu-verb-words verb :ask) paths :here here :after "to:")
                          :initial (abbreviated-path offered) :writing t)))
-          (cond ((null target) (message "Nowhere given: nothing done"))
+          (cond ((null target) (refuse "Nowhere given: nothing done"))
                 ((and (eq verb :move) (not (eq :directory (rimu-place-kind target))))
-                 (message "~a is no directory: nothing moved (\\<rimu-mode>\\[rimu-rename] renames)"
-                          (abbreviated-path target)))
+                 (refuse (substitute-command-keys
+                          "~a is no directory: nothing moved (\\<rimu-mode>\\[rimu-rename] renames)")
+                         (abbreviated-path target)))
                 ((and (> (length paths) 1) (not (eq :directory (rimu-place-kind target))))
-                 (message "~a is no directory: ~d files go only into one" (abbreviated-path target) (length paths)))
+                 (refuse "~a is no directory: ~d files go only into one" (abbreviated-path target) (length paths)))
                 (t (rimu-place-to verb paths target buffer)))))))
 
 (defun rimu-itself-p (pair &key (follow t))
@@ -1035,8 +1036,7 @@ there already (RIMU-PLACE-SORTED-OUT); what is left alone is said."
          (pairs (rimu-without-pairs pairs itself))
          (doubled (rimu-doubled-pairs pairs)))
     (when (and doubled (not (rimu-ask-doubled verb doubled pairs)))
-      (message "Nothing ~(~a~): only one file of a name can be there" (rimu-verb-words verb :done))
-      (return-from rimu-place-to nil))
+      (refuse "Nothing ~(~a~): only one file of a name can be there" (rimu-verb-words verb :done)))
     (let ((pairs (rimu-without-pairs pairs doubled))
           (left (append (rimu-itself-words itself)
                         (mapcar (lambda (p)
@@ -1046,7 +1046,7 @@ there already (RIMU-PLACE-SORTED-OUT); what is left alone is said."
                                 doubled))))
       (if pairs
           (rimu-start-operation verb pairs buffer :left left :before #'rimu-place-sorted-out)
-          (message "Nothing to ~a~@[; left alone: ~{~a~^, ~}~]" (rimu-verb-words verb :verb) left)))))
+          (refuse "Nothing to ~a~@[; left alone: ~{~a~^, ~}~]" (rimu-verb-words verb :verb) left)))))
 
 (defun rimu-itself-words (pairs)
   "The words saying that each of PAIRS was left alone, as its FROM would go
@@ -1151,7 +1151,7 @@ going to the trash."
          (here (rimu-list-directory buffer))
          (locked (and (prefix-argument) t)))
     (if (null paths)
-        (message "~a" (rimu-nothing-words buffer "archive"))
+        (refuse "~a" (rimu-nothing-words buffer "archive"))
         (let* ((name (format nil "~a~:[.tar.gz~;.zip~]"
                              (tuatara.io:native-file-name
                               (if (rest paths) (string-right-trim "/" (paths-common-directory paths)) (first paths)))
@@ -1166,21 +1166,21 @@ going to the trash."
                                                             name))
                            target))
                (kind (and target (archive-kind-of-name target :made t))))
-          (cond ((null target) (message "Nowhere given: nothing archived"))
-                ((remote-name-p target) (message "rimu does not archive files on another machine: nothing archived"))
+          (cond ((null target) (refuse "Nowhere given: nothing archived"))
+                ((remote-name-p target) (refuse "rimu does not archive files on another machine: nothing archived"))
                 ((null kind)
-                 (message "Name the archive ~a: nothing archived" (archive-made-endings)))
+                 (refuse "Name the archive ~a: nothing archived" (archive-made-endings)))
                 ((and locked (not (getf (rest kind) :made)))
-                 (message "~a: nothing archived" (archive-password-refusal kind "")))
+                 (refuse "~a: nothing archived" (archive-password-refusal kind "")))
                 ((some (lambda (path) (tuatara.io:path-within-p target path)) paths)
-                 (message "~a would be inside what it holds: nothing archived" (abbreviated-path target)))
+                 (refuse "~a would be inside what it holds: nothing archived" (abbreviated-path target)))
                 (t (let ((replace (and (tuatara.io:path-stamp target :follow nil)
                                        (yes-or-no-p* (format nil "Replace ~a?" (tuatara.io:native-file-name target))
                                                      :details (list (format nil "~a is there already; the old one ~
                                                                                  goes to the trash."
                                                                             (abbreviated-path target)))))))
                      (cond ((and (tuatara.io:path-stamp target :follow nil) (not replace))
-                            (message "Nothing archived: ~a is there already" (abbreviated-path target)))
+                            (refuse "Nothing archived: ~a is there already" (abbreviated-path target)))
                            ((not locked)
                             (rimu-start-operation :archive (mapcar (lambda (path) (cons path target)) paths) buffer
                                                   :replace replace))
@@ -1195,8 +1195,7 @@ it (ARCHIVE-PASSWORD-REFUSAL) is said, nothing begun, and wiped."
     (let ((password (read-password (format nil "Password for ~a: " (tuatara.io:native-file-name target)) :confirm t)))
       (push (cons target password) passwords)
       (let ((refusal (archive-password-refusal (archive-kind-of-name target :made t) password)))
-        (cond (refusal (message "~a: nothing archived" refusal)
-                       nil)
+        (cond (refusal (refuse "~a: nothing archived" refusal))
               (t (rimu-start-operation :archive (mapcar (lambda (path) (cons path target)) paths) list
                                        :replace replace :passwords passwords)))))))
 
@@ -1220,14 +1219,14 @@ as the old, all in one buffer. More masters than one are refused. With
          (paths (or (remove (first masters) chosen :test #'equal) chosen))
          (here (rimu-list-directory buffer)))
     (cond ((rest masters)
-           (message "~:d masters are marked: leave one, or \\[universal-argument] \\<rimu-mode>\\[rimu-diff] ~
-                     compares without them"
-                    (length masters)))
-          ((null paths) (message "~a" (rimu-nothing-words buffer "compare")))
+           (refuse (substitute-command-keys "~:d masters are marked: leave one, or \\[universal-argument] ~
+                                             \\<rimu-mode>\\[rimu-diff] compares without them")
+                   (length masters)))
+          ((null paths) (refuse "~a" (rimu-nothing-words buffer "compare")))
           ;; the master alone is compared with another asked for
           ((and masters (not (equal paths masters))) (compare-paths (first masters) paths))
           ((rest (rest paths))
-           (message "~d entries are marked: mark two to compare them, or one to compare with another" (length paths)))
+           (refuse "~d entries are marked: mark two to compare them, or one to compare with another" (length paths)))
           ((rest paths) (compare-paths (first paths) (second paths)))
           (t (let ((other (ask-list-question (read-native-path :end " ")
                             (rimu-question "Compare" paths :here here :after "with:")
@@ -1235,7 +1234,7 @@ as the old, all in one buffer. More masters than one are refused. With
                             :kind :any)))
                (if other
                    (compare-paths (first paths) other)
-                   (message "Nothing to compare with")))))))
+                   (refuse "Nothing to compare with")))))))
 
 (define-command rimu-archive-extract (:cursors :once)
   "Extract the archives marked, from every directory they are marked in, or
@@ -1270,9 +1269,9 @@ does it in the background, shut in the sandbox."
          (target (ask-list-question (read-native-path :end " ")
                    (rimu-question "Extract" paths :here here :after "into:")
                    :initial (abbreviated-path offered) :writing t)))
-    (cond ((null target) (message "Nowhere given: nothing extracted"))
+    (cond ((null target) (refuse "Nowhere given: nothing extracted"))
           ((and (tuatara.io:path-kind target :follow nil) (not (eq :directory (tuatara.io:path-kind target))))
-           (message "~a is no directory: nothing extracted" (abbreviated-path target)))
+           (refuse "~a is no directory: nothing extracted" (abbreviated-path target)))
           (t (rimu-start-operation :extract (mapcar (lambda (path) (cons path (tuatara.io:slash-ended target))) paths)
                                    buffer)))))
 
@@ -1283,10 +1282,11 @@ refused. Buffers visiting it follow it. \\<rimu-mode>\\[rimu-edit-names]
 renames many as text, \\[rimu-move] moves into another directory."
   (let* ((buffer (current-buffer))
          (paths (rimu-chosen-paths buffer)))
-    (cond ((null paths) (message "~a" (rimu-nothing-words buffer "rename")))
-          ((rest paths) (message "~d marked: \\<rimu-mode>\\[rimu-rename] renames one; \\[rimu-edit-names] renames ~
-                                  many as text, \\[rimu-move] moves them"
-                                 (length paths)))
+    (cond ((null paths) (refuse "~a" (rimu-nothing-words buffer "rename")))
+          ((rest paths) (refuse (substitute-command-keys
+                                 "~d marked: \\<rimu-mode>\\[rimu-rename] renames one; \\[rimu-edit-names] renames ~
+                                  many as text, \\[rimu-move] moves them")
+                                (length paths)))
           (t
            (let* ((from (first paths))
                   (old (tuatara.io:native-file-name from))
@@ -1294,14 +1294,14 @@ renames many as text, \\[rimu-move] moves into another directory."
                          (rimu-question "Rename" paths :here (rimu-list-directory buffer) :after "to:")
                          :initial old))
                   (to (tuatara.io:path-join (tuatara.io:parent-path from) new)))
-             (cond ((or (string= new "") (string= new old)) (message "Not renamed"))
+             (cond ((or (string= new "") (string= new old)) (refuse "Not renamed"))
                    ((not (tuatara.io:entry-name-p new :controls t))
-                    (message "~a is no name: a name only, no directory nor control character ~
-                              (\\<rimu-mode>\\[rimu-move] moves)"
-                             (escape-controls new)))
+                    (refuse (substitute-command-keys "~a is no name: a name only, no directory nor control ~
+                                                      character (\\<rimu-mode>\\[rimu-move] moves)")
+                            (escape-controls new)))
                    ;; on another machine in the background, a name there already refused by the server
                    ((remote-name-p from) (rimu-start-operation :move (list (cons from to)) buffer))
-                   ((tuatara.io:path-stamp to :follow nil) (message "~a is there already" new))
+                   ((tuatara.io:path-stamp to :follow nil) (refuse "~a is there already" new))
                    (t (reporting-errors ("renaming ~a" from)
                         (rename-path-following from to)
                         (rimu-put-mark buffer (rimu-path-mark-key from) nil)
@@ -1365,12 +1365,12 @@ always does."
   (let* ((deletion (eq mark :deletion))
          (paths (rimu-chosen-paths list :mark (if deletion #\D #\>))))
     (cond (paths (rimu-delete-paths paths list :for-good (and (not deletion) (prefix-argument))))
-          (deletion (message "~a" (rimu-nothing-words list "delete" :mark #\D
-                                                      :none (substitute-command-keys
-                                                             (concatenate
-                                                              'string "Nothing marked for deletion "
-                                                              "(\\<rimu-mode>\\[list-mark-for-deletion] marks one)")))))
-          (t (message "~a" (rimu-nothing-words list "delete"))))))
+          (deletion (refuse "~a" (rimu-nothing-words list "delete" :mark #\D
+                                                     :none (substitute-command-keys
+                                                            (concatenate
+                                                             'string "Nothing marked for deletion "
+                                                             "(\\<rimu-mode>\\[list-mark-for-deletion] marks one)")))))
+          (t (refuse "~a" (rimu-nothing-words list "delete"))))))
 
 (define-command rimu-make-directory (:cursors :once)
   "Make a directory, asked for, in this list's directory unless given
@@ -1379,9 +1379,9 @@ elsewhere, with those above it that are not there; the list shows it."
          (here (rimu-list-directory buffer))
          (native (read-native-path "Make directory: " :initial (abbreviated-path here) :writing t))
          (path (and native (string-right-trim "/" native))))
-    (cond ((or (null path) (string= (concatenate 'string path "/") here)) (message "No directory named"))
-          ((remote-name-p path) (message "rimu does not make directories on another machine"))
-          ((rimu-there-p path) (message "~a is there already" (abbreviated-path path)))
+    (cond ((or (null path) (string= (concatenate 'string path "/") here)) (refuse "No directory named"))
+          ((remote-name-p path) (refuse "rimu does not make directories on another machine"))
+          ((rimu-there-p path) (refuse "~a is there already" (abbreviated-path path)))
           (t (rimu-touch-or-make :new-directory (list path) buffer)))))
 
 (defun rimu-there-p (path)
@@ -1452,15 +1452,15 @@ narrow the list, only the names it shows are edited."
          (left-out (- (length all) (length entries))))
     (cond
       ((rimu-found-p list)
-       (message "~a" (substitute-command-keys
-                      (concatenate 'string "Names are edited in a directory's own list; "
-                                   "\\<rimu-mode>\\[rimu-rename] renames the files found"))))
+       (refuse "~a" (substitute-command-keys
+                     (concatenate 'string "Names are edited in a directory's own list; "
+                                  "\\<rimu-mode>\\[rimu-rename] renames the files found"))))
       ((null all)
-       (message "No names to edit here"))
+       (refuse "No names to edit here"))
       ((null entries)
-       (message "No names to edit here: ~d with a control or invisible character in it ~
-                 (\\<rimu-mode>\\[rimu-rename] renames one)"
-                left-out))
+       (refuse (substitute-command-keys "No names to edit here: ~d with a control or invisible character in ~
+                                         it (\\<rimu-mode>\\[rimu-rename] renames one)")
+               left-out))
       (t
         (let ((buffer (tuatara.buffer:make-buffer
                        (tuatara.buffer:unique-buffer-name
@@ -1674,42 +1674,39 @@ the list: all or, when a line does not do, none, and why is said."
          ;; the directory the names were taken from, wherever the list has gone since
          (directory (buffer-given-directory buffer))
          (lines (rimu-names-lines buffer)))
-    (block apply
-      (flet ((nothing-renamed (control &rest arguments)
-               (message "Nothing renamed: ~?" control arguments)
-               (return-from apply nil)))
-        (unless (rimu-names-paired-p buffer lines)
-          (nothing-renamed (substitute-command-keys "a line was added, taken away or joined ~
-                                                     (~d line~:p for ~d name~:p); ~
-                                                     \\<rimu-names-mode>\\[rimu-names-cancel], then ~
-                                                     \\<rimu-mode>\\[rimu-edit-names] starts again")
-                           (length lines) (length entries)))
-        (let* ((names (map 'list #'tuatara.io:listed-name entries))
-               (finals (loop for line in lines for name in names collect (if (string= line "") name line)))
-               (changes (loop for old in names for new in finals unless (string= old new) collect (cons old new))))
-          (when (null changes)
-            (rimu-names-back buffer)
-            (message "No name changed")
-            (return-from apply nil))
-          (handling-errors-reported ("renaming in ~a" directory)
-              (progn (check-not-saving (mapcar (lambda (change) (tuatara.io:path-join directory (car change)))
-                                               changes))
-                     (unless (remote-name-p directory) (tuatara.io:ask-before-writing directory "rename in")))
-            (error (e) (nothing-renamed "~a" e)))
-          ;; back in the list while they are renamed, the names kept should nothing be renamed
-          (when (live-buffer-p list) (show-buffer list))
-          ;; what looks at the disk and renames, in the background
-          (tuatara.runtime:start-job-thread
-           (make-rimu-names-job (if (live-buffer-p list) list buffer) buffer directory names finals changes)
-           (lambda (job)
-             (let ((why (rimu-names-refusal directory names finals changes)))
-               (if why
-                   (setf (rimu-names-job-why job) why)
-                   (multiple-value-bind (done failed why) (rimu-rename-in-two-steps directory changes)
-                     (setf (rimu-names-job-done job) done
-                           (rimu-names-job-failed job) failed
-                           (rimu-names-job-why job) why)))))
-           :name "tuatara rename"))))))
+    (flet ((nothing-renamed (control &rest arguments)
+             (refuse "Nothing renamed: ~?" control arguments)))
+      (unless (rimu-names-paired-p buffer lines)
+        (nothing-renamed (substitute-command-keys "a line was added, taken away or joined ~
+                                                   (~d line~:p for ~d name~:p); ~
+                                                   \\<rimu-names-mode>\\[rimu-names-cancel], then ~
+                                                   \\<rimu-mode>\\[rimu-edit-names] starts again")
+                         (length lines) (length entries)))
+      (let* ((names (map 'list #'tuatara.io:listed-name entries))
+             (finals (loop for line in lines for name in names collect (if (string= line "") name line)))
+             (changes (loop for old in names for new in finals unless (string= old new) collect (cons old new))))
+        (when (null changes)
+          (rimu-names-back buffer)
+          (refuse "No name changed"))
+        (handling-errors-reported ("renaming in ~a" directory)
+            (progn (check-not-saving (mapcar (lambda (change) (tuatara.io:path-join directory (car change)))
+                                             changes))
+                   (unless (remote-name-p directory) (tuatara.io:ask-before-writing directory "rename in")))
+          (error (e) (nothing-renamed "~a" e)))
+        ;; back in the list while they are renamed, the names kept should nothing be renamed
+        (when (live-buffer-p list) (show-buffer list))
+        ;; what looks at the disk and renames, in the background
+        (tuatara.runtime:start-job-thread
+         (make-rimu-names-job (if (live-buffer-p list) list buffer) buffer directory names finals changes)
+         (lambda (job)
+           (let ((why (rimu-names-refusal directory names finals changes)))
+             (if why
+                 (setf (rimu-names-job-why job) why)
+                 (multiple-value-bind (done failed why) (rimu-rename-in-two-steps directory changes)
+                   (setf (rimu-names-job-done job) done
+                         (rimu-names-job-failed job) failed
+                         (rimu-names-job-why job) why)))))
+         :name "tuatara rename")))))
 
 ;;; New files
 
@@ -1730,9 +1727,9 @@ drive slow to answer it goes on in the background, as a copy does."
                                                       details))))
          (path (tuatara.io:path-join here name)))
     (cond ((and (string= name "") chosen) (rimu-touch-or-make :touch chosen buffer))
-          ((string= name "") (message "No file named"))
+          ((string= name "") (refuse "No file named"))
           ((not (tuatara.io:entry-name-p name :controls t))
-           (message "~a is no name of a file in ~a" (escape-controls name) (abbreviated-path here)))
+           (refuse "~a is no name of a file in ~a" (escape-controls name) (abbreviated-path here)))
           (t (rimu-touch-or-make (if (rimu-there-p path) :touch :new-file) (list path) buffer)))))
 
 (defun rimu-point-on-made (list path)

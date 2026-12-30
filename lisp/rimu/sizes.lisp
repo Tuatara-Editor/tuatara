@@ -267,7 +267,10 @@ that time too."
                         ;; and such a sum is shown but not kept
                         (if (remote-name-p path)
                             (handler-case (multiple-value-bind (host there) (remote-name-parts path)
-                                            (remote-tree-size host (tuatara.io:slash-ended there) :wanted #'wanted))
+                                            (remote-tree-size host (tuatara.io:slash-ended there)
+                                                              :wanted (lambda ()
+                                                                        (rimu-size-wanted-p directory entries))
+                                                              :before-each #'tell))
                               (tuatara.io:file-system-error () (setf lost t) :none))
                             (handler-case (tuatara.io:tree-size path :wanted #'wanted)
                               (tuatara.io:file-system-error () :none)))))

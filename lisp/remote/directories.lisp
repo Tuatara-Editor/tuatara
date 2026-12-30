@@ -344,14 +344,28 @@ found to be by the server's word (REMOTE-RIMU-LISTING)."
   "The most levels of directories within a directory on another machine looked
 through before it is deleted, moved or copied; one deeper is refused.")
 
-(defun remote-or-local-kind (name)
-  "What NAME, here or on another machine, names, a link not followed: a kind as
-TUATARA.IO:STAMP-KIND or REMOTE-KIND tells it; NIL when nothing is there."
+(defun remote-or-local-kind (name &key follow)
+  "What NAME, here or on another machine, names: a kind as
+TUATARA.IO:STAMP-KIND or REMOTE-KIND tells it, a link's own unless FOLLOW, then
+that of where it leads; NIL when nothing is there. A second value is true when
+the server does not say what is there: the kind is :OTHER then."
   (if (remote-name-p name)
       (multiple-value-bind (host path) (remote-name-parts name)
-        (let ((attributes (remote-attributes host path :follow nil)))
-          (and attributes (or (remote-kind attributes) :other))))
-      (tuatara.io:path-kind name :follow nil)))
+        (let ((attributes (remote-attributes host path :follow follow)))
+          (when attributes
+            (let ((kind (remote-kind attributes)))
+              (values (or kind :other) (null kind))))))
+      (tuatara.io:path-kind name :follow follow)))
+
+(defun remote-name-from-root (name)
+  "NAME, of a place on another machine (/ssh:HOST:PATH), with its path from the
+root and no / at its end. For a path from the home directory there the server is
+asked where that is, so this is for work in the background."
+  (multiple-value-bind (host path) (remote-name-parts name)
+    (remote-name host (tuatara.io:clean-path
+                       (if (uiop:string-prefix-p "/" path)
+                           path
+                           (tuatara.io:path-join (remote-real-path host "") path))))))
 
 (defun remote-or-local-entries (directory)
   "The entries of DIRECTORY, here or on another machine, . and .. left out, as
@@ -756,7 +770,7 @@ itself, under any name of its machine."
 
 ;;; Sizes
 
-(defun remote-tree-size (host directory &key wanted)
+(defun remote-tree-size (host directory &key wanted before-each)
   "The octets the files in DIRECTORY on HOST, a path ending in /, and under it
 take, hidden ones too, read a directory at a time through the connection to
 HOST (REMOTE-LISTING), nothing run there. Links are not followed. SFTP tells
@@ -766,15 +780,17 @@ read, or lies more than *REMOTE-TREE-DEPTH* levels down, adds nothing; one of
 more than *SFTP-MOST-LISTED* entries adds those listed; so does a name no
 entry can have. The second value is true when none of that happened: every
 directory below was read whole, and the sum leaves nothing out. WANTED, a
-function of no arguments, is asked before each directory whether the sum is
-still wanted:
-NIL is given when it says no; it is asked too while the connection is waited
-for, the wait ending once it says no (*REMOTE-CANCEL*). A connection lost or
-not answering in time is signalled (TUATARA.IO:FILE-SYSTEM-ERROR)."
+function of no arguments, says whether the sum is still wanted: NIL is given
+when it says no, asked before each directory and while the connection is waited
+for. Any thread may call it, so it only looks (*REMOTE-CANCEL*). BEFORE-EACH, a
+function of no arguments, is called before each directory on the thread that
+called this. A connection lost or not answering in time is signalled
+\(TUATARA.IO:FILE-SYSTEM-ERROR)."
   (let ((total 0) (whole t) (pending (list (cons directory 0)))
         (*remote-cancel* (if wanted (lambda () (not (funcall wanted))) *remote-cancel*)))
     (loop while pending
           do (destructuring-bind (path . depth) (pop pending)
+               (when before-each (funcall before-each))
                (when (and wanted (not (funcall wanted)))
                  (return-from remote-tree-size nil))
                (multiple-value-bind (entries cut)

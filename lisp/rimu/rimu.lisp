@@ -113,6 +113,13 @@ A list listing that directory already is the one shown either way.
   "Seconds a command waits for a directory to be read and laid out before
 showing that it is being read; the list fills in when the reading is done.")
 
+(defun rimu-wait-seconds ()
+  "The seconds a command waits for the place it goes to: *RIMU-READ-WAIT*, and
+*SAVE-WAIT* while recorded keys play, as the keys after it are for that place
+and the play stops when it is not there by then, and while keys are recorded, so
+that they act there too."
+  (if (or (keys-playing-p) (keys-recording-p)) *save-wait* *rimu-read-wait*))
+
 ;;; The mode
 
 (define-major-mode rimu-mode special-mode
@@ -233,10 +240,13 @@ leads nowhere, and for an entry that could not be examined."
   (let ((octets (tuatara.io:listed-octets entry)))
     (and (<= 1 (length octets) 2) (every (lambda (o) (= o 46)) octets))))
 
+(defun rimu-dotfile-name-p (octets)
+  "True when OCTETS, the name of an entry, start with a dot."
+  (and (plusp (length octets)) (= (aref octets 0) 46)))
+
 (defun rimu-dotfile-p (entry)
   "True when ENTRY's name starts with a dot."
-  (let ((octets (tuatara.io:listed-octets entry)))
-    (and (plusp (length octets)) (= (aref octets 0) 46))))
+  (rimu-dotfile-name-p (tuatara.io:listed-octets entry)))
 
 (defun rimu-octets< (a b)
   "True when the octets A come before the octets B, taken octet by octet, a
@@ -1265,24 +1275,61 @@ that failed is kept so that why is said before the list is laid out again."
       (rimu-flag-list buffer (if reread 'rimu-read-again 'rimu-lay-out-again))
       t)))
 
+(defun rimu-fail-late-read (buffer)
+  "While recorded keys play, fail the play (NOTE-COMMAND-FAILED): the directory
+of the rimu list BUFFER is still being read, so that the next keys would find no
+entries, or point on another one than it is to go to. While keys are recorded,
+say that those typed now act on the list as it is (RIMU-SAY-RECORDED-EARLY).
+Otherwise nothing is said."
+  (let ((late (format nil "~a is still being read" (rimu-place-told (rimu-list-directory buffer)))))
+    (cond ((keys-playing-p)
+           (message "~a" late)
+           (note-command-failed))
+          ((keys-recording-p) (rimu-say-recorded-early late)))))
+
+(defun rimu-say-recorded-early (late)
+  "Say that the keys recorded now act on the list as it is, LATE, words, telling
+what has not come yet: played later, they act in the place gone to."
+  (message "Keys recorded now act on the list as it is: ~a" late))
+
+(defun rimu-show-or-await (buffer job fresh awaited)
+  "Show in the rimu list BUFFER what JOB read when it is done, else leave that
+to RIMU-TICK, the list saying meanwhile, when FRESH, that its directory is
+being read. With AWAITED, recorded keys being played stop when the directory
+could not be read or still is (RIMU-FAIL-LATE-READ)."
+  (cond ((published (rimu-job-done job))
+         (rimu-take-in buffer job)
+         (when (and awaited (rimu-job-reason job))
+           (note-command-failed)))
+        (t
+         (pushnew buffer *rimu-waiting*)
+         (when fresh
+           (rimu-show-layout buffer (rimu-reading-layout (rimu-list-directory buffer)) nil :fresh t))
+         (when awaited (rimu-fail-late-read buffer)))))
+
 (defun rimu-update (buffer &key reread point-on fresh (wait t))
-  "Lay the rimu list BUFFER's directory out again from what was read, reading
-it afresh first with REREAD or when nothing was, on a thread of its own; point
+  "Lay the rimu list BUFFER's directory out again from what was read, reading it
+afresh first with REREAD or when nothing was, on a thread of its own; point
 goes to the entry whose name is the octets POINT-ON, else stays on the entry it
 is on when the list is shown. FRESH when the list shows another directory than
 before. With WAIT, for what is typed, waits *RIMU-READ-WAIT* seconds for it
 when FRESH or nothing is shown yet; a list already shown keeps what it shows
-meanwhile. After that, and at once otherwise, the list goes on to be shown by
-RIMU-TICK, saying meanwhile, when FRESH, that the directory is being read. A
-job of the same directory not shown yet is taken over: while it still reads,
-or once its read failed, it goes on (RIMU-KEEP-READING), so that two reads
-never run together; else what it read is laid out, or with REREAD the
-directory read again, its POINT-ON and FRESH holding when none are given. In a list of files found, reading again
-looks at those files again (RIMU-FOUND-AGAIN); nothing is done while they are
-being found."
+meanwhile. While keys play or are recorded, one that is to have point on another
+entry is waited for too, longer (RIMU-WAIT-SECONDS), and a play stops when what is
+waited for cannot be read or is not there by then (RIMU-FAIL-LATE-READ). After
+that, and at once otherwise, the list goes on to be shown by RIMU-TICK, saying
+meanwhile, when FRESH, that the directory is being read. A job of the same
+directory not shown yet is taken over: while it still reads, or once its read
+failed, it goes on (RIMU-KEEP-READING), so that two reads never run together;
+else what it read is laid out, or with REREAD the directory read again, its
+POINT-ON and FRESH holding when none are given. In a list of files found,
+reading again looks at those files again (RIMU-FOUND-AGAIN); nothing is done
+while they are being found."
   (when (and (rimu-found-p buffer) (null (rimu-list-listing buffer)))
     (return-from rimu-update buffer))
   (when (rimu-keep-reading buffer reread point-on fresh)
+    (when (and wait (or point-on (null (tuatara.buffer:buffer-local buffer 'rimu-listing))))
+      (rimu-fail-late-read buffer))
     (return-from rimu-update buffer))
   (let* ((directory (rimu-list-directory buffer))
          (before (rimu-list-job-here buffer))
@@ -1290,6 +1337,8 @@ being found."
          (point-on (or point-on (and before (rimu-job-point-on before))))
          (fresh (or fresh (and before (rimu-job-fresh before))))
          (old (rimu-list-listing buffer))
+         ;; what the keys after the command that asks are for
+         (awaited (and wait (or point-on (null (tuatara.buffer:buffer-local buffer 'rimu-listing)))))
          (listing (and (not reread) (or owed old)))
          (found (rimu-found-p buffer))
          (rewound (rimu-source buffer))
@@ -1327,14 +1376,11 @@ being found."
         ;; no thread could be started: the list is not left as being read for ever
         (unless (or started (not (eq (rimu-list-job buffer) job)))
           (setf (tuatara.buffer:buffer-local buffer 'rimu-job) nil))))
-    (when (and wait (plusp *rimu-read-wait*) (or fresh (null (tuatara.buffer:buffer-local buffer 'rimu-layout))))
-      (sb-thread:join-thread (rimu-job-thread job) :timeout *rimu-read-wait* :default nil))
-    (if (published (rimu-job-done job))
-        (rimu-take-in buffer job)
-        (progn
-          (pushnew buffer *rimu-waiting*)
-          (when fresh
-            (rimu-show-layout buffer (rimu-reading-layout directory) nil :fresh t))))
+    (when (and wait (plusp *rimu-read-wait*)
+               (or fresh (null (tuatara.buffer:buffer-local buffer 'rimu-layout))
+                   (and awaited (or (keys-playing-p) (keys-recording-p)))))
+      (sb-thread:join-thread (rimu-job-thread job) :timeout (rimu-wait-seconds) :default nil))
+    (rimu-show-or-await buffer job fresh awaited)
     buffer))
 
 (defun rimu-same-names-p (old new)
@@ -1395,10 +1441,43 @@ any thread may call it, as for RIMU-SIZE-WANTED-P."
           (setf longest (max longest (tuatara.buffer:buffer-local list 'rimu-lay-out-seconds 0))))))
     (* *rimu-lay-out-rest* longest)))
 
+(defun rimu-place-told (place)
+  "PLACE, the name of a file or directory, short enough to leave room beside it
+in the echo area: its start and its end, where its own name is, control
+characters written out and a text held by a variable marked secret left out."
+  (values (tuatara.display:fit-columns (escape-controls (tuatara.runtime:secrets-hidden place)) '() 36 :middle t)))
+
+(defun rimu-say-not-shown (buffer octets)
+  "When no line of the rimu list BUFFER shows the entry whose name is OCTETS,
+which point was to go to, stop recorded keys being played, point being on
+another entry, and say why: its line was taken out of the list (RIMU-TAKE-OUT),
+names starting with a dot or a search filter hide it, or it is not there. The
+last is said only while keys play: it is no news to who deleted it.
+O(entries)."
+  (flet ((among (entries)
+           (find-if (lambda (entry) (and entry (equalp (tuatara.io:listed-octets entry) octets))) entries)))
+    (unless (among (tuatara.buffer:buffer-local buffer 'list-entries #()))
+      (let* ((entry (among (rimu-listing-entries (rimu-list-listing buffer))))
+             (out (tuatara.buffer:buffer-local buffer 'rimu-taken-out))
+             (name (rimu-place-told (if entry (tuatara.io:listed-name entry) (tuatara.text:octets-string octets)))))
+        (cond ((null entry)
+               (when (keys-playing-p) (message "~a is not in this list" name)))
+              ((and out (gethash octets out))
+               (message "~a is there, its line taken out: \\<rimu-mode>\\[revert-buffer] shows it" name))
+              ((and (rimu-dotfile-name-p octets) (not (tuatara.buffer:buffer-local buffer 'rimu-dotfiles)))
+               (message "~a is there, but hidden: \\<rimu-mode>\\[rimu-toggle-dotfiles] shows names starting with a dot"
+                        name))
+              (t
+               ;; not known yet while the filters are being worked out
+               (message "~a is there, but a search filter ~:[may hide~;hides~] it"
+                        name (filter-left (list-filtering buffer) 0))))
+        (note-command-failed)))))
+
 (defun rimu-take-in (buffer job)
   "Show in the rimu list BUFFER what JOB read and laid out, unless a later job
 took its place or the buffer was killed meanwhile; how long laying it out and
-showing it took is noted for the list (RIMU-LAY-OUT-REST)."
+showing it took is noted for the list (RIMU-LAY-OUT-REST). When JOB was to put
+point on an entry and no line shows it, RIMU-SAY-NOT-SHOWN tells."
   (when (and (live-buffer-p buffer)
              (eql (rimu-job-generation job) (tuatara.buffer:buffer-local buffer 'rimu-generation)))
     ;; watched from now on, when it is another directory than before
@@ -1433,7 +1512,9 @@ showing it took is noted for the list (RIMU-LAY-OUT-REST)."
             (setf (tuatara.buffer:buffer-local buffer 'rimu-lay-out-seconds)
                   (+ (rimu-job-seconds job) (tuatara.runtime:seconds-since start))))
           (when (rimu-source buffer)
-            (rimu-source-shown (rimu-source buffer) buffer))))))
+            (rimu-source-shown (rimu-source buffer) buffer))
+          (when (and (rimu-job-point-on job) (eq buffer (current-buffer)))
+            (rimu-say-not-shown buffer (rimu-job-point-on job)))))))
 
 (defun rimu-list-awaits-p (buffer entries &optional (while-reading t))
   "True when the rimu list BUFFER holds ENTRIES, the vector of a listing's
@@ -1693,11 +1774,28 @@ usual."
 keeps it: ending in /, no . or .. in it."
   (if (remote-name-p path) (remote-directory-name path) (directory-name path :clean t)))
 
+(defvar *rimu-going-back* nil
+  "True while a list goes back to a directory it listed before
+\(\\<rimu-mode>\\[rimu-last-directory]), where names starting with a dot stay hidden
+once you hid them, though point was on one.")
+
+(defun rimu-show-name-with-dot (buffer octets)
+  "Have the rimu list BUFFER show the names starting with a dot from now on when
+OCTETS, the name point is to go to, or NIL, is one. A list that only goes back
+there (*RIMU-GOING-BACK*) is left as it is, unless it is new and has shown
+nothing yet: nobody hid them in it."
+  (when (and octets (rimu-dotfile-name-p octets)
+             (or (not *rimu-going-back*) (null (tuatara.buffer:buffer-local buffer 'rimu-layout))))
+    (setf (tuatara.buffer:buffer-local buffer 'rimu-dotfiles) t)))
+
 (defun rimu-show-directory (path &key point-on other show safe root back)
   "List the directory at PATH with rimu: in the list of it there is, opened
 safely or not as this one is, else in a new one; in the selected window, or
 with OTHER in another, or as SHOW, a function of the list, shows it; point on
-the entry whose name is the octets POINT-ON. With SAFE the list is opened
+the entry whose name is the octets POINT-ON, names starting with a dot shown
+in the list from then on when that is one, but in a list that only goes back
+there (RIMU-SHOW-NAME-WITH-DOT); when a search filter hides it or its line was
+taken out, that is said (RIMU-SAY-NOT-SHOWN). With SAFE the list is opened
 safely: what is opened from it opens safely, its preview shows files as they
 are opened safely, and it shows no git column or sizes. With ROOT, a
 directory at or above PATH, \\<rimu-mode>\\[rimu-up] there goes back to BACK,
@@ -1709,14 +1807,18 @@ list, or NIL (said) when PATH is no directory."
   (let* ((remote (remote-name-p path))
          (directory (rimu-directory-name path))
          (stamp (and (not remote) (tuatara.io:path-stamp directory :failure nil))))
-    (cond ((and (not remote) (null stamp)) (message "No directory ~a" (abbreviated-path directory)) nil)
-          ((and (not remote) (not (eq (tuatara.io:stamp-kind stamp) :directory)))
-           (message "~a is not a directory" (abbreviated-path (string-right-trim "/" directory))) nil)
+    (cond ((and (not remote) (not (and stamp (eq (tuatara.io:stamp-kind stamp) :directory))))
+           (if stamp
+               (message "~a is not a directory" (abbreviated-path (string-right-trim "/" directory)))
+               (message "No directory ~a" (abbreviated-path directory)))
+           (note-command-failed)
+           nil)
           (t (let ((buffer (if remote
                                (remote-rimu-list directory safe)
                                (or (rimu-plain-list-of directory safe)
                                    (rimu-make-list directory)))))
                (when safe (setf (tuatara.io:safe-visit-p buffer) t))
+               (rimu-show-name-with-dot buffer point-on)
                (when root
                  (setf (tuatara.buffer:buffer-local buffer 'rimu-root) (directory-name root :clean t)
                        (tuatara.buffer:buffer-local buffer 'rimu-back) back))
@@ -1796,8 +1898,11 @@ or on another machine, is listed in another list instead
 \(RIMU-ENTER-ELSEWHERE): a list stays in its project and on its machine. So is
 any directory entered from a list of files given with some on other machines,
 which stays as it is. One reached by a link in evidence is refused
-\(CHECK-NO-LINK-IN-EVIDENCE)."
+\(CHECK-NO-LINK-IN-EVIDENCE). A place on another machine still looked for
+from the list is given up (RIMU-STOP-GOING). Names starting with a dot are shown
+from then on when POINT-ON is one (RIMU-SHOW-NAME-WITH-DOT)."
   (check-no-link-in-evidence directory)
+  (rimu-stop-going buffer)
   (let ((leaving (rimu-list-directory buffer)))
     (flet ((machine (name)
              (and (remote-name-p name) (remote-name-host name))))
@@ -1815,6 +1920,7 @@ which stays as it is. One reached by a link in evidence is refused
         (when table (clrhash table)))
       (drop-search-filters buffer)))
   (rimu-forget-found buffer)
+  (rimu-show-name-with-dot buffer point-on)
   (rimu-take-directory buffer directory)
   (setf (tuatara.buffer:buffer-local buffer 'rimu-listing) nil)
   (let ((name (if (rimu-source buffer)
@@ -1878,13 +1984,13 @@ there."
     (cond
       ((rimu-found-p buffer) (rimu-show-directory directory :safe (tuatara.io:safe-visit-p buffer)))
       ((and (rimu-source buffer) (string= directory (rimu-source-top (rimu-source buffer))))
-       (message "~a is the top of this list" (abbreviated-path directory)))
+       (refuse "~a is the top of this list" (abbreviated-path directory)))
       ((equal directory (tuatara.buffer:buffer-local buffer 'rimu-root))
        (if (live-buffer-p back)
            (show-buffer back)
-           (message "~a is the top of this list" (abbreviated-path directory))))
+           (refuse "~a is the top of this list" (abbreviated-path directory))))
       ((null parent)
-       (message "/ has nothing above it"))
+       (refuse "/ has nothing above it"))
       (t (rimu-enter buffer parent :point-on (tuatara.text:string-octets (tuatara.io:native-file-name directory)))))))
 
 (defun rimu-unopenable-reason (entry)
@@ -1919,10 +2025,10 @@ safely, everything opens safely."
   (let* ((buffer (current-buffer))
          (why (and entry (rimu-unopenable-reason entry)))
          (safe-list (and (tuatara.io:safe-visit-p buffer) t)))
-    (cond ((null entry) (message "No file on this line"))
+    (cond ((null entry) (refuse "No file on this line"))
           ((and (rimu-dots-p entry) (eq where :here) (or safe-list (not safe)))
            (if (= (length (tuatara.io:listed-octets entry)) 1) (rimu-refill buffer) (rimu-up)))
-          (why (message "~a" why))
+          (why (refuse "~a" why))
           (t (rimu-source-open (rimu-source buffer) buffer entry where (or safe-list (and safe t)))))))
 
 (defmethod rimu-source-open (source buffer entry where safe)
@@ -1987,38 +2093,121 @@ those the search filters leave, while they narrow the list."
                          for i from 0
                          collect (make-candidate (escape-controls (tuatara.io:listed-name entry)) :value i))))
         (if (null names)
-            (message "No files in this list")
+            (refuse "No files in this list")
             (let ((index (completing-read "Go to file: " names :require-match t)))
               (when (integerp index) (rimu-goto-line buffer (aref lines index)))))))))
+
+(defun rimu-say-in-short (words short)
+  "Show SHORT in the echo area, which has one line, and keep WORDS, the whole of
+it, in *Messages*."
+  (message "~a" words)
+  (echo "~a" short))
+
+(defun rimu-show-place (place kind &key safe)
+  "List PLACE, the name of a place here or on another machine, in the selected
+window: a directory itself, anything else in its directory, point on it, as KIND
+tells what it is, links followed (REMOTE-OR-LOCAL-KIND). When KIND is NIL,
+nothing is there: that is said, nothing is listed, and recorded keys being
+played stop there. SAFE is as RIMU-SHOW-DIRECTORY has it."
+  (case kind
+    (:directory (rimu-show-directory place :safe safe))
+    ((nil) (flet ((words (place) (format nil "~a: nothing is there" place)))
+             (rimu-say-in-short (words (escape-controls place)) (words (rimu-place-told place)))
+             (note-command-failed)))
+    (t (rimu-show-file place :safe safe))))
+
+(defun rimu-stop-going (&optional (buffer (current-buffer)))
+  "Stop looking for the place on another machine asked for in the rimu list
+BUFFER (RIMU-GO-LATER), if that is under way; a keyboard-quit function too."
+  (let ((job (shiftf (tuatara.buffer:buffer-local buffer 'rimu-going) nil)))
+    (when job (tuatara.runtime:job-stop job))))
+
+(defun rimu-go-later (place &key safe)
+  "List PLACE, a name on another machine, as RIMU-SHOW-PLACE does, from the
+current rimu list, once its server has said in the background what it is.
+\\[keyboard-quit] in the list, another place asked for there or another
+directory gone into gives it up (RIMU-STOP-GOING), and its answer then does and
+says nothing. A place whose server does not say what it is is listed as a
+directory. When the machine cannot be asked, the echo area says why, in few
+words, and *Messages* keeps all of them. When the window shows another
+buffer by then, it is left so, and that is said. An answer that comes at once
+\(RIMU-WAIT-SECONDS) is acted on before this returns; recorded keys being played
+stop there when none has come by then, or nothing could be asked, and who
+records keys is told that they act on the list as it is. Refused at once for a
+machine ssh cannot be given."
+  (remote-name-parts place)
+  (let* ((buffer (current-buffer))
+         (window (current-window))
+         (told (rimu-place-told place))
+         (reason nil)
+         (job nil)
+         (asking t)
+         (landing nil))
+    (flet ((wanted-p ()
+             ;; else it was given up, or another place asked for since
+             (and (live-buffer-p buffer) (eq job (tuatara.buffer:buffer-local buffer 'rimu-going)))))
+      (setf job (work-later buffer (format nil "looking for ~a" (escape-controls place))
+                            (lambda ()
+                              (handler-bind ((tuatara.io:file-system-error
+                                               (lambda (condition) (setf reason (remote-failure-reason condition)))))
+                                (let ((place (remote-name-from-root place)))
+                                  (multiple-value-bind (kind untold) (remote-or-local-kind place :follow t)
+                                    (list place (if untold :directory kind))))))
+                            (lambda (found)
+                              (flet ((land ()
+                                       (when (wanted-p)
+                                         (setf (tuatara.buffer:buffer-local buffer 'rimu-going) nil)
+                                         (if (and (eq window (current-window)) (eq buffer (current-buffer)))
+                                             (rimu-show-place (first found) (second found) :safe safe)
+                                             (message "~a not listed: you went on to something else" told)))))
+                                ;; an answer that comes at once is acted on by the command itself, before the next
+                                ;; of the recorded keys being played, which are read before any action put off
+                                (if asking (setf landing #'land) (defer-action #'land))))
+                            :failed (lambda (words)
+                                      (when (wanted-p)
+                                        (setf (tuatara.buffer:buffer-local buffer 'rimu-going) nil)
+                                        (if reason
+                                            (rimu-say-in-short words (format nil "~a (~a)" reason told))
+                                            (message "~a" words)))))
+            (tuatara.buffer:buffer-local buffer 'rimu-going) job)
+      (take-in-soon job (rimu-wait-seconds) (format nil "Looking for ~a" told))
+      (setf asking nil)
+      (cond (landing (funcall landing))
+            ((and (keys-recording-p) (tuatara.runtime:job-running-p job))
+             (rimu-say-recorded-early (format nil "still looking for ~a" told)))
+            (t (note-command-failed))))))
 
 (define-command rimu-goto-path (:cursors :once)
   "List with rimu the place a path typed or pasted names, in this window: a
 directory itself, a file in its directory, point on it, not opened. The path
 is asked as \\[find-file] asks one, the question empty for a path to be pasted
-or typed whole, ~ for your home; a name typed alone is taken from this list's
-directory. A path on another machine (/ssh:HOST:/directory/), or a name typed
-alone in a list of one, is listed as a directory there. A list opened safely
-opens the next safely too. A path that names nothing is said, and the list
-stays."
+or typed whole. It is a path on the machine this list is of, whose entries are
+offered: / is the root there, ~ your home there, and a name typed alone is taken
+from this list's directory. So in a list of a directory on another machine no
+path on this computer is asked for: \\[find-file] and \\[rimu] go to one. A path
+/ssh:HOST:/path is on the machine it names, from any list. What another machine
+has there is asked in the background, and \\[keyboard-quit] gives that up. A list
+opened safely opens the next safely too. A path that names nothing is said, and
+the list stays, as it does when the machine does not answer. So is a file that is
+there but not shown, a search filter hiding it or its line taken out of the
+list. Recorded keys being played stop at any of these, and at a machine too slow
+to answer at once, as the keys after this one are for the place gone to. A link
+in evidence is refused, not followed."
   (let* ((buffer (current-buffer))
          (directory (buffer-directory buffer))
-         (typed (read-path "Go to path: " :initial ""))
-         (safe (tuatara.io:safe-visit-p buffer))
-         (remote (cond ((remote-name-p typed) typed)
-                       ((and (remote-name-p directory) (plusp (length typed))
-                             (not (find (char typed 0) "/~")))
-                        (concatenate 'string directory typed)))))
-    (if remote
-        (rimu-show-directory remote :safe safe)
-        (let* ((trimmed (string-right-trim "/" typed))
-               ;; / alone is the root, never the list's own directory
-               (trimmed (if (and (string= trimmed "") (plusp (length typed))) "/" trimmed))
-               (native (tuatara.io:native (tuatara.io:expand-path trimmed :directory directory))))
-          (case (tuatara.io:path-kind native)
-            (:directory (rimu-show-directory native :safe safe))
-            ((nil) (refuse "~a: nothing is there" (escape-controls typed)))
-            (t (rimu-show-directory (tuatara.io:parent-path native) :safe safe
-                                    :point-on (tuatara.text:string-octets (tuatara.io:native-file-name native)))))))))
+         (typed (read-path (format nil "Go to path~@[ on ~a~]: "
+                                   (and (remote-name-p directory) (remote-name-host directory)))
+                           :initial "" :from directory))
+         (place (place-from typed directory))
+         (safe (tuatara.io:safe-visit-p buffer)))
+    (rimu-stop-going)
+    (if (remote-name-p place)
+        (rimu-go-later place :safe safe)
+        ;; a / after the name of a file is let pass; / alone is the root
+        (let ((native (tuatara.io:clean-path (tuatara.io:native place))))
+          ;; before a link is followed to see what is there: that alone changes its time of access
+          (check-no-link-in-evidence (tuatara.io:native place))
+          (rimu-show-place native (remote-or-local-kind native :follow t) :safe safe)))))
 
 (defun rimu-step-directory (step)
   "Put point on the name of the next directory of this list (STEP 1) or the
@@ -2030,11 +2219,11 @@ one before (STEP -1); true when there is one."
 
 (define-command rimu-next-directory (:cursors :once)
   "Go to the next directory of this list."
-  (unless (rimu-step-directory 1) (message "No directory below")))
+  (unless (rimu-step-directory 1) (refuse "No directory below")))
 
 (define-command rimu-previous-directory (:cursors :once)
   "Go to the previous directory of this list."
-  (unless (rimu-step-directory -1) (message "No directory above")))
+  (unless (rimu-step-directory -1) (refuse "No directory above")))
 
 (defun rimu-toggle (key on off &optional (on-value t) (off-value nil))
   "Turn the rimu list's KEY local on (ON-VALUE, T as standard) or off
@@ -2086,13 +2275,15 @@ of another machine, as its server names it, asked in the background."
   "List again the directory this list listed before, point on the entry it was
 on; again, back to this one, as cd - goes back and forth. Each list keeps its
 own; in a list of another machine it is read through the same connection, and
-one on another machine than the list's is listed in a list of its own."
+one on another machine than the list's is listed in a list of its own. Names
+starting with a dot that you hid there stay hidden."
   (let ((last (tuatara.buffer:buffer-local (current-buffer) 'rimu-last-directory)))
     (if (null last)
-        (message "No directory listed before in this list")
+        (refuse "No directory listed before in this list")
         (progn
           (rimu-end-quick-edit-first)
-          (rimu-enter (current-buffer) (car last) :point-on (cdr last))))))
+          (let ((*rimu-going-back* t))
+            (rimu-enter (current-buffer) (car last) :point-on (cdr last)))))))
 
 (defmethod mode-before-quit ((mode rimu-mode) buffer)
   "Leaving a rimu list (\\[quit-window]): a quick edit beside it ends first,
@@ -2139,6 +2330,7 @@ directory not on the disk those it does not do (RIMU-SOURCE-REFUSAL)."
   (install-rimu-operations)
   (install-rimu-gpg)
   (install-rimu-sizes)
+  (pushnew 'rimu-stop-going *keyboard-quit-functions*)
   (pushnew 'rimu-visit-directory *file-views*)
   (pushnew 'rimu-refresh-lists *paths-changed-functions*)
   (pushnew 'rimu-source-refusal *command-refusal-functions*)
