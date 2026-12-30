@@ -1251,9 +1251,9 @@ missing. Nothing is unpacked: tar, 7-Zip or
 bsdtar reads it in the background, shut in the sandbox."
   (let* ((path (shown-file-argument "List archive: " :copy t))
          (stamp (tuatara.io:path-stamp path)))
-    (cond ((null stamp) (message "~a is not there" (abbreviated-path path)))
-          ((not (eq (tuatara.io:stamp-kind stamp) :regular)) (message "~a is not a regular file: nothing listed"
-                                                                      (abbreviated-path path)))
+    (cond ((null stamp) (refuse "~a is not there" (abbreviated-path path)))
+          ((not (eq (tuatara.io:stamp-kind stamp) :regular)) (refuse "~a is not a regular file: nothing listed"
+                                                                     (abbreviated-path path)))
           (t (let ((name (tuatara.io:native-file-name path)))
                (show-buffer
                 (reading-buffer '*archive-listings* (lambda (b) (tuatara.buffer:buffer-local b 'archive-listing)) path

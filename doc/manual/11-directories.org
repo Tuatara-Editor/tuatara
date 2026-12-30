@@ -95,13 +95,15 @@ chapter 3, with a few more for the places a list has.
 
 When you go up with ~h~, the cursor lands on the directory you came from. So you
 can walk down into a directory and back out again without losing your place.
-~g l~ swaps between the last two directories, so pressing it twice returns to
-where you started. This helps when you are working in two places. Each list
-keeps its own. In a list of a directory on another machine
-(=/ssh:HOST:/directory/=), ~g h~ lists your home directory there, as the server
-names it, and ~g l~ goes back and forth between directories there. Both are
-read over the list's own connection in the background, and a server that does
-not answer is said in the list in place of its entries.
+When its name starts with a dot, the list shows such names from then on. ~g l~
+swaps between the last two directories, so pressing it twice returns to where
+you started. This helps when you are working in two places. Each list keeps its
+own, and names starting with a dot that you hid with ~H~ stay hidden. In a list
+of a directory on another machine (=/ssh:HOST:/directory/=), ~g h~ lists your
+home directory there, as the server names it, and ~g l~ goes back and forth
+between directories there. Both are read over the list's own connection in the
+background, and a server that does not answer is said in the list in place of
+its entries.
 
 ~g f~ is the quickest way to a name in a long list. Type a few letters of the
 name, and ~RET~ puts the cursor on it.
@@ -112,12 +114,42 @@ directory, and a name typed alone is taken from the directory of the list.
 Otherwise it is the question ~C-x C-f~ asks: the entries of the directory are
 listed as you type, ~DEL~ deletes back by the branches of the path, and =/= or
 =~/= starts the path again. A directory is listed. A file is listed in its
-directory with the cursor on it, not opened. A path on another machine
-(=/ssh:HOST:/directory/=) is listed there, and so is a name typed alone in a
-list of a directory there. A path that names nothing is said in the echo area
-(=... nothing is there=), and the list stays. A list opened safely opens the
-next one safely too. So does ~h~ from a list of files found or given in one, a
-search begun in one, and ~C-x C-j~ from a file opened safely.
+directory with the cursor on it, not opened; when its name starts with a dot,
+the list shows such names from then on. A file the list does not show, because a
+search filter hides it or its line was taken out with ~K~, is said to be there,
+and the list stays as you narrowed it. A path that names nothing is said in the
+echo area (=... nothing is there=), and the list stays. A path that goes by a
+link in an evidence directory is refused, and the link is not read. A list
+opened safely opens the next one safely too. So does ~h~ from a list of files
+found or given in one, a search begun in one, and ~C-x C-j~ from a file opened
+safely.
+
+The path is one on the machine the list is of. In a list of a directory on
+another machine, =/etc/hosts= is the file there and =~/= your home directory
+there, the entries offered are that machine's, and the question names it:
+=Go to path on pinetree:=. No path on your own computer is asked for from such a
+list; ~C-x C-f~ and ~C-x d~ go to one. A path that names its machine,
+=/ssh:HOST:/path=, is taken there from any list. The other machine is asked in
+the background what the path names. ~C-g~ in the list gives that up, and so does
+going into another directory or asking for another path. When the machine does
+not answer, the echo area gives the reason in few words, =*Messages*= has all of
+it, and the list stays. If you have gone on to another buffer when the answer
+comes, nothing moves, and the echo area says so.
+
+Recorded keys (chapter 4) that go to another place in a list have the rest of
+their keys act there. When the place is not listed in about half a second, as
+the directory is very large or the machine slow or asking for a password, the
+play stops, and so it does when nothing is there, or when the entry the cursor
+was to go back to is gone or not shown. The list goes there once it can, and you
+can play the keys again. This holds for ~g p~, ~g l~, ~g h~, ~h~ and for ~RET~ on
+a directory, on your own computer too. While you record, the list waits as long,
+and the echo area says when a place is later than that: the keys you type then
+act on the list as it is, but played later they act in the place gone to.
+
+A play stops too at any key in a list that does nothing: ~>~ with no directory
+below, ~RET~ on a link that leads nowhere, ~R~ with a name already there, ~D~
+with nothing to delete. After ~R~, ~a~ with a new name and ~C-x C-q~ it waits
+until the list shows the new name, and goes on from there.
 
 ~h j k l~ only move in a list. The keys that move by word or select text do
 nothing here, and the echo area says so. Each line is one whole entry, so

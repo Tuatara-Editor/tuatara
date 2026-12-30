@@ -71,6 +71,25 @@ O(RELATIVES)."
           for there in elsewhere
           collect (if there (pop entries) (rimu-found-entry directory relative)))))
 
+(defun rimu-found-renamed (buffer from to)
+  "Have the list of files found BUFFER list the file at FROM, renamed TO, both
+native paths, where it stood under its new name, once it is read again; true
+when it lists that file. Only that file is looked at. O(entries)."
+  (let* ((directory (rimu-list-directory buffer))
+         (entries (rimu-listing-entries (rimu-list-listing buffer)))
+         (spec (rimu-found-p buffer))
+         (at (position-if (lambda (entry) (string= from (rimu-path directory entry))) entries))
+         (entry (and at (rimu-found-entry directory (subseq to (length directory))))))
+    (when entry
+      (let ((given (assoc from (getf spec :paths) :test #'string=)) (same (getf spec :same)))
+        (when given
+          (setf (getf (tuatara.buffer:buffer-local buffer 'rimu-found) :paths)
+                (substitute (cons to (cdr given)) given (getf spec :paths) :test #'eq)))
+        (when same
+          (setf (gethash (tuatara.io:listed-name entry) same)
+                (gethash (tuatara.io:listed-name (aref entries at)) same))))
+      (setf (aref entries at) entry))))
+
 (defun rimu-entry-source (buffer entry)
   "Where the rimu list BUFFER reads ENTRY from: the list's own source
 \(RIMU-SOURCE), or, in a list of files found here and on other machines, that

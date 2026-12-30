@@ -2,7 +2,7 @@
 ;; ARGUMENTS (REQUIRED OPTIONAL KEYS REST OTHER-KEYS); (:setting NAME); (:init NAME KIND ARGUMENTS), the init
 ;; file's functions and macros; (:keywords LOAD-PACKAGE KEYWORDS); (:flag OPTION), the command line's
 ;; options; (:command PACKAGE NAME).
-(:version "0.90.80")
+(:version "0.90.81")
 (:api "*AFTER-SAVE-FUNCTIONS*" :variable)
 (:api "*BUFFERS-ASKED-ABOUT*" :variable)
 (:api "*BUILD*" :variable)
@@ -467,7 +467,7 @@
 (:api "READ-NATIVE-PATH" :function (1 nil ("DETAILS" "INITIAL" "KIND" "NOTE" "WRITING") nil nil))
 (:api "READ-NEW-NATIVE-PATH" :function (1 nil nil t nil))
 (:api "READ-PASSWORD" :function (1 nil ("CONFIRM" "DETAILS" "FRESH" "UPDATE") nil nil))
-(:api "READ-PATH" :function (1 nil ("DETAILS" "INITIAL" "KEEP" "PREVIEW" "WRITING") nil nil))
+(:api "READ-PATH" :function (1 nil ("DETAILS" "FROM" "INITIAL" "KEEP" "PREVIEW" "WRITING") nil nil))
 (:api "READ-SEVERAL" :function (2 nil ("DETAILS" "INITIAL" "MORE" "NONE" "REQUIRE-MATCH" "SOURCE") nil nil))
 (:api "READ-STRING" :function (1 nil ("CHANGED" "COMPLETE" "COMPLETION" "DETAILS" "FRESH" "HISTORY" "INITIAL" "KEYMAP" "REWRITE" "SELECT-INITIAL" "TRIM" "UPDATE") t nil))
 (:api "READ-WHOLE-NUMBER" :function (2 nil ("DETAILS" "REFUSAL" "SIGNED" "VALID") nil nil))

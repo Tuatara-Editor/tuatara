@@ -132,6 +132,27 @@ Returns the frontend and the editor."
         (declare (ignore editor))
         (true (tuatara.frontend.fake:fake-frame-showing f "Names are edited in a directory's own list"))))))
 
+(define-test (rimu-found renamed-and-recorded)
+  ;; a file renamed in a list of files found, its name there its path from the directory searched, stays in the list
+  ;; under its new name with point on it, so that a play goes on with it, and as often as asked; a new file is none of
+  ;; those found, and leaves point where it was
+  (loop for (keys count marked) in '(("R C-e 2 C-j d" 1 ("deep/again.txt2")) ("a n e w C-j d" 1 ("deep/again.txt"))
+                                     ("R C-e 2 C-j d k k" 2 ("copy.txt2" "deep/again.txt2")))
+        do (with-found-tree (dir)
+             (let ((box (namestring (merge-pathnames "box/" dir))) (tuatara.defaults::*save-wait* 10))
+               (tuatara-user:define-recorded-keys 'tuatara-user::test-recorded-found keys)
+               (let* ((editor (nth-value 1 (found-session
+                                            "rimu-find" box "*.txt"
+                                            (format nil "g f d e e p / a g a i n . t x t RET C-u ~d M-x ~a RET" count
+                                                    (rimu-typed "test-recorded-found")))))
+                      (said (session-message editor)))
+                 (false (search "topped" said) "~a: ~a" keys said)
+                 (is equal marked (sort (mapcar (lambda (path) (enough-namestring path box))
+                                                (alexandria:hash-table-keys
+                                                 (tuatara.defaults::rimu-marks (session-buffer editor))))
+                                        #'string<)
+                     "~a: ~a" keys said))))))
+
 (define-test (rimu-found shown-in-the-preview-window)
   ;; C-o with the preview on shows the file found in the preview's window: the list and that one window
   (with-found-tree (dir)

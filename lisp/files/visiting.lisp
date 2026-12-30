@@ -213,14 +213,12 @@ whether they were made for a question whose answer is written to.")
   "Seconds a question for a file waits for a directory to be read before it
 shows that it is still being read, the editor free meanwhile (READ-PATH).")
 
-(defun input-directory-path (input)
-  "The directory INPUT, a path being typed, names the entries of: its part up
-to its last slash as an absolute pathname, the current directory when it has
-none; a directory on another machine as its name, /ssh:HOST:/directory/."
-  (let ((dir (input-directory input)))
-    (if (remote-name-p dir)
-        dir
-        (tuatara.io:expand-path (if (string= dir "") "./" dir)))))
+(defun input-directory-path (input &optional from)
+  "The directory INPUT, a path being typed, names the entries of, taken from the
+directory FROM (PLACE-FROM), the current directory when that is NIL: INPUT's
+part up to its last slash, FROM itself when it has none. An absolute pathname,
+or for a directory on another machine its name, /ssh:HOST:/directory/."
+  (place-from (input-directory input) from))
 
 (defun directory-candidates (expanded chosen &key writing cancel)
   "Completion candidates for the entries of the directory EXPANDED (an absolute
@@ -342,7 +340,8 @@ home directory.")
 
 (define-command minibuffer-home-directory (:interactive nil)
   "In a question for a file or a directory, put ~/, your home directory, in place
-of the path typed, listing what is in it."
+of the path typed, listing what is in it; in a question for a path on another
+machine, your home directory there."
   (replace-minibuffer-text 0 (length (editor-minibuffer-text *editor*)) "~/"))
 
 (commands-for-mode 'asking-for-path-p "a question for a file or a directory" 'minibuffer-home-directory)
@@ -427,14 +426,15 @@ character before the cursor."
                                       ("DEL" minibuffer-path-backward-delete)
                                       ("C-h" minibuffer-path-backward-delete)))
 
-(define-record (path-question (:constructor make-path-question (&key writing keep)) (:copier nil))
-  "A question for a path being asked (READ-PATH): WRITING and KEEP as it was
-given them; LISTED, the entries of the directory typed as far as they are
+(define-record (path-question (:constructor make-path-question (&key writing keep from)) (:copier nil))
+  "A question for a path being asked (READ-PATH): WRITING, KEEP and FROM as it
+was given them; LISTED, the entries of the directory typed as far as they are
 read; LISTED-FOR, that directory as typed; LISTING, what reads it
 \(START-GATHERING) until it is read."
   (writing nil :documentation "True for a question whose answer is written to.")
   (keep nil :documentation "What tells the entries offered, a function of an entry's name (a
 directory's ending in /), or NIL to offer every entry.")
+  (from nil :documentation "The directory the path typed is taken from, or NIL for the current one.")
   (listed '() :documentation "The entries of the directory typed, as far as read.")
   (listed-for nil :documentation "The directory typed, whose entries are listed.")
   (listing nil :documentation "What reads the directory typed, until it is read."))
@@ -452,7 +452,7 @@ it came now."
 its own, the paths chosen lately ranked first (those in evidence left out of
 a question whose answer is written to); one read quickly is shown at once.
 A directory whose listing has not ended yet is not listed again."
-  (let* ((expanded (input-directory-path path))
+  (let* ((expanded (input-directory-path path (path-question-from question)))
          (directory (tuatara.io:slash-ended (tuatara.io:native expanded)))
          (chosen (and *last-used-first* (chosen-paths)))
          (writing (path-question-writing question))
@@ -494,12 +494,15 @@ reading, and how many entries there are, as a question's SOURCE gives them."
   (let ((listing (path-question-listing question)))
     (when listing (stop-gathering listing))))
 
-(defun read-path (prompt &key writing initial keep preview details)
+(defun read-path (prompt &key writing initial from keep preview details)
   "Ask with PROMPT for a path, as READ-FILE-PATH and READ-DIRECTORY-PATH do. The
 question starts from INITIAL (as standard the directory of the path chosen last
 in such a question, else the directory the current buffer stands in, by
-PATH-QUESTION-START). With WRITING, for a question whose answer is written to,
-it is never a place in an evidence directory, which is then neither where the
+PATH-QUESTION-START). A path typed is taken from the directory FROM, a native
+name or one on another machine, as PLACE-FROM takes it, so that /, ~/ and a name
+alone are then on that machine and its entries are offered; without FROM, from
+the current directory here. With WRITING, for a question whose answer is written
+to, it is never a place in an evidence directory, which is then neither where the
 question starts (WRITING-START) nor ranked first among the entries. The name is
 completed against the entries of the directory being typed
 \(DIRECTORY-CANDIDATES; with KEEP, a function of an entry's name, those it is
@@ -521,7 +524,8 @@ are shown beside the question while it is asked, a directory gone into included
   (when details
     (return-from read-path
       (call-with-question-details
-       details (lambda () (read-path prompt :writing writing :initial initial :keep keep :preview preview)))))
+       details (lambda () (read-path prompt :writing writing :initial initial :from from :keep keep
+                                                     :preview preview)))))
   ;; the entries of a directory read afresh for each question
   (setf *file-candidates-kept* nil)
   (let* ((initial (or initial (path-question-start :writing writing)))
@@ -531,13 +535,13 @@ are shown beside the question while it is asked, a directory gone into included
      (lambda (candidate made)
        (let ((chosen (candidate-result candidate)))
          (when (stringp chosen)
-           (preview-file-buffer (tuatara.io:native (tuatara.io:expand-path
-                                                    (resolve-file-input (substitute-file-input input) chosen)))
+           (preview-file-buffer (tuatara.io:native (place-from
+                                                    (resolve-file-input (substitute-file-input input) chosen) from))
                                 made))))
      (lambda (show)
        (loop
          (setf input dir)
-         (let* ((question (make-path-question :writing writing :keep keep))
+         (let* ((question (make-path-question :writing writing :keep keep :from from))
                 (chosen (unwind-protect
                              (let ((*asking-for-path* question))
                                (completing-read prompt

@@ -45,7 +45,6 @@
 ("lisp/remote/files.lisp" "remote-evidence-words" 1)
 ("lisp/rimu/operations.lisp" "rimu-archive-work" 1)
 ("lisp/rimu/preview.lisp" "rimu-preview-read" 1)
-("lisp/rimu/rimu.lisp" "rimu-update" 1)
 ("lisp/search/saved-patterns.lisp" "save-named-pattern" 1)
 ("lisp/search/saved-patterns.lisp" "define-saved-patterns-work" 1)
 ("lisp/viewers/pdf-reader.lisp" "pdf-stream-octets" 1)

@@ -562,7 +562,7 @@ marks (EVIDENCE-ENTRIES), sorted."
 
 (define-test (evidence-directories opened-safely-by-any-command)
   (with-case-directory (root evidence work)
-    (with-fresh-recent-files
+    (with-fresh-state
       (with-evidence-directories (`(,(concatenate 'string root "cases/*/evidence/")))
         (let ((a (concatenate 'string evidence "a.txt")))
           ;; C-x C-f opens it safely by itself, and says why
@@ -699,6 +699,23 @@ marks (EVIDENCE-ENTRIES), sorted."
     (let ((buffer (tuatara.defaults::visit-path (place "in.txt") :show #'identity)))
       (true (tuatara.io:safe-visit-p buffer))
       (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (evidence-directories rimu-goes-to-no-path-by-a-link-in-evidence)
+  ;; g p with a path that ends in a link in evidence, or goes by one: refused before it is seen what is there, the
+  ;; link's time of access as it was; a file or a directory there, or by a link outside, is gone to
+  (with-invented-places (place (list (place "ev/")) "ev/a.txt" "ev/sub/b.txt" ("ev/l.txt" "ev/a.txt")
+                                                    ("ev/way" "ev/sub") ("in" "ev") ("to-way" "ev/way")
+                                                    ("beside" "ev/sub"))
+    (flet ((went (path)
+             (let ((f (ops-session (place "") (format nil "g p ~a C-j" (rimu-typed (place path)))
+                                   :width (width-for (place path) 300))))
+               (not (tuatara.frontend.fake:fake-frame-showing f "to follow it changes its time of access")))))
+      (dolist (link '("ev/l.txt" "ev/way")) (put-link-access-time-back (place link)))
+      (dolist (path '("ev/l.txt" "ev/way" "ev/way/" "ev/way/b.txt" "in/l.txt" "to-way/b.txt" "beside/../l.txt"))
+        (false (went path) "~a" path)
+        (dolist (link '("ev/l.txt" "ev/way"))
+          (is = 946684800 (link-access-time (place link)) "~a after ~a" link path)))
+      (dolist (path '("ev/a.txt" "ev/sub" "in/a.txt")) (true (went path) "~a" path)))))
 
 (define-test (evidence-directories link-in-evidence-reached-by-a-case-that-is-a-link)
   ;; the first thing asked after the setting is made, by a path no mark is known on yet: refused, the time of access of
@@ -1319,7 +1336,7 @@ was. How many paths were evidence, and how many went by a link that is."
 (define-test (evidence-directories never-offered-to-write-in)
   ;; a question whose answer is written to never starts in an evidence directory nor offers one first; reading ones still may
   (with-case-directory (root evidence work)
-    (with-fresh-recent-files
+    (with-fresh-state
       (with-evidence-directories (`(,(concatenate 'string root "cases/*/evidence/")))
         (let ((a (concatenate 'string evidence "a.txt")))
           ;; the directory chosen last is evidence: offered for reading, not for writing
@@ -1416,7 +1433,7 @@ was. How many paths were evidence, and how many went by a link that is."
   ;; a link to an evidence directory, chosen last or offered beside, is no place a question to write starts in,
   ;; nor one it offers first
   (with-case-directory (root evidence work)
-    (with-fresh-recent-files
+    (with-fresh-state
       (with-evidence-directories (`(,(concatenate 'string root "cases/*/evidence/")))
         (let ((link (concatenate 'string work "to-evidence")) (seen '()) (tuatara-user:*last-used-first* t))
           (sb-posix:symlink (string-right-trim "/" evidence) link)
@@ -1909,7 +1926,7 @@ was. How many paths were evidence, and how many went by a link that is."
 (define-test (evidence-directories saved-as-out-of-evidence)
   ;; a file of evidence saved as a file elsewhere: the buffer visits that file, safely still, writable, no longer marked Evidence
   (with-case-directory (root evidence work)
-    (with-fresh-recent-files
+    (with-fresh-state
       (with-evidence-directories (`(,(concatenate 'string root "cases/*/evidence/")))
         (let ((a (concatenate 'string evidence "a.txt"))
               (copy (concatenate 'string work "a-copy.txt")))

@@ -11,19 +11,6 @@ read; a file's first octets read once a visit, binary told alike everywhere; git
 outside a repository and once a visit; the logs rotated alike and private; paths with odd
 names.")
 
-(defmacro with-fresh-state (&body body)
-  "Run BODY with a state directory of its own, empty, removed afterwards,
-what is still being written to it written first."
-  (let ((old (gensym)) (state (gensym)))
-    `(with-test-directory (,state)
-       (let ((,old (sb-posix:getenv "XDG_STATE_HOME")))
-         (sb-posix:setenv "XDG_STATE_HOME" (namestring ,state) 1)
-         (tuatara.defaults::forget-state-paths)
-         (unwind-protect (progn ,@body)
-           (tuatara.defaults::finish-state-writes)
-           (if ,old (sb-posix:setenv "XDG_STATE_HOME" ,old 1) (sb-posix:unsetenv "XDG_STATE_HOME"))
-           (tuatara.defaults::forget-state-paths))))))
-
 (defun another-session (list)
   "A copy of the state list LIST as another session has it: the same file,
 nothing read yet."
@@ -46,6 +33,25 @@ nothing read yet."
     (tuatara.defaults::*pdf-places* ("/other/one.pdf" 3 :width 1.25) ("/mine/two.pdf" 1 :page 1.5))
     (tuatara.defaults::*chosen-paths* "/other/one/" "/mine/two.txt"))
   "Each list kept between sessions with an entry another session puts there and one put here.")
+
+(define-test (state-and-files nothing-waits-for-a-state-directory-gone)
+  ;; on a disk slower than the editor waits for as it stops, a change made in a state directory of a test's own is
+  ;; written before that goes: left waiting, it would be tried again at each later change, and said in other tests
+  (let ((list tuatara.defaults::*recent-files*) (gone nil))
+    (flet ((gone-p (file) (and gone file (tuatara.io:path-within-p file gone))))
+      (sb-int:encapsulate 'tuatara.io:write-private-file 'slow
+                          (lambda (function file &rest arguments)
+                            (when (gone-p (tuatara.io:native file)) (sleep 0.5))
+                            (apply function file arguments)))
+      (unwind-protect
+           (let ((tuatara.runtime:*stop-wait* 0.1))
+             (with-fresh-state
+               (setf gone (sb-posix:getenv "XDG_STATE_HOME"))
+               (tuatara.defaults::remember-file "/notes/kiwi.txt"))
+             (true (wait-until (lambda () (null tuatara.defaults::**state-writer**)) 10)))
+        (sb-int:unencapsulate 'tuatara.io:write-private-file 'slow))
+      (is equal '() (remove-if-not #'gone-p (mapcar #'car (tuatara.defaults::state-list-pending list))))
+      (false (gone-p (tuatara.defaults::state-list-failing list))))))
 
 (define-test (state-and-files from-outside-kept-where-no-mark)
   ;; where no mark can be written (on a link, which takes no user attributes), what was made from an untrusted
