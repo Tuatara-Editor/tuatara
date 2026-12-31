@@ -335,7 +335,7 @@ others are where Steel Bank Common Lisp (SBCL)'s source records say."
   (let* ((init (and (eq kind :function) (init-file-definition symbol)))
          (sources (and (not init)
                        (ignoring-errors-reported ("finding where ~s is defined" symbol)
-                                                 (sb-introspect:find-definition-sources-by-name symbol kind))))
+                         (sb-introspect:find-definition-sources-by-name symbol kind))))
          (file (if init
                    (first init)
                    (and sources (sb-introspect:definition-source-pathname (first sources))))))

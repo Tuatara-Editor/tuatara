@@ -2153,7 +2153,8 @@ beside it."
                                       (lambda () (search "@@@" (tuatara.buffer:buffer-string (git-status-here)))))
                                 "C-s @ @ @ RET s" (list :wait 0.3))
                           :width 140)))
-      (true (tuatara.frontend.fake:fake-frame-showing f "a.txt is in conflict: put it right"))
+      (true (tuatara.frontend.fake:fake-frame-showing
+             f "a.txt is in conflict: put it right, then s on its line stages it whole"))
       (false (tuatara.frontend.fake:fake-frame-showing f "git apply")))))
 
 (define-test (git conflict-visited-as-on-disk)
@@ -3597,6 +3598,22 @@ on the PATH and the system's are both of VERSION."
                                       (tuatara.git::git-after-save buffer)))))
           (when status (tuatara.buffer:kill-buffer status)))))))
 
+(define-test (git save-under-another-name-reads-the-status-again)
+  ;; a buffer's file may be a pathname, as after it was written under another name, or its name
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (let ((status (tuatara.buffer:make-buffer "*status of a save*")) (file (merge-pathnames "new.txt" dir)))
+      (unwind-protect
+           (with-test-buffer (buffer "*written elsewhere*" :text "x")
+             (tuatara.modes:set-major-mode status 'tuatara.git::git-status-mode)
+             (tuatara.git::git-set-top status (tuatara.git:repository-top (namestring dir)))
+             (dolist (named (list file (namestring file)))
+               (setf (tuatara.buffer:buffer-file buffer) named)
+               (is = 1 (nth-value 1 (counting-calls (tuatara.git::git-refresh-repository :stub nil)
+                                      (tuatara.git::git-after-save buffer)))
+                   "~s" named)))
+        (tuatara.buffer:kill-buffer status)))))
+
 (define-test (git branches-of-a-remote-named-with-a-slash)
   ;; a remote whose name holds a slash lists its own branches by their names, and only its own
   (with-test-directory (dir)
@@ -4572,3 +4589,328 @@ takes them; NIL when it went through."
           (multiple-value-bind (second more) (tuatara.git::git-directory-history-page job top "." 2 2 from)
             (is equal '("B" "First") (subjects second))
             (false more)))))))
+
+;; what a play of recorded keys does in the status
+
+(defun changed-files-played (keys &key first-line others (count 4) new branches)
+  "Play KEYS in the status of a repository whose files p1 to pN, COUNT of them, are
+changed (or, with NEW, not tracked), and which has BRANCHES too, point on the first;
+the git command OTHERS, a list, is run in it by another program once git has begun with
+the first work. Returns the files whose change is still there, what is staged, and what
+was said."
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (let ((names (loop for i from 1 to count collect (format nil "p~d" i))) (said nil) (status nil) (playing nil))
+      (dolist (name names) (put-file (merge-pathnames name dir) (format nil "first~%")))
+      (unless new
+        (git-output dir "add" ".")
+        (git-output dir "commit" "-q" "-m" "Files")
+        (dolist (branch branches) (git-output dir "branch" branch))
+        (dolist (name names) (put-file (merge-pathnames name dir) (format nil "changed~%"))))
+      (sb-int:encapsulate 'tuatara.git::git-job-octets 'others
+                          (lambda (inner job top arguments &rest more)
+                            (when (and others playing)
+                              (apply #'git-output dir (shiftf others nil)))
+                            (apply inner job top arguments more)))
+      (unwind-protect
+           (git-session dir "a.txt"
+                        (list (format nil "M-< C-s ~a RET C-a" (or first-line "p 1"))
+                              (lambda ()
+                                (setf playing t)
+                                (tuatara-user:define-recorded-keys 'tuatara-user::test-recorded-status keys))
+                              (format nil "M-x ~a RET" (rimu-typed "test-recorded-status"))
+                              (lambda () (setf said (session-message tuatara.command:*editor*)))
+                              (list :until (lambda ()
+                                             (notany #'tuatara.git::git-job-p tuatara.runtime:*jobs*)))))
+        (sb-int:unencapsulate 'tuatara.git::git-job-octets 'others))
+      (setf status (uiop:split-string (string-right-trim '(#\Newline) (git-output dir "status" "--porcelain"))
+                                      :separator '(#\Newline)))
+      (values (loop for name in names when (equal (git-file-text dir name) (format nil "changed~%")) collect name)
+              (loop for line in status
+                    when (and (> (length line) 3) (find (char line 0) "MAD")) collect (subseq line 3))
+              said))))
+
+(define-test (git recorded-keys-wait-for-git)
+  ;; each key of a play acts on the status as git left it: what is changed for good is what was when they were recorded
+  (multiple-value-bind (changed staged said) (changed-files-played "x y e s RET n x y e s RET")
+    (is equal '("p2" "p4") changed "~a" said)
+    (is equal '() staged "~a" said))
+  (multiple-value-bind (changed staged said) (changed-files-played "s n s")
+    (is equal '("p1" "p2" "p3" "p4") changed)
+    (is equal '("p1" "p3") staged "~a" said))
+  ;; files git does not track go to the trash, and are staged, one after the other
+  (is equal '("p1" "p2") (nth-value 1 (changed-files-played "s s" :new t)))
+  ;; a question that comes once git has read what it offers is answered by the keys after it
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (git-output dir "branch" "side")
+    (git-session dir "a.txt"
+                 (list (lambda ()
+                         (tuatara-user:define-recorded-keys 'tuatara-user::test-recorded-status
+                                                            "M-x g i t - c h e c k o u t RET s i d e RET"))
+                       (format nil "M-x ~a RET" (rimu-typed "test-recorded-status"))))
+    (is string= "side" (string-trim '(#\Newline) (git-output dir "branch" "--show-current")))))
+
+(define-test (git recorded-keys-go-on-where-the-status-is-the-same)
+  ;; the status read again with the line of the cursor still there: the keys after it act, whatever had it read
+  (loop for (keys changed) in '(("g r x y e s RET" ("p2" "p3" "p4"))
+                                ("M-x g i t - c h e c k o u t RET s i d e RET x y e s RET" ("p2" "p3" "p4"))
+                                ("M-x g i t - b r a n c h - r e n a m e RET s i d e RET n e w RET x y e s RET"
+                                 ("p2" "p3" "p4")))
+        do (multiple-value-bind (left staged said) (changed-files-played keys :branches '("side"))
+             (declare (ignore staged))
+             (is equal changed left "~a: ~a" keys said)
+             (false (search "topped" said) "~a: ~a" keys said)))
+  ;; a commit of each file, by a count
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (let ((names '("p1" "p2" "p3" "p4")))
+      (dolist (name names) (put-file (merge-pathnames name dir) "x"))
+      (git-output dir "add" ".")
+      (git-output dir "commit" "-q" "-m" "Files")
+      (dolist (name names) (put-file (merge-pathnames name dir) "changed")))
+    (git-session dir "a.txt"
+                 (list "M-< C-s p 1 RET C-a"
+                       (lambda ()
+                         (tuatara-user:define-recorded-keys 'tuatara-user::test-recorded-status
+                                                            "s c c M o r e C-c C-c"))
+                       (format nil "C-u 3 M-x ~a RET" (rimu-typed "test-recorded-status"))))
+    (is equal '("More" "More" "More" "Files" "First") (git-log-subjects dir))
+    (is string= (format nil " M p4~%") (git-output dir "status" "--porcelain")))
+  ;; stashes dropped, one after the other
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (dotimes (i 3)
+      (put-file (merge-pathnames "a.txt" dir) (format nil "stash ~d~%" i))
+      (git-output dir "stash" "push" "-q"))
+    (put-file (merge-pathnames "p1" dir) "x")
+    (git-session dir "a.txt"
+                 (list "M-< C-s p 1 RET C-a"
+                       (lambda ()
+                         (tuatara-user:define-recorded-keys 'tuatara-user::test-recorded-status
+                                                            "M-x g i t - s t a s h - d r o p RET RET y e s RET"))
+                       (format nil "C-u 2 M-x ~a RET" (rimu-typed "test-recorded-status"))))
+    (is = 1 (count #\Newline (git-output dir "stash" "list")))))
+
+(define-test (git recorded-keys-answer-no-question-of-what-git-found)
+  ;; a question that comes only when git refuses, or finds changes to be lost, was none of those the keys were recorded
+  ;; for: the play stops, nothing is lost, and the question is put after it
+  (flet ((played (dir keys question)
+           (git-session dir "a.txt"
+                        (list (lambda ()
+                                (tuatara-user:define-recorded-keys 'tuatara-user::test-recorded-status keys))
+                              (format nil "M-x ~a RET" (rimu-typed "test-recorded-status"))
+                              (list :until (asking question)) "n o RET"))))
+    (with-test-directory (dir)
+      (scratch-repository dir)
+      (git-output dir "branch" "other")
+      (git-output dir "checkout" "-q" "-b" "side")
+      (git-commit-file dir "side.txt" "side" "Side")
+      (git-output dir "checkout" "-q" "main")
+      (let ((f (played dir (format nil "~{M-x g i t - b r a n c h - d e l e t e RET ~a RET y e s RET~^ ~}"
+                                   '("s i d e" "o t h e r"))
+                       "Delete side all the same?")))
+        (true (tuatara.frontend.fake:fake-frame-showing f "topped: side kept"))
+        (is equal '("main" "other" "side") (sort (git-branch-names dir) #'string<))))
+    (with-test-directory (dir)
+      (let ((here (merge-pathnames "here/" dir)) (tree (merge-pathnames "wt/" dir)))
+        (ensure-directories-exist here)
+        (scratch-repository here)
+        (git-output here "worktree" "add" "-q" "-b" "side" (namestring tree))
+        (put-file (merge-pathnames "a.txt" tree) "an hour of work")
+        (played here "M-x g i t - w o r k t r e e - d e l e t e RET RET y e s RET y e s RET" "all the same?")
+        (is string= "an hour of work" (git-file-text tree "a.txt"))))
+    (with-test-directory (dir)
+      (scratch-repository dir)
+      (git-commit-file dir "b.txt" "b" "Add B")
+      (git-commit-file dir "c.txt" "c" "Add C")
+      (git-rebased-by-list dir "HEAD~2" (list (format nil "edit ~a" (git-hash dir "HEAD~1"))
+                                              (format nil "pick ~a" (git-hash dir "HEAD"))))
+      (put-file (merge-pathnames "a.txt" dir) "an hour of work")
+      (played dir "M-x g i t - r e b a s e - s k i p RET y e s RET" "Skip this commit?")
+      (is string= "an hour of work" (git-file-text dir "a.txt")))))
+
+(define-test (git recorded-keys-stop-where-git-does-nothing)
+  ;; what a command only says, having done nothing, stops a play; typed by hand it is said as before
+  (loop for (keys words) in '(("s c c C-c C-c" "No message: not committed")
+                              ("M-x g i t - b r a n c h - d e l e t e RET m a i n RET" "main is checked out")
+                              ("M-x g i t - s t a s h - d r o p RET" "No stash"))
+        do (let ((said (nth-value 2 (changed-files-played keys))))
+             (true (search (format nil "topped: ~a" words) said) "~a: ~a" keys said)))
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (let ((f (git-session dir "a.txt" (list "M-x g i t - b r a n c h - d e l e t e RET"
+                                            (list :until (asking "Delete branch:")) "m a i n RET" (list :wait 0.2)
+                                            "M-x g i t - s t a s h - d r o p RET" (list :wait 0.5)))))
+      (true (tuatara.frontend.fake:fake-frame-showing f "main is checked out: check out another first"))
+      (true (tuatara.frontend.fake:fake-frame-showing f "No stash")))))
+
+(define-test (git recorded-keys-stage-some-lines)
+  ;; s on lines selected in a hunk: the lines staged stand unchanged among the rest, and the play goes on
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (flet ((text (&rest changed)
+             (format nil "~{~a~%~}" (loop for i from 1 to 40
+                                          collect (if (member i changed) (format nil "new ~d" i) i)))))
+      (put-file (merge-pathnames "h.txt" dir) (text))
+      (git-output dir "add" "h.txt")
+      (git-output dir "commit" "-q" "-m" "Lines")
+      (put-file (merge-pathnames "h.txt" dir) (text 5 8 35))
+      (let ((said nil))
+        (git-session dir "a.txt"
+                     (list "M-< C-s h . t x t RET C-a TAB"
+                           (list :until (lambda () (notany #'tuatara.git::git-job-p tuatara.runtime:*jobs*)))
+                           "C-s n e w SPC 5 RET C-a C-p"
+                           (lambda ()
+                             (tuatara-user:define-recorded-keys 'tuatara-user::test-recorded-status "C-SPC C-n C-n s"))
+                           (format nil "M-x ~a RET" (rimu-typed "test-recorded-status"))
+                           (lambda () (setf said (session-message tuatara.command:*editor*)))))
+        (let ((staged (git-output dir "diff" "--cached")))
+          (true (search "+new 5" staged) "~a" said)
+          (false (search "+new 8" staged) "~a" said)
+          (false (search "topped" said) "~a" said))))))
+
+(define-test (git changes-of-a-file-compared)
+  (flet ((left-p (old new &rest taken) (tuatara.git::git-changes-left-p (list* "" old) (list* "" new) taken)))
+    (true (left-p '(("@@ 1" " a" "-b" "+c" " d" "+e")) '(("@@ 2" " a" " c" " d" "+e")) "-b" "+c"))
+    (false (left-p '(("@@ 1" "+e")) '(("@@ 1" "+e" "+f"))))
+    (false (left-p '(("@@ 1" "+e")) '(("@@ 1" "+e") ("@@ 9" "+e"))) "the same line once more")
+    (false (left-p '(("@@ 1" "+e") ("@@ 9" "+e")) '(("@@ 1" "+e"))) "the same line once less")
+    (true (left-p '(("@@ 1" "+e") ("@@ 9" "+e")) '(("@@ 1" "+e")) "+e"))
+    (false (left-p '(("@@ 1" "+e") ("@@ 9" "+f") ("@@ 20" "+e")) '(("@@ 1" "+e")) "+e") "one not taken is gone")
+    (true (left-p '(("@@ 1" "+e")) '() "+e"))
+    (false (left-p '(("@@ 1" "+e")) '()))))
+
+(defun hunks-played (keys &key others (times 1) (at "h . t x t") staged)
+  "Play KEYS, TIMES times, on the first hunk of the file h.txt, or of the one AT, keys,
+names, in the status of a repository where h.txt and k.txt have each the lines 5, 20, 35
+and 50 of 60 changed, the third as the first (or all staged, with STAGED), and are shown
+with their changes. OTHERS, a function of the directory, is called as another program's
+work once git first is to change something. Returns the changes staged, those not
+staged, each as git diff prints them, and what was said."
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (flet ((busy-p () (find-if #'tuatara.git::git-job-p tuatara.runtime:*jobs*)))
+      (dolist (name '("h.txt" "k.txt")) (put-file (merge-pathnames name dir) (hunks-text)))
+      (git-output dir "add" ".")
+      (git-output dir "commit" "-q" "-m" "Lines")
+      (dolist (name '("h.txt" "k.txt")) (put-file (merge-pathnames name dir) (hunks-text 5 20 35 50)))
+      (when staged (git-output dir "add" "."))
+      (let ((said nil))
+        (sb-int:encapsulate 'tuatara.git::git-apply-arguments 'meanwhile
+                            (lambda (inner &rest arguments)
+                              (when others (funcall (shiftf others nil) dir))
+                              (apply inner arguments)))
+        (unwind-protect
+             (git-session dir "a.txt"
+                          (list "M-< C-s k . t x t RET C-a TAB" (list :until (lambda () (not (busy-p))))
+                                "M-< C-s h . t x t RET C-a TAB" (list :until (lambda () (not (busy-p))))
+                                (format nil "M-< C-s ~a RET C-a C-n" at)
+                                (lambda ()
+                                  (tuatara-user:define-recorded-keys 'tuatara-user::test-recorded-status keys))
+                                (format nil "C-u ~d M-x ~a RET" times (rimu-typed "test-recorded-status"))
+                                (lambda () (setf said (session-message tuatara.command:*editor*)))))
+          (sb-int:unencapsulate 'tuatara.git::git-apply-arguments 'meanwhile))
+        (values (git-output dir "diff" "--cached") (git-output dir "diff") said)))))
+
+(defun hunks-text (&rest changed)
+  "Sixty lines, the numbers, those of CHANGED another text, 5 and 35 the same one."
+  (format nil "~{~a~%~}" (loop for i from 1 to 60
+                               collect (cond ((not (member i changed)) i)
+                                             ((member i '(5 35)) "new again")
+                                             (t (format nil "new ~d" i))))))
+
+(define-test (git recorded-keys-stop-where-a-change-vanished)
+  ;; another program puts lines back while git works: what is under the cursor then is another hunk, and is not reversed
+  (loop for (at . left) in '(("h . t x t" 5 35 50)
+                             ("h . t x t" 5 20 50) ; one of two lines that are the same
+                             ("k . t x t" 5 35 50)) ; in the file shown above
+        do (multiple-value-bind (staged changed said)
+               (hunks-played "s x y e s RET" :at at :others (lambda (dir)
+                                                              (put-file (merge-pathnames "h.txt" dir)
+                                                                        (apply #'hunks-text left))))
+             (declare (ignore staged))
+             (is = 6 (count-matches "+new" changed) "~a ~a: ~a" at left said)
+             (true (search "changed otherwise" said) "~a ~a: ~a" at left said))))
+
+(define-test (git recorded-keys-go-on-through-hunks)
+  ;; s, u and x on hunks, some lines and files, by a count, go on when nothing else changed, equal lines among them
+  (loop for (keys times staged in-index in-files)
+          in '(("s" 3 nil 3 5) ("u" 3 t 5 3) ("x y e s RET" 3 nil 0 5) ("x y e s RET" 3 t 5 0)
+               ("C-n C-n C-n C-n C-SPC C-n C-n s M-< C-s h . t x t RET C-a C-n" 2 nil 2 6)
+               ("C-p s M-< C-s k . t x t RET C-a C-n" 1 nil 4 4))
+        do (multiple-value-bind (index files said) (hunks-played keys :times times :staged staged)
+             (is = in-index (count-matches "+new" index) "~a ~a: ~a" keys staged said)
+             (is = in-files (count-matches "+new" files) "~a ~a: ~a" keys staged said)
+             (false (search "topped" said) "~a ~a: ~a" keys staged said))))
+
+(define-test (git recorded-keys-stop-where-the-status-is-another)
+  ;; another program changes the repository while git works: the cursor may be on another file than when the keys were
+  ;; recorded, and nothing more is changed
+  (multiple-value-bind (changed staged said)
+      (changed-files-played "x y e s RET x y e s RET" :others '("checkout" "--" "p2"))
+    (declare (ignore staged))
+    (is equal '("p3" "p4") changed "~a" said)
+    (true (search "changed otherwise" said) "~a" said))
+  ;; read again by g r, with the file the cursor was on changed no more
+  (multiple-value-bind (changed staged said)
+      (changed-files-played "g r x y e s RET" :others '("checkout" "--" "p1"))
+    (declare (ignore staged))
+    (is equal '("p2" "p3" "p4") changed "~a" said)
+    (true (search "changed otherwise" said) "~a" said))
+  ;; work of git that fails
+  (sb-int:encapsulate 'tuatara.git::git-reverse-work 'failing
+                      (lambda (inner &rest arguments)
+                        (declare (ignore inner arguments))
+                        (lambda (job) (declare (ignore job)) (throw 'tuatara.git::git-failed "git restore: no"))))
+  (unwind-protect
+       (let ((said (nth-value 2 (changed-files-played "x y e s RET n s"))))
+         (true (search "topped" said) "~a" said))
+    (sb-int:unencapsulate 'tuatara.git::git-reverse-work 'failing)))
+
+(define-test (git recorded-keys-on-hunks)
+  ;; s on a hunk, then on the one that took its place; a hunk of the file written meanwhile stops the play
+  (dolist (meanwhile '(nil t))
+    (with-test-directory (dir)
+      (scratch-repository dir)
+      (flet ((text (&rest changed)
+               (format nil "~{~a~%~}" (loop for i from 1 to 40
+                                            collect (if (member i changed) (format nil "new ~d" i) i)))))
+        (put-file (merge-pathnames "h.txt" dir) (text))
+        (git-output dir "add" "h.txt")
+        (git-output dir "commit" "-q" "-m" "Lines")
+        (put-file (merge-pathnames "h.txt" dir) (text 5 20 35))
+        (let ((said nil))
+          (sb-int:encapsulate 'tuatara.git::git-apply-arguments 'meanwhile
+                              (lambda (inner &rest arguments)
+                                (when meanwhile (put-file (merge-pathnames "h.txt" dir) (text 5 12 20 35)))
+                                (apply inner arguments)))
+          (unwind-protect
+               (git-session dir "a.txt"
+                            (list "M-< C-s h . t x t RET C-a TAB"
+                                  (list :until (lambda ()
+                                                 (notany #'tuatara.git::git-job-p tuatara.runtime:*jobs*)))
+                                  "C-n"
+                                  (lambda ()
+                                    (tuatara-user:define-recorded-keys 'tuatara-user::test-recorded-status "s s"))
+                                  (format nil "M-x ~a RET" (rimu-typed "test-recorded-status"))
+                                  (lambda () (setf said (session-message tuatara.command:*editor*)))))
+            (sb-int:unencapsulate 'tuatara.git::git-apply-arguments 'meanwhile))
+          (let ((staged (git-output dir "diff" "--cached")))
+            (true (search "+new 5" staged) "~a" said)
+            (is eq (not meanwhile) (and (search "+new 20" staged) t) "~a" said)
+            (false (search "+new 12" staged) "~a" said)))))))
+
+(define-test (git recorded-keys-stop-where-the-status-does-nothing)
+  ;; a command of the status that has nothing to act on stops the play, the keys after it not played
+  (with-test-directory (dir)
+    (scratch-repository dir)
+    (put-file (merge-pathnames "new.txt" dir) "x")
+    (loop for (keys words) in '(("M-< n u" "Not staged") ("M-> n" "No more below"))
+          do (let ((said nil))
+               (git-session dir "new.txt"
+                            (list (lambda () (tuatara-user:define-recorded-keys 'tuatara-user::test-recorded-status keys))
+                                  (format nil "C-u 9 M-x ~a RET" (rimu-typed "test-recorded-status"))
+                                  (lambda () (setf said (session-message tuatara.command:*editor*)))))
+               (true (search "topped" said) "~a: ~a" keys said)
+               (true (search words said) "~a: ~a" keys said)))))

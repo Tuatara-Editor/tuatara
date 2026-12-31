@@ -261,8 +261,8 @@ in a run selects the whole text and the run goes on."
             (let ((last (editor-last-command *editor*)))
               (setf (editor-last-command *editor*) nil)
               (unless (ignoring-errors-reported ("selecting the word at point")
-                                                (call-without-prefix #'select-word)
-                                                (setf (editor-this-command *editor*) 'select-word))
+                        (call-without-prefix #'select-word)
+                        (setf (editor-this-command *editor*) 'select-word))
                 (setf (editor-last-command *editor*) last)))
             (mark-run-enter))))))
 

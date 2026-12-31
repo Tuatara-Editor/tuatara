@@ -673,7 +673,10 @@ What a formatter sees follows one rule:
 - A file in no project: the directory it lies in, but not one hidden in your home
   directory, such as =~/.ssh=, however a link leads there.
 - Never your home directory, one that holds it, one your private keys are kept
-  in (=~/.ssh=, =~/.gnupg= and =$GNUPGHOME=), or one that holds such a
+  in (=~/.ssh=, =~/.gnupg= and =$GNUPGHOME=, also the one set where a client of
+  a daemon was started, for as long as the daemon runs and, with
+  =*keep-session*=, when it is started again, but for one that was in a
+  temporary directory such as =/tmp= and is deleted), or one that holds such a
   directory, as a project of your settings does when =~/.ssh= is a link into it.
 
 A file in no project whose directory is not shown is formatted from its text
@@ -695,7 +698,8 @@ init file. =*format-on-save*= names the languages formatted before each save, or
 than =*format-seconds*= is stopped and nothing changes. Save while ~C-c f~ is
 still at work and the file is saved once it is over, laid out or not; save it
 under another name meanwhile with ~C-x C-w~ and both files are written. While a
-save waits so, the mode line shows =Save waits=. When you leave Tuatara and
+save waits so, the mode line shows =Save waits=. Kill the buffer before that and
+the files not yet written are named in the echo area. When you leave Tuatara and
 answer yes to saving the file, it waits for that too. Answer no, and the file is
 not written: ~M-x recover-file~ takes the changes back. When Tuatara is ended from
 outside, as at logout or with the terminal closed, the file is written as it

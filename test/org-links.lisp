@@ -173,7 +173,36 @@
         (false (tuatara.frontend.fake:fake-frame-showing f "No link inserted")))
       (is string= (format nil "[[formatted-match:(a)][(a)]]~%")
           (session-text (nth-value 1 (run-keys "M-x m a t c h - f o r m a t t e d - f i l e s - l i n k RET ( RET a ) RET RET"
-                                               :text (format nil "~%") :width 120 :height 16)))))
+                                               :text (format nil "~%") :width 120 :height 16))))
+      ;; the prompt follows each key at once, the files listed before it was typed too
+      (let* ((shown '())
+             (note (lambda ()
+                     (push (find-if (lambda (row) (search "match file names" row))
+                                    (tuatara.frontend.fake:fake-screen
+                                     (tuatara.command:editor-frontend tuatara.command:*editor*)))
+                           shown))))
+        (run-keys (list "M-x m a t c h - f o r m a t t e d - f i l e s - l i n k RET" :wait "("
+                        note "M-r" note "M-r" note)
+                  :text (format nil "~%") :width 120 :height 16)
+        (is equal '("Regex match file names [incomplete]: (" "Literal match file names: ("
+                    "Regex match file names [incomplete]: (")
+            ;; from the prompt on, how many of the files match before it, and how many are listed so far left out
+            (mapcar (lambda (row)
+                      (string-right-trim " " (cl-ppcre:regex-replace " \\(listing, \\d+ so far\\)"
+                                                                     (subseq row (cl-ppcre:scan "(Regex|Literal) " row))
+                                                                     "")))
+                    (reverse shown)))))
+      ;; switched to literal text, the prompt says so and finds nothing wrong
+      (let ((f (run-keys "M-x m a t c h - f o r m a t t e d - f i l e s - l i n k RET ( M-r"
+                         :text (format nil "~%")
+                         :width 120
+                         :height 16)))
+        ;; the files may all have been listed by then, and the prompt then counts them no more
+        (true (some (lambda (screen)
+                      (some (lambda (row)
+                              (cl-ppcre:scan "Literal match file names( \\(listing, \\d+ so far\\))?: \\( *$" row))
+                            screen))
+                    (tuatara.frontend.fake::fake-history f))))
     (dolist (name '("20260202T101010--other-note__work.org"))
       (let ((buffer (tuatara.buffer:find-buffer name)))
         (when buffer (tuatara.buffer:kill-buffer buffer)))))

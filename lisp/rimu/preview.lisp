@@ -139,12 +139,39 @@ before the modal keys and its mode's there, in every state.")
   "Keys of a file being quick-edited from a rimu list in NORMAL state,
 before NORMAL's own.")
 
+(defun rimu-quick-edit-visited (buffer)
+  "Have BUFFER, which a quick edit opened and left while it was being saved, stay
+open once it is saved: its file was visited (*SHOWN-AGAIN-FUNCTIONS*)."
+  (setf (tuatara.buffer:buffer-local buffer 'rimu-goes-once-saved) nil))
+
+(defun rimu-quick-edit-saved (buffer)
+  "Let BUFFER go, just saved, when a quick edit opened it and ended before the save
+did (RIMU-QUICK-EDIT-END), as it goes at once after a quick save. It stays when it
+was changed meanwhile, its file visited, or a window shows it, or did and comes
+back to it; still in the preview's window, it goes with the preview's next change."
+  (when (and (live-buffer-p buffer)
+             (shiftf (tuatara.buffer:buffer-local buffer 'rimu-goes-once-saved) nil)
+             (not (tuatara.buffer:buffer-modified-p buffer)))
+    (let* ((state *rimu-preview-state*)
+           (preview (and state (not (rimu-preview-editing state)) (eq buffer (rimu-preview-buffer state))
+                         (rimu-preview-window state))))
+      (cond ((some (lambda (window)
+                     (or (and (eq buffer (tuatara.display:window-buffer window)) (not (eq window preview)))
+                         (find buffer (tuatara.display:window-history window) :key #'first)))
+                   (frames-windows)))
+            ((and preview (eq buffer (tuatara.display:window-buffer preview)))
+             (setf (rimu-preview-own state) t))
+            (t (tuatara.buffer:kill-buffer buffer))))))
+
+(pushnew 'rimu-quick-edit-visited *shown-again-functions*)
+
 (defun rimu-quick-edit-end (state &key discard)
   "End the preview STATE's quick edit, the preview free to follow the list
 again: the file's buffer loses the quick edit's keys, and goes with the
 preview's next change when the quick edit opened it and nothing waits to be
-saved, or with DISCARD its changes let go. True when it stays with changes not
-saved."
+saved, or with DISCARD its changes let go; still being saved, or with a save put
+off (SAVE-PUT-OFF-P), it goes once that is done (RIMU-QUICK-EDIT-SAVED). True when
+it stays with changes not saved and no save of it to come."
   (let ((buffer (rimu-preview-editing state))
         (own (rimu-preview-edit-own state)))
     (setf (rimu-preview-editing state) nil
@@ -156,11 +183,11 @@ saved."
       (setf (buffer-owned-keymap buffer 'rimu-quick-edit) nil
             (tuatara.buffer:buffer-local buffer :tuatara-normal-keymap) nil)
       (let* ((modified (tuatara.buffer:buffer-modified-p buffer))
-             (saving (let ((job (tuatara.io:save-of buffer)))
-                       (and job (eq (tuatara.io:save-job-status job) :running))))
+             (saving (or (tuatara.io:saving-p buffer) (save-put-off-p buffer)))
              (goes (and own (or (not modified) discard) (not saving))))
-        (setf (rimu-preview-own state) goes)
-        (and modified (not goes))))))
+        (setf (rimu-preview-own state) goes
+              (tuatara.buffer:buffer-local buffer 'rimu-goes-once-saved) (and own saving))
+        (and (tuatara.io:changes-unsaved-p buffer) (not goes) (not saving))))))
 
 (defun rimu-quick-edit-leave (state)
   "End the preview STATE's quick edit as
@@ -172,7 +199,7 @@ goes on with the quick edit. True when the file was saved."
          (modified (and (live-buffer-p buffer) (tuatara.buffer:buffer-modified-p buffer)))
          (save (and modified (y-or-n-p* (format nil "Save ~a?" (tuatara.buffer:buffer-name buffer))))))
     (when save
-      (save-buffer-with-care buffer))
+      (save-buffer-with-care buffer :then #'rimu-quick-edit-saved))
     (when (rimu-quick-edit-end state :discard (and modified (not save)))
       (message "~a keeps its changes, not saved" (tuatara.buffer:buffer-name buffer)))
     save))

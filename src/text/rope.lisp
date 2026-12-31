@@ -1538,6 +1538,20 @@ an octet that ends a line (LINE-END-OCTET-P). Complexity: O(log n)."
       (with-rope-window (window base end) (rope (1- byte) (1+ byte) 2)
         (octets-line-end-p window 0 end))))
 
+(defun rope-line-text (rope line &optional most)
+  "The text of the 0-based LINE of ROPE, without its line end; empty past its
+last line. With MOST, no more than its first MOST octets, cut before a
+character the limit falls in, so that a line of megabytes is never made
+whole."
+  (if (<= 0 line (tuatara.text:rope-lines rope))
+      (let* ((start (tuatara.text:line->byte rope line))
+             (end (tuatara.text:rope-line-end rope start)))
+        (tuatara.text:rope-string rope :start start
+                                       :end (if (and most (> (- end start) most))
+                                                (tuatara.text:rope-char-start rope (+ start most))
+                                                end)))
+      ""))
+
 (defun rope-line-text-ends-p (rope byte crlf)
   "True when the text of a line of ROPE ends at BYTE: at the end of the text,
 or before an octet that ends a line or, with carriage return and line feed

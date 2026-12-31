@@ -454,7 +454,7 @@ into strings but for the line shown."
   "The 0-based LINE of ROPE as shown beside a place a server names: without
 the spaces and tabs about it, *LSP-LOCATION-LINE-LENGTH* characters at most,
 no more than four times as many octets of it read."
-  (let ((text (string-trim '(#\Space #\Tab) (rope-line-text rope line (* 4 *lsp-location-line-length*)))))
+  (let ((text (string-trim '(#\Space #\Tab) (tuatara.text:rope-line-text rope line (* 4 *lsp-location-line-length*)))))
     (subseq text 0 (min (length text) *lsp-location-line-length*))))
 
 (defun location-line (server path line)

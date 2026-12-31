@@ -3340,15 +3340,6 @@ lock is held."
   (sb-ext:process-kill holder 15)
   (sb-ext:process-wait holder))
 
-(defmacro with-global ((symbol value) &body body)
-  "Run BODY with the global value of SYMBOL, as every thread sees it, VALUE,
-the old one put back after."
-  (let ((old (gensym "OLD")))
-    `(let ((,old (sb-ext:symbol-global-value ',symbol)))
-       (setf (sb-ext:symbol-global-value ',symbol) ,value)
-       (unwind-protect (progn ,@body)
-         (setf (sb-ext:symbol-global-value ',symbol) ,old)))))
-
 (define-test (visiting-and-saving journal-in-use-waited-for-or-refused)
   ;; a journal another save or putting back holds: the file is never opened meanwhile; once it is let go,
   ;; the visit goes on, and while it is held too long the visit is refused, the journal not to be removed
@@ -4254,6 +4245,396 @@ said of writing meanwhile."
                  (dolist (buffer buffers)
                    (setf (tuatara.buffer:buffer-local buffer :encrypted) nil)
                    (tuatara.buffer:kill-buffer buffer)))))))
+
+(define-test (visiting-and-saving saved-again-once-the-save-under-way-is-done)
+  ;; asked for with :again while a save is under way: one more save once that one is done, when there are changes then,
+  ;; however often it was asked for; nothing when the one under way fails; without it the save is refused
+  (loop for (change fails writes text) in '((t nil 2 "two one text") (nil nil 1 "one text") (t t 1 "text"))
+        do (with-test-directory (dir)
+             (let* ((path (put-file (namestring (merge-pathnames "a.txt" dir)) "text"))
+                    (buffer (tuatara.io:visit-file path)) (gate (sb-thread:make-semaphore)) (written 0)
+                    (case (list change fails)))
+               (flet ((save (&rest options)
+                        (apply #'tuatara.defaults::save-buffer-with-care buffer :wait 0 options)))
+                 ;; what follows a save is the editor's next command: with no editor here, done at once
+                 (with-functions-replaced ((tuatara.defaults::defer-action #'funcall))
+                   (call-with-writes-met
+                    (lambda ()
+                      (tuatara.buffer:buffer-insert buffer 0 "one ")
+                      (true (save :again t))
+                      (when change (tuatara.buffer:buffer-insert buffer 0 "two "))
+                      (false (save))
+                      (true (search "already being saved" (last-message)) "~a" (last-message))
+                      (true (save :again t))
+                      (sb-thread:signal-semaphore gate 10)
+                      (tuatara.runtime:wait-until (lambda ()
+                                                    (tuatara.runtime:take-in-jobs)
+                                                    (null (tuatara.io:saves-running)))
+                                                  10))
+                    (lambda (name)
+                      (declare (ignore name))
+                      (sb-thread:wait-on-semaphore gate :timeout 10)
+                      (incf written)
+                      (when fails (error "no room on the drive"))))))
+               (is = writes written "~a" case)
+               (is string= text (alexandria:read-file-into-string path) "~a" case)
+               (is eq fails (tuatara.buffer:buffer-modified-p buffer) "~a" case)))
+           (forget-file-buffers)))
+
+(defun call-with-save-held (dir function)
+  "Call FUNCTION with a buffer visiting a.txt in DIR, a save of it writing \"one text\" held until GO is called, a
+function that saves it with options, asking nothing, and GO, which lets it go on, waits for it to end, calls the
+function given, if any, and then takes in every save."
+  (let ((buffer (tuatara.io:visit-file (put-file (namestring (merge-pathnames "a.txt" dir)) "text")))
+        (gate (sb-thread:make-semaphore)))
+    (flet ((save (&rest options)
+             (apply #'tuatara.defaults::save-buffer-with-care buffer :wait 0 :quiet t options))
+           (go-on (&optional ended)
+             (sb-thread:signal-semaphore gate 10)
+             (tuatara.runtime:wait-until (lambda () (null (tuatara.io:save-of buffer))) 10)
+             (when ended (funcall ended))
+             (tuatara.runtime:wait-until (lambda ()
+                                           (tuatara.runtime:take-in-jobs)
+                                           (not (tuatara.io:saving-p buffer)))
+                                         10)))
+      (with-functions-replaced ((tuatara.defaults::defer-action #'funcall))
+        (call-with-writes-met (lambda ()
+                                (tuatara.buffer:buffer-insert buffer 0 "one ")
+                                (true (save))
+                                (funcall function buffer #'save #'go-on))
+                              (lambda (name)
+                                (declare (ignore name))
+                                (sb-thread:wait-on-semaphore gate :timeout 10)))))
+    (forget-file-buffers)))
+
+;; Regression: a save put off and given up left those asked for with :again waiting for good, or for the next plain
+;; save, which then moved the buffer to another file.
+(define-test (visiting-and-saving saved-again-whatever-became-of-a-save-put-off)
+  ;; a save put off by a function that makes it with no more than its path and what follows, that gives it up, at once
+  ;; or later, or that is of several buffers together: a later one is made, and with :again once more, to the buffer's
+  ;; own file
+  (dolist (end '(:made :given-up :given-up-at-once :given-up-together :copy-given-up))
+    (with-test-directory (dir)
+      (let ((copy (namestring (merge-pathnames "b.txt" dir))) (put-off nil)
+            (mate (tuatara.io:visit-file (put-file (namestring (merge-pathnames "mate.txt" dir)) "mate"))))
+        (call-with-save-held
+         dir (lambda (buffer save go-on)
+               (funcall go-on)
+               (let ((tuatara.defaults::*before-save-functions*
+                       (list (lambda (saved)
+                               (cond ((eq saved mate) :later)
+                                     ((not (shiftf put-off t))
+                                      (case end
+                                        (:copy-given-up (tuatara.defaults::put-off-save buffer))
+                                        (:given-up-at-once (tuatara.defaults::save-given-up buffer))
+                                        ;; as Org has files saved that entries went round between
+                                        (:given-up-together
+                                         (true (tuatara.defaults::save-buffers-together (list buffer mate)))))
+                                      :later))))))
+                 (tuatara.buffer:buffer-insert buffer 0 "two ")
+                 (tuatara.buffer:buffer-insert mate 0 "new ")
+                 (true (if (eq end :copy-given-up) (funcall save :path copy) (funcall save)))
+                 (true put-off "~a" end)
+                 (case end
+                   (:made (true (funcall save)))
+                   (:given-up (tuatara.defaults::save-given-up buffer))
+                   (:given-up-together (tuatara.defaults::save-given-up mate))
+                   (:copy-given-up (true (tuatara.defaults::give-up-waiting-saves buffer))))
+                 (funcall go-on)
+                 (tuatara.buffer:buffer-insert buffer 0 "three ")
+                 (true (funcall save) "~a" end)
+                 (true (funcall save :again t) "~a" end)
+                 (tuatara.buffer:buffer-insert buffer 0 "four ")
+                 (funcall go-on)
+                 (false (tuatara.buffer:buffer-modified-p buffer) "~a" end)
+                 (is equal "a.txt" (file-namestring (tuatara.buffer:buffer-file buffer)) "~a" end))))
+        (is equal "four three two one text" (file-text (merge-pathnames "a.txt" dir)) "~a" end)
+        (false (probe-file copy) "~a" end)))))
+
+(define-test (visiting-and-saving saved-again-to-its-own-file-alone)
+  ;; neither another file nor what is to follow goes with :again; a buffer killed meanwhile is not saved again
+  (with-test-directory (dir)
+    (call-with-save-held
+     dir (lambda (buffer save go-on)
+           (fail (funcall save :again t :path (namestring (merge-pathnames "b.txt" dir))) 'error)
+           (fail (funcall save :again t :then #'identity) 'error)
+           (true (funcall save :again t))
+           (tuatara.buffer:buffer-insert buffer 0 "two ")
+           (funcall go-on (lambda () (tuatara.buffer:kill-buffer buffer)))))
+    (is equal "one text" (file-text (merge-pathnames "a.txt" dir)))))
+
+(defun call-with-saves-put-off (dir names function)
+  "Call FUNCTION with a buffer visiting a.txt in DIR, changed to \"new text\", its saves put off, one for each of NAMES,
+a file in DIR or NIL for its own; a function that makes them, taking in what they come to and running what follows as
+commands, one after another, with what it is given called once the first save has ended and is not taken in; and one
+giving what followed: the places in NAMES of the saves done, in turn."
+  (let ((buffer (tuatara.io:visit-file (put-file (namestring (merge-pathnames "a.txt" dir)) "text")))
+        (commands '()) (followed '()) (tuatara.defaults::*save-wait* 0))
+    (unwind-protect
+         (with-functions-replaced ((tuatara.defaults::defer-action
+                                    (lambda (action &key &allow-other-keys)
+                                      (setf commands (append commands (list action))))))
+           (tuatara.buffer:buffer-insert buffer 0 "new ")
+           (loop for name in names
+                 for place from 0
+                 do (let ((tuatara.defaults::*save-path* (and name (namestring (merge-pathnames name dir))))
+                          (tuatara.defaults::*save-then* (let ((place place))
+                                                           (lambda (b) (declare (ignore b)) (push place followed)))))
+                      (tuatara.defaults::put-off-save buffer)))
+           (funcall function buffer
+                    (lambda (&optional ended)
+                      (tuatara.defaults::make-waiting-saves buffer)
+                      (when ended
+                        (let ((job (tuatara.io:save-of buffer)))
+                          (true job)
+                          (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime:job-running-p job))) 10)
+                          (funcall ended)))
+                      (tuatara.runtime:wait-until (lambda ()
+                                                    (tuatara.runtime:take-in-jobs)
+                                                    (when commands (funcall (pop commands)))
+                                                    (and (null commands) (null (tuatara.io::saves))))
+                                                  10))
+                    (lambda () (reverse followed))))
+      (forget-file-buffers))))
+
+;; Regression: the saves put off of a buffer killed before they were made were dropped without a word.
+(define-test (visiting-and-saving saves-put-off-of-a-killed-buffer-are-said)
+  (loop for (begun names said-so) in '((nil ("b.txt") "b.txt is not saved: its buffer was killed first")
+                                       (nil (nil "b.txt") "b.txt are not saved: their buffer was killed first")
+                                       (t (nil "b.txt") "b.txt is not saved: its buffer was killed first"))
+        do (with-test-directory (dir)
+             (let* ((given-up 0) (case (list begun names))
+                    (tuatara.defaults::*save-given-up-functions*
+                      (list (lambda (buffer) (declare (ignore buffer)) (incf given-up)))))
+               (call-with-saves-put-off
+                dir names
+                (lambda (buffer make followed)
+                  (with-messages-said (said)
+                    (flet ((kill ()
+                             (true (tuatara.defaults::save-put-off-p buffer) "~a" case)
+                             (tuatara.buffer:kill-buffer buffer)))
+                      (if begun (funcall make #'kill) (progn (kill) (funcall make))))
+                    (true (search said-so (said)) "~a: ~a" case (said))
+                    (false (tuatara.defaults::save-put-off-p buffer) "~a" case)
+                    (is equal '() (funcall followed) "~a" case))))
+               (is = 1 given-up "~a" case)
+               (is equal (if begun "new text" "text") (file-text (merge-pathnames "a.txt" dir)) "~a" case)
+               (false (probe-file (merge-pathnames "b.txt" dir)) "~a" case)))))
+
+;; Regression: with the first save refused, the last one was made as a save of the copy, and counted as one of the file.
+(define-test (visiting-and-saving saves-put-off-after-a-copy-count-only-when-their-file-was-written)
+  (dolist (refused '(nil t))
+    (with-test-directory (dir)
+      (call-with-saves-put-off
+       dir '(nil "b.txt" nil)
+       (lambda (buffer make followed)
+         (declare (ignore buffer))
+         (when refused (put-file (namestring (merge-pathnames "a.txt" dir)) "written by another"))
+         (with-functions-replaced ((tuatara.defaults::yes-or-no-p* (constantly nil)))
+           (with-messages-said (said)
+             (funcall make)
+             (is eq refused (and (search "a.txt is not saved: its buffer was saved as b.txt before it" (said)) t)
+                 "~a" (said))))
+         (is equal (if refused '(1) '(0 1 2)) (funcall followed))))
+      (is equal (if refused "written by another" "new text") (file-text (merge-pathnames "a.txt" dir)))
+      (is equal "new text" (file-text (merge-pathnames "b.txt" dir))))))
+
+(define-test (visiting-and-saving a-save-put-off-twice-is-of-the-file-it-was-asked-for)
+  ;; put off again as it is made, and the buffer saved as another file meanwhile: it is no save of that file
+  (with-test-directory (dir)
+    (call-with-saves-put-off
+     dir '(nil "b.txt")
+     (lambda (buffer make followed)
+       (let* ((again nil)
+              (tuatara.defaults::*before-save-functions*
+                (list (lambda (b)
+                        (unless (shiftf again t)
+                          (tuatara.defaults::put-off-save b)
+                          :later)))))
+         (with-messages-said (said)
+           (funcall make)
+           (is equal '(1) (funcall followed))
+           (true (tuatara.defaults::save-put-off-p buffer))
+           (funcall make)
+           (true (search "a.txt is not saved: its buffer was saved as b.txt before it" (said)) "~a" (said))
+           (is equal '(1) (funcall followed))))))
+    (is equal "text" (file-text (merge-pathnames "a.txt" dir)))
+    (is equal "new text" (file-text (merge-pathnames "b.txt" dir)))))
+
+;; Regression: a name without its directory was read from that of the copy saved before it.
+(define-test (visiting-and-saving saves-put-off-land-where-they-were-asked-for)
+  (with-test-directory (dir)
+    (ensure-directories-exist (merge-pathnames "sub/" dir))
+    (call-with-saves-put-off
+     dir '("sub/b.txt")
+     (lambda (buffer make followed)
+       (let ((tuatara.defaults::*save-path* "c.txt")) (tuatara.defaults::put-off-save buffer))
+       (funcall make)
+       (is equal '(0) (funcall followed))))
+    (is equal "new text" (file-text (merge-pathnames "sub/b.txt" dir)))
+    (is equal "new text" (file-text (merge-pathnames "c.txt" dir)))
+    (false (probe-file (merge-pathnames "sub/c.txt" dir)))))
+
+(define-test (visiting-and-saving an-earlier-save-of-the-file-is-none-of-those-put-off)
+  ;; one running as they are begun has the text of before: the file is not written as asked for then
+  (with-test-directory (dir)
+    (call-with-saves-put-off
+     dir '("b.txt" nil)
+     (lambda (buffer make followed)
+       (true (tuatara.defaults::save-buffer-with-care buffer))
+       (tuatara.buffer:buffer-insert buffer 0 "more ")
+       (with-messages-said (said)
+         (funcall make)
+         (true (search "a.txt is not saved: its buffer was saved as b.txt before it" (said)) "~a" (said)))
+       (is equal '(0) (funcall followed))))
+    (is equal "new text" (file-text (merge-pathnames "a.txt" dir)))
+    (is equal "more new text" (file-text (merge-pathnames "b.txt" dir)))))
+
+(define-test (visiting-and-saving a-file-that-needed-no-saving-counts-as-written)
+  (with-test-directory (dir)
+    (call-with-saves-put-off
+     dir '(nil "b.txt" nil)
+     (lambda (buffer make followed)
+       (true (tuatara.defaults::save-buffer-with-care buffer :wait 10))
+       (false (tuatara.buffer:buffer-modified-p buffer))
+       (with-messages-said (said)
+         (funcall make)
+         (false (search "not saved" (said)) "~a" (said)))
+       (is equal '(0 1 2) (funcall followed))))))
+
+(define-test (visiting-and-saving saves-put-off-of-a-buffer-found-dead-are-said)
+  ;; C-g in a kill-buffer function ends those after it, the one that says so among them
+  (with-test-directory (dir)
+    (call-with-saves-put-off
+     dir '("b.txt")
+     (lambda (buffer make followed)
+       (with-messages-said (said)
+         (let ((tuatara.buffer:*kill-buffer-functions* (list (lambda (b)
+                                                               (declare (ignore b))
+                                                               (error 'tuatara.runtime:quit)))))
+           (fail (tuatara.buffer:kill-buffer buffer) 'tuatara.runtime:quit))
+         (true (tuatara.defaults::save-put-off-p buffer))
+         (funcall make)
+         (true (search "b.txt is not saved: its buffer was killed first" (said)) "~a" (said)))
+       (false (tuatara.defaults::save-put-off-p buffer))
+       (is equal '() (funcall followed))))
+    (false (probe-file (merge-pathnames "b.txt" dir)))))
+
+;; Regression: a function after a save that C-g ended kept the file from being noted as written.
+(define-test (visiting-and-saving a-file-counts-as-written-though-what-follows-its-save-is-left)
+  (with-test-directory (dir)
+    (call-with-saves-put-off
+     dir '(nil "b.txt" nil)
+     (lambda (buffer make followed)
+       (declare (ignore buffer))
+       (let* ((left nil)
+              ;; waited for, so that the last is come to before what follows the first
+              (tuatara.defaults::*save-wait* 10)
+              (tuatara.defaults::*after-save-functions*
+                (cons (lambda (b) (declare (ignore b)) (unless (shiftf left t) (error 'tuatara.runtime:quit)))
+                      tuatara.defaults::*after-save-functions*)))
+         (with-messages-said (said)
+           (funcall make)
+           (true left)
+           (false (search "its buffer was saved as" (said)) "~a" (said))))
+       (is equal '(0 1 2) (funcall followed))))))
+
+(defun renaming-as-saved (dir name from to)
+  "A function of *AFTER-SAVE-FUNCTIONS* that renames FROM in DIR to TO, the buffers following, once NAME there is saved."
+  (lambda (buffer)
+    (when (and (string= name (file-namestring (tuatara.buffer:buffer-file buffer)))
+               (probe-file (merge-pathnames from dir)))
+      (tuatara.defaults::rename-path-following (namestring (merge-pathnames from dir))
+                                               (namestring (merge-pathnames to dir))))))
+
+;; Regression: a file written and then renamed did not count as written, but another given its old name did.
+(define-test (visiting-and-saving saves-being-made-go-with-their-files-renamed)
+  (with-test-directory (dir)
+    ;; written already
+    (call-with-saves-put-off
+     dir '(nil "b.txt" "c.txt" nil)
+     (lambda (buffer make followed)
+       (declare (ignore buffer))
+       (let ((tuatara.defaults::*after-save-functions*
+               (append tuatara.defaults::*after-save-functions* (list (renaming-as-saved dir "b.txt" "a.txt" "z.txt")))))
+         (with-messages-said (said)
+           (funcall make)
+           (false (search "not saved" (said)) "~a" (said))))
+       (is equal '(0 1 2 3) (funcall followed))))
+    (is equal "new text" (file-text (merge-pathnames "z.txt" dir)))
+    (false (probe-file (merge-pathnames "a.txt" dir))))
+  (with-test-directory (dir)
+    ;; still to be written, as an earlier save ends
+    (call-with-saves-put-off
+     dir '(nil)
+     (lambda (buffer make followed)
+       (true (tuatara.defaults::save-buffer-with-care buffer))
+       (tuatara.buffer:buffer-insert buffer 0 "more ")
+       (let ((tuatara.defaults::*after-save-functions*
+               (append tuatara.defaults::*after-save-functions* (list (renaming-as-saved dir "a.txt" "a.txt" "z.txt")))))
+         (funcall make))
+       (is equal '(0) (funcall followed))))
+    (is equal "more new text" (file-text (merge-pathnames "z.txt" dir)))
+    (false (probe-file (merge-pathnames "a.txt" dir)))))
+
+;; Regression: asked for by its own name, the file was made again under the old one.
+(define-test (visiting-and-saving a-save-put-off-by-the-files-own-name-goes-with-it-renamed)
+  (with-test-directory (dir)
+    (call-with-saves-put-off
+     dir '("a.txt")
+     (lambda (buffer make followed)
+       (declare (ignore buffer))
+       (tuatara.defaults::rename-path-following (namestring (merge-pathnames "a.txt" dir))
+                                                (namestring (merge-pathnames "c.txt" dir)))
+       (funcall make)
+       (is equal '(0) (funcall followed))))
+    (false (probe-file (merge-pathnames "a.txt" dir)))
+    (is equal "new text" (file-text (merge-pathnames "c.txt" dir)))))
+
+(define-test (visiting-and-saving a-save-put-off-goes-with-its-file-renamed)
+  (with-test-directory (dir)
+    (call-with-saves-put-off
+     dir '(nil)
+     (lambda (buffer make followed)
+       (declare (ignore buffer))
+       (tuatara.defaults::rename-path-following (namestring (merge-pathnames "a.txt" dir))
+                                                (namestring (merge-pathnames "c.txt" dir)))
+       (funcall make)
+       (is equal '(0) (funcall followed))))
+    (false (probe-file (merge-pathnames "a.txt" dir)))
+    (is equal "new text" (file-text (merge-pathnames "c.txt" dir)))))
+
+(define-test (visiting-and-saving saves-put-off-as-the-editor-ends-are-said)
+  ;; what they wait for does not come any more: said in the log, the ones of several together too
+  (dolist (together '(nil t))
+    (with-test-directory (dir)
+      (let* ((buffers (loop for name in '("a.txt" "b.txt")
+                            collect (tuatara.io:visit-file (put-file (namestring (merge-pathnames name dir)) "text"))))
+             (tuatara.buffer:*buffers* (if together buffers (list (first buffers))))
+             (tuatara.defaults::*waiting-save-functions* '())
+             (tuatara.defaults::*before-save-functions*
+               (list (lambda (buffer) (tuatara.defaults::put-off-save buffer) :later))))
+        (dolist (buffer buffers) (tuatara.buffer:buffer-insert buffer 0 "new "))
+        (true (if together
+                  (tuatara.defaults::save-buffers-together buffers)
+                  (tuatara.defaults::save-buffer-with-care (first buffers))))
+        (let ((said (with-functions-replaced ((tuatara.defaults::wait-for-copies-deleted (constantly nil)))
+                      (said-at-the-end (lambda () (tuatara.defaults::end-saves-unasked 0))))))
+          (is = 1 (length said) "~s" said)
+          (dolist (words (list "a.txt" "not saved as asked")) (true (search words (or (first said) "")) "~s" said))
+          (is eq together (and (search "b.txt" (or (first said) "")) t) "~s" said)))
+      (forget-file-buffers))))
+
+(define-test (visiting-and-saving saved-again-after-a-save-not-yet-taken-in)
+  ;; the save before has ended but is not taken in: the file it wrote is not taken for a change by another program
+  (with-test-directory (dir)
+    (call-with-save-held
+     dir (lambda (buffer save go-on)
+           (tuatara.buffer:buffer-insert buffer 0 "two ")
+           (funcall go-on (lambda ()
+                            (true (tuatara.io:saving-p buffer))
+                            (true (funcall save :again t))))))
+    (is equal "two one text" (file-text (merge-pathnames "a.txt" dir)))))
 
 (define-test (visiting-and-saving a-file-changed-while-asked-about-is-asked-about-again)
   ;; other programs write the file while a question about it stands: a yes is for the file as it was asked about, each

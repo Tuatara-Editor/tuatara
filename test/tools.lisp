@@ -3755,12 +3755,13 @@ package_rpm kea <<<'Name: kea'
 package_deb kea 'A note on the licences.' <<<'Package: kea'
 package_arch kea <<<'pkgname=kea'
 check_package kea fedora fedora-image 'install it' passing >> \"$log\"
+check_package kea opensuse opensuse-image 'install it' passing >> \"$log\"
 (check_package kea ubuntu ubuntu-image 'install it' failing) 2>> \"$log\"
 echo \"stopped $?\" >> \"$log\"
 cat \"$log\""
                               (tools-script "packaging.sh") root)))
       (flet ((has (text) (true (search text log) "~a~%in~%~a" text log)))
-        (has (format nil "systems fedora ubuntu~:[~; arch~]"
+        (has (format nil "systems fedora ubuntu~:[~; opensuse arch~]~%"
                      (string= "x86_64" (uiop:run-program '("uname" "-m") :output '(:string :stripped t)))))
         (has (format nil "podman cp ~a/stage/. kea-package-fedora:/tmp/package/root" root))
         (has (format nil "--- stdin~%%global debug_package %{nil}~%%global __os_install_post %{nil}~%~
@@ -3779,8 +3780,34 @@ cat \"$log\""
         (has "sh -c cat > \"/tmp/package/$1.spec\" _ kea")
         (has "sh -c cat > \"$1/DEBIAN/control\" _ /tmp/package/root")
         (has "fedora: kea.rpm installs and runs")
+        (has "opensuse: kea.rpm installs and runs")
         (has "ubuntu: kea.deb failed its check")
         (has "stopped 1")))))
+
+(define-test (tools packaging-makes-each-package-once)
+  ;; openSUSE takes Fedora's package: it is made when either is asked for, once when both are or one is named
+  ;; twice, and told of once; the check is given every system
+  (flet ((run (systems)
+           (with-test-directory (directory)
+             (bash-output ". \"$1\"
+out=/out; stage=\"$2/stage\"; read -ra systems <<<\"$3\"
+rpm_file=kea.rpm; deb_file=kea.deb; arch_file=kea.pkg.tar.zst
+fedora() { echo 'made fedora'; }
+ubuntu() { echo 'made ubuntu'; }
+arch() { echo 'made arch'; }
+opensuse() { echo 'made opensuse'; }
+check_packages() { echo \"checked ${systems[*]}\"; }
+packaging_run --check"
+                          (tools-script "packaging.sh") (uiop:native-namestring directory) systems))))
+    (loop for (systems . lines) in '(("opensuse" "made fedora" "checked opensuse" "/out/kea.rpm")
+                                     ("opensuse fedora" "made fedora" "checked opensuse fedora" "/out/kea.rpm")
+                                     ("ubuntu ubuntu" "made ubuntu" "checked ubuntu ubuntu" "/out/kea.deb")
+                                     ("fedora ubuntu opensuse arch" "made fedora" "made ubuntu" "made arch"
+                                      "checked fedora ubuntu opensuse arch" "/out/kea.rpm" "/out/kea.deb"
+                                      "/out/kea.pkg.tar.zst"))
+          do (is equal lines (uiop:split-string (string-right-trim '(#\Newline) (run systems))
+                                                :separator '(#\Newline))
+                 "~a" systems))))
 
 (define-test (tools packaging-stops-at-a-failed-step)
   ;; a package whose container cannot be made or brought up to date is not made, podman asked nothing more about

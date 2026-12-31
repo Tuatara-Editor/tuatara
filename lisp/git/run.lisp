@@ -568,22 +568,22 @@ left to act on a part of it (TUATARA.IO:GIVE-PROGRAM-INPUT)."
                                                                  :limit *git-said-limit* :drain t :seconds longest)))
                               :name "tuatara git messages")))
               (octets nil) (stopped nil) (cancelled nil) (too-large nil) (over nil) (late nil)
-              (timer (and seconds
-                          (sb-ext:make-timer (lambda ()
-                                               ;; git's group keeps its number while a program of it is left
-                                               (unless over
-                                                 (setf late t)
-                                                 (ignoring-errors-reported ("ending git")
-                                                   (sb-ext:process-kill process 9 :process-group))))
-                                             :thread t)))
               (writer (and input
                            (tuatara.runtime:make-guarded-thread
                             (lambda ()
                               (ignoring-errors-reported ("giving git its input")
                                 (tuatara.io:give-program-input process input
                                                                (lambda () (or over (and cancel (car cancel)))))))
-                            :name "tuatara git input"))))
-         (when timer (sb-ext:schedule-timer timer seconds))
+                            :name "tuatara git input")))
+              (ending (and seconds
+                           (tuatara.runtime:call-later
+                            seconds
+                            (lambda ()
+                              ;; git's group keeps its number while a program of it is left
+                              (unless over
+                                (setf late t)
+                                (sb-ext:process-kill process 9 :process-group)))
+                            :name "ending git"))))
          (unwind-protect
               (progn
                 (if line
@@ -597,15 +597,15 @@ left to act on a part of it (TUATARA.IO:GIVE-PROGRAM-INPUT)."
                                    (setf stopped t) (return)))))
                     (setf (values octets too-large cancelled)
                           (tuatara.io:read-stream-octets stream :limit limit :cancel cancel :seconds longest)))
-                ;; read to its end: git is done, and how it ended is known once it is waited for, the timer
-                ;; still set for one that shut its output and went on
+                ;; read to its end: git is done, and how it ended is known once it is waited for, still
+                ;; ended when its time is up for one that shut its output and went on
                 (unless (or stopped cancelled too-large)
-                  ;; ended by the timer, or by the job stopped, it is waited for no longer
+                  ;; ended as its time was up, or by the job stopped, it is waited for no longer
                   (tuatara.io:wait-for-program process)
                   (when (and cancel (car cancel) (not (eql 0 (sb-ext:process-exit-code process))))
                     (setf cancelled t))))
            (setf over t)
-           (when timer (sb-ext:unschedule-timer timer))
+           (tuatara.runtime:cancel-call ending)
            ;; its pipe is closed only once nothing writes to it
            (when writer (sb-thread:join-thread writer :default nil))
            (when (and late timed-out) (setf (car timed-out) t)))

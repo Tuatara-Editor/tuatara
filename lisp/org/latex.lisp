@@ -350,10 +350,10 @@ export."
                    (bytes (tuatara.text:rope-octet-length rope))
                    (faces (make-array (length code) :initial-element nil))
                    (highlights (ignoring-errors-reported ("colouring the code of a ~a block" name)
-                                                         (tuatara.syntax:language-highlights
-                                                          (injection-resolver style level)
-                                                          (symbol-name (language-name language))
-                                                          (list (cons 0 bytes)) rope 0 bytes))))
+                                 (tuatara.syntax:language-highlights
+                                  (injection-resolver style level)
+                                  (symbol-name (language-name language))
+                                  (list (cons 0 bytes)) rope 0 bytes))))
               ;; outer ranges first: the innermost face of a character is its last
               (loop for (start end face) in highlights
                     for last = (min (length code) (tuatara.text:byte->char rope end))

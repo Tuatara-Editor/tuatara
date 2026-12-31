@@ -511,6 +511,8 @@ says it: 7-Zip for the best of it."
                 (format nil "7-Zip for the best of them, not found: ~a: ~a" (getf (outside-program :seven-zip) :what)
                         (outside-program-install-words :seven-zip))))))
 
+(set-self-check-words :archive 'archive-self-check-words)
+
 ;;; Making
 
 (defparameter *archive-names-limit* (* 1024 1024)

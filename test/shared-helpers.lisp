@@ -36,7 +36,7 @@ to every part that asks.")
   (false (find-symbol "FOREIGN-CALL" "TUATARA.RUNTIME"))
   (is eq (find-symbol "DEFINE-C-FUNCTION" "TUATARA.RUNTIME") (find-symbol "DEFINE-C-FUNCTION" "TUATARA.IO"))
   (let ((top (asdf:system-source-directory "tuatara")))
-    (dolist (name '("src/runtime/pool.lisp" "src/runtime/threads.lisp" "src/runtime/locks.lisp"
+    (dolist (name '("src/runtime/pool.lisp" "src/runtime/threads.lisp" "src/runtime/locks.lisp" "src/runtime/logs.lisp"
                     "src/syntax/helper.lisp" "lisp/terminal/emulator.lisp" "src/text/mapping.lisp"
                     "src/text/utf8.lisp" "lisp/gpg/encrypted.lisp"))
       (false (search "alien-funcall" (uiop:read-file-string (merge-pathnames name top))) "~a" name))))

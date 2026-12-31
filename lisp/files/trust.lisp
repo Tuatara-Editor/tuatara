@@ -118,12 +118,12 @@ with care), whose links are not read."
       (let ((directories (untrusted-directory-names)))
         (when directories
           (let* ((path (or (ignoring-errors-reported ("expanding ~a" path)
-                                                     (tuatara.io:native (tuatara.io:expand-path path)))
+                             (tuatara.io:native (tuatara.io:expand-path path)))
                            path))
                  (follow (not (evidence-path-p path :follow t)))
                  (leads-to (or (and follow
                                     (ignoring-errors-reported ("following the links of ~a" path)
-                                                              (tuatara.io:real-path-so-far path)))
+                                      (tuatara.io:real-path-so-far path)))
                                path)))
             (find-if (lambda (directory)
                        (or (tuatara.io:path-within-p path directory)
@@ -565,7 +565,7 @@ has not made, and those where it put a file of your own. No other function takes
 out, and this is its rule.
 
 A session takes out only what it put in itself, or what stands for a file it has itself
-put one of your own in the place of (NOTE-OWN-FILE), and only when it is known that no
+put one of your own in the place of (NOTE-OWN-FILE, CALL-MAKING-OWN), and only when it is known that no
 file from outside stands there (NOTHING-FROM-OUTSIDE-THERE-P). In doubt an entry stays:
 a file untrusted for too long does little harm, one trusted wrongly does much.
 
@@ -820,10 +820,11 @@ finds the entry to stand for."
 returns, keeping TO untrusted. FUNCTION is given a function to call just before TO
 has its name, and again for another name when that one was taken, with what is
 renamed or linked to TO (NIL when TO is made in its place) and with TO, when TO was
-not known before. That marks what is to be TO as come from outside when ORIGIN, the
-untrusted file or directory it is made from, or NIL (as standard what the ORIGIN-OF
-of the CALL-WITH-OUTSIDE-NAMES says of FROM), or remembers TO, and remembers at TO
-what is remembered of what FROM holds (*FROM-OUTSIDE*), on the disk. FROM is looked
+not known before; and, when what was read is found only now to be from outside,
+with the file it is, taken for ORIGIN from then on. That marks what is to be TO as
+come from outside when ORIGIN, the untrusted file or directory it is made from, or
+NIL (as standard what the ORIGIN-OF of the CALL-WITH-OUTSIDE-NAMES says of FROM), or
+remembers TO, and remembers at TO what is remembered of what FROM holds (*FROM-OUTSIDE*), on the disk. FROM is looked
 at again then, no other operation putting anything from outside there until FUNCTION
 is over (LAST-LOOK). What was done is undone when TO was not made, or what is there
 was there before, and what is remembered of TO when a file of your own took its place
@@ -852,8 +853,9 @@ was there before, and what is remembered of TO when a file of your own took its 
                        (remember-outside-names names from to
                                                (and origin (not carried) (place-kept-from-outside to)))
                        (note-made names to t)))
-                   (naming (now name)
+                   (naming (now name &optional outside)
                      (setf to name named t)
+                     (when outside (setf origin outside))
                      (unless (remote-name-p to)
                        (let ((now (and now (string-right-trim "/" now))))
                          (remember now)
@@ -886,6 +888,54 @@ was there before, and what is remembered of TO when a file of your own took its 
                      (when marked
                        (ignoring-errors-reported ("taking the mark off ~a" marked)
                          (tuatara.io:remove-path-xattr marked *origin-mark*))))))))))))))
+
+(defun call-with-source-open (path function)
+  "Open the file at PATH, call FUNCTION with a name to read what was opened by, and
+return what it returns. By that name it is the same file every time, though another
+is put at PATH or it is moved or deleted meanwhile; where the system has no such
+names (/proc) it is PATH itself. FUNCTION is given PATH as a second argument when
+the file opened is untrusted, by PATH, by where it really is or by the mark it
+carries, or when it has no name any more to tell by; else NIL. Its third argument is a
+function giving PATH when what is open is untrusted by then, as when it was
+written over in place, else NIL. An error reading it names PATH."
+  (tuatara.io:call-with-file
+   path
+   (lambda (fd path size)
+     (declare (ignore size))
+     (let* ((name (format nil "/proc/self/fd/~d" fd))
+            (stamp (tuatara.io:path-stamp name :failure nil))
+            (held (and stamp (tuatara.io:same-stamped-file-p stamp (tuatara.io:fd-stamp fd path))))
+            (real (tuatara.io:fd-real-path fd)))
+       (flet ((outside-p (real)
+                (or (tuatara.io:fd-xattr-value fd *origin-mark*) (and real (untrusted-path-p real)))))
+         (handler-bind ((tuatara.io:file-system-error
+                          (lambda (e)
+                            (when (equal name (tuatara.io:file-system-error-path e))
+                              (error 'tuatara.io:file-system-error
+                                     :operation (tuatara.io:file-system-error-operation e) :path path
+                                     :reason (tuatara.io:file-system-error-reason e)
+                                     :errno (tuatara.io:file-system-error-errno e))))))
+           (funcall function (if held name path)
+                    (and (or (untrusted-path-p path) (outside-p real) (and held (null real))) path)
+                    (lambda () (and (outside-p (tuatara.io:fd-real-path fd)) path)))))))
+   :operation "read"))
+
+(defun call-making-own (to function)
+  "Call FUNCTION, which makes the file TO of nothing from outside, and return what it
+returns. FUNCTION is given a function to call just before TO has its name, as
+CALL-KEEPING-UNTRUSTED gives one. What *FROM-OUTSIDE* has for a file that stood
+there before is taken out, when what stands there after is the very file made
+\(SETTLE-OUTSIDE-PLACES)."
+  (let ((made nil))
+    (multiple-value-prog1
+        (funcall function (lambda (now name)
+                            (declare (ignore name))
+                            (setf made (tuatara.io:path-stamp now :follow nil :failure nil))))
+      (let ((kept (and made (outside-table))) (place (place-kept-from-outside to)))
+        (when (and kept (gethash place kept))
+          (let* ((noted (noted-outside-place place nil)) (there (and noted (outside-place-before noted))))
+            (when (and there (tuatara.io:same-content-p made there))
+              (settle-outside-places (list noted)))))))))
 
 (defmacro keeping-untrusted ((from to &optional (naming (gensym "NAMING") naming-p)) &body body)
   "Run BODY, which makes TO, a file or directory, from FROM, by a copy, a move
@@ -1212,7 +1262,7 @@ answered l."
          (root (or (tuatara.buffer:buffer-local buffer :git-top)
                    (let ((directory (buffer-directory buffer)))
                      (and directory (or (ignoring-errors-reported ("finding the repository of ~a" directory)
-                                           (tuatara.git:repository-top directory))
+                                          (tuatara.git:repository-top directory))
                                          (project-root directory) directory))))))
     (if (null root)
         (message "~a is in no project" (tuatara.buffer:buffer-name buffer))

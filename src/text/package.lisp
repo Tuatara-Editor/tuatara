@@ -92,7 +92,8 @@ batches, versions and anchors.")
    #:put-string-octets #:string-octet-length #:string-octet-char-index
    #:char-octet-length #:lenient-string #:raw-byte-code-p #:raw-byte-octet #:raw-byte-char
    #:file-advise #:control-code-p
-   #:crlf-octets-p #:line-text-end #:rope-line-text-end #:rope-line-text-ends-p #:rope-line-start-p #:rope-crlf-p
+   #:crlf-octets-p #:line-text-end #:rope-line-text #:rope-line-text-end #:rope-line-text-ends-p #:rope-line-start-p
+   #:rope-crlf-p
    #:*openers* #:*closers* #:*opening-octets* #:*closing-octets* #:*bracket-octets* #:rope-invalid
    ;; octets and lines of plain strings
    #:octets-latin-1 #:word-char-p #:word-goes-on-p #:combining-mark-p #:letter-or-mark-p #:name-char-p

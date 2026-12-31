@@ -627,6 +627,8 @@ give the answer kept for it while one command runs at many places
                                   (editor-minibuffer-count editor) count)
                             (when prompt
                               (setf (editor-minibuffer-prompt editor) (prompt-told prompt)))))
+                        ;; what the last key changed of its words is shown with it, not at the next one
+                        (refresh-prompt editor)
                         (refresh-question-details (editor-minibuffer-text editor))
                         (redisplay-or-say editor)
                         (when (shiftf discard nil) (discard-unless-playing editor))

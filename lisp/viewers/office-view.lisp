@@ -186,6 +186,8 @@ drawing PDFs in it."
       (format nil "Word, Excel, PowerPoint and OpenDocument files' text by Tuatara, their pages by none (~a): ~a"
               *office-page-program* (outside-program-install-words :office))))
 
+(set-self-check-words :office 'office-page-words)
+
 ;;; In rimu's preview
 
 (defun office-preview (fd path size office &key pixels cancel (read t))

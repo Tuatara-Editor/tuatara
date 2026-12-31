@@ -139,6 +139,16 @@
   ;; (bind-key "i &" 'insert-digraph :map :leader)
   ;; (bind-key "i ." 'digraph-input-mode :map :leader)
   ;; (bind-key "i -" 'deactivate-input-method :map :leader)
+  ;; (bind-key "a" nil :map :leader :label "org/agenda/clock")
+  ;; (bind-key "a I" 'org-clock-in :map :leader)
+  ;; (bind-key "a O" 'org-clock-out :map :leader)
+  ;; (bind-key "a C" 'org-clock-cancel :map :leader)
+  ;; (bind-key "a J" 'org-clock-goto :map :leader)
+  ;; (bind-key "a c" 'org-capture :map :leader)
+  ;; (bind-key "a a" 'org-agenda :map :leader)
+  ;; (bind-key "a w" 'org-agenda-week-view :map :leader)
+  ;; (bind-key "a m" 'org-agenda-month-view :map :leader)
+  ;; (bind-key "a y" 'org-agenda-year-view :map :leader)
 
   ;; An input method of your own on a key: define a command that calls
   ;; (turn-on-input-method "swedish-postfix" "swedish") and bind it here.
@@ -1040,24 +1050,14 @@
 (load-package "org"
   :config
 
-  ;; Org's keys under the leader: SPC a the agenda and the clock, SPC O
-  ;; links, SPC t L how links show.
+  ;; Org's keys under the leader: SPC O links, SPC t L how links show. Those
+  ;; for the agenda and the clock, SPC a, are with the other leader keys above.
   ;; (bind-key "t L" 'org-toggle-link-display :map :leader :mode 'org-mode)
   ;; (bind-key "O" nil :map :leader :label "org")
   ;; (bind-key "O l" 'insert-link :map :leader :mode '(org-mode markdown-mode latex-mode))
   ;; (bind-key "O o" 'org-open-at-point :map :leader :mode 'org-mode)
   ;; (bind-key "O s" 'org-store-link :map :leader)
   ;; (bind-key "O b" 'org-update-all-dblocks :map :leader :mode 'org-mode)
-  ;; (bind-key "a" nil :map :leader :label "org/agenda/clock")
-  ;; (bind-key "a I" 'org-clock-in :map :leader)
-  ;; (bind-key "a O" 'org-clock-out :map :leader)
-  ;; (bind-key "a C" 'org-clock-cancel :map :leader)
-  ;; (bind-key "a J" 'org-clock-goto :map :leader)
-  ;; (bind-key "a c" 'org-capture :map :leader)
-  ;; (bind-key "a a" 'org-agenda :map :leader)
-  ;; (bind-key "a w" 'org-agenda-week-view :map :leader)
-  ;; (bind-key "a m" 'org-agenda-month-view :map :leader)
-  ;; (bind-key "a y" 'org-agenda-year-view :map :leader)
 
   ;;; Org: how notes look and behave
 
@@ -1220,7 +1220,8 @@
   ;; (setf *org-deadline-warning-days* 7)
 
   ;; Agenda entries with this tag are told on the desktop as their time comes,
-  ;; while Tuatara runs; nil tells none. Not set: nil.
+  ;; while Tuatara runs. Not set: nil, and none are told: uncomment the row to
+  ;; have them told.
   ;; (setf *org-notify-tag* "notify")
 
   ;; Headings with this tag are reminders on the agenda: one time, no

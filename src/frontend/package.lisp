@@ -27,12 +27,13 @@ descriptions.")
            #:padding-sides
            #:frontend-begin-frame #:frontend-put-row #:frontend-set-cursor #:frontend-end-frame
            #:image #:image-p #:make-image #:image-width #:image-height #:image-fit-scale #:image-channels #:image-pixels
-           #:image-id
+           #:image-id #:image-drawn-width #:image-drawn-height #:image-like #:image-in-whole-cells #:image-cells
            #:clipboard-kept #:make-clipboard-kept #:clipboard-read-begun #:clipboard-read-done #:clipboard-kept-end
            #:clipboard-kept-wake #:clipboard-kept-settled-p #:clipboard-kept-value
            #:clipboard-write-begun #:clipboard-write-done
            #:frontend-primary-selection #:frontend-set-primary-selection #:frontend-images-p #:frontend-reorders-text-p
-           #:frontend-cell-pixels #:frontend-put-image #:*kitty-marks* #:+kitty-placeholder+
+           #:frontend-cell-pixels #:frontend-picture-cells #:frontend-picture-scale #:frontend-pictures-written-p
+           #:frontend-put-image #:*kitty-marks* #:+kitty-placeholder+
            ;; frontends in another process (src/frontend/remote.lisp)
            #:remote-frontend #:make-remote-frontend #:remote-client #:make-remote-client #:run-remote-client
            #:remote-refused #:remote-refused-words #:remote-refused-other #:malformed-message #:malformed-message-reason

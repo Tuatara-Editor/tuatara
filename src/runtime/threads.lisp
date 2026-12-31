@@ -50,6 +50,30 @@ key. Only the difference of two readings means something. Makes no garbage."
   "The milliseconds since TIME, in internal time units, as a number with a fraction."
   (/ (* 1000.0 (- (get-internal-real-time) time)) internal-time-units-per-second))
 
+;;; Waiting to be woken
+
+(defun wait-on (waitqueue mutex seconds)
+  "Wait on WAITQUEUE at most SECONDS, MUTEX held before and after, as
+SB-THREAD:CONDITION-WAIT does, except that MUTEX is held again even when the
+time runs out (CONDITION-WAIT then returns without it, and a loop around it
+would wait again, or read and write, without the lock). True when woken."
+  (or (sb-thread:condition-wait waitqueue mutex :timeout seconds)
+      (progn (unless (sb-thread:holding-mutex-p mutex)
+               (sb-thread:grab-mutex mutex))
+             nil)))
+
+(defun wait-on-until (waitqueue mutex done-p seconds)
+  "Wait on WAITQUEUE, MUTEX held before and after (WAIT-ON), until DONE-P, a
+function called with MUTEX held, returns true or SECONDS have passed (NIL: as
+long as it takes). Returns what DONE-P last returned."
+  (let ((deadline (and seconds (deadline-in seconds))))
+    (loop
+      (let ((done (funcall done-p)))
+        (when done (return done))
+        (let ((left (and deadline (seconds-left deadline))))
+          (when (and left (<= left 0)) (return nil))
+          (wait-on waitqueue mutex left))))))
+
 ;;; Threads
 
 (defmacro publish (place value)
@@ -121,6 +145,72 @@ started it without leave."
       (unless (= wanted (%getpriority 0 tid))
         (%setpriority 0 tid wanted)))))
 
+;; SBCL starts a program by a fork, in which the C library holds the lock of its memory.
+;; A thread is started with the collector's signal held off and asks for memory. When the
+;; collector stops the first meanwhile, the second never comes to its stop: all wait for ever.
+
+(define-record (start (:constructor make-start ()) (:copier nil))
+  "A thread or a program being started (STARTING-ALONE)."
+  (thread sb-thread:*current-thread* :read-only t :documentation "The thread that starts it.")
+  (looked (get-internal-real-time) :documentation "When a thread waiting for START last looked at it.")
+  (waited 0 :documentation "The seconds START was waited for, by all together."))
+
+(sb-ext:defglobal **start** nil
+  "The START under way, NIL for none. Changed under **START-LOCK**.")
+
+(sb-ext:defglobal **start-lock** (sb-thread:make-mutex :name "tuatara start of a thread or a program")
+  "Held while **START** is looked at or changed, never while something is started.")
+
+(sb-ext:defglobal **start-over** (sb-thread:make-waitqueue :name "tuatara start over")
+  "Where threads wait for the START under way to be over.")
+
+(defparameter *longest-start* 1/2
+  "The seconds one start is waited for before the next goes on without it. A program's fork,
+which alone is dangerous, took 0.03 seconds at most with a small heap and 0.18 with 8 GB in
+use, on a busy machine; what takes longer is a drive that does not answer the program's
+change to its directory.")
+
+(defun start-waited-enough-p (start)
+  "Count the time since START was last looked at, and tell whether it was waited for as long
+as *LONGEST-START* says. A fiftieth of a second counts at most at a time: while the whole
+program is stopped, by the collector or the system, a fork gets no further either."
+  (let ((now (get-internal-real-time)))
+    (incf (start-waited start)
+          (min 1/50 (/ (- now (shiftf (start-looked start) now)) internal-time-units-per-second)))
+    (>= (start-waited start) *longest-start*)))
+
+(defun begin-start ()
+  "Wait for the START under way to be over, or waited for long enough (*LONGEST-START*), by
+this thread or others before it, and return a new one in its place; NIL at once inside a start
+of the calling thread's own."
+  (sb-thread:with-mutex (**start-lock**)
+    (loop
+      (let ((start **start**))
+        (cond ((and start (eq (start-thread start) sb-thread:*current-thread*)) (return nil))
+              ((or (null start) (start-waited-enough-p start)) (return (setf **start** (make-start))))
+              (t (wait-on **start-over** **start-lock** 1/100)))))))
+
+(defun end-start (start)
+  "Have START be over, unless another has taken its place."
+  (sb-thread:with-mutex (**start-lock**)
+    (when (eq start **start**)
+      (setf **start** nil)
+      (sb-thread:condition-notify **start-over**))))
+
+(defun call-starting-alone (function)
+  "Call FUNCTION, which starts a thread or a program, as STARTING-ALONE does."
+  (let ((start (begin-start)))
+    (unwind-protect (funcall function)
+      (when start (end-start start)))))
+
+(defmacro starting-alone (&body body)
+  "Evaluate BODY, which starts a thread or a program, while no other thread of the editor
+starts either: a program and a thread started at once can stop the whole editor for ever,
+when memory is collected just then. Whatever starts one goes through here. A start that takes
+long, as of a program in a directory on a drive that does not answer, holds the others up for
+*LONGEST-START* seconds, once for them all."
+  `(call-starting-alone (lambda () ,@body)))
+
 (defun make-guarded-thread (function &rest keys &key name (niceness *background-niceness*) kept
                                                    (secret (and (not kept) *secret-at-hand*)) &allow-other-keys)
   "A thread running FUNCTION as SB-THREAD:MAKE-THREAD runs it, with KEYS (its
@@ -137,14 +227,15 @@ vectors from a store of the thread's own (WITH-SCRATCH-STORE)."
   (let ((keys (loop for (key value) on keys by #'cddr
                     unless (member key '(:niceness :kept :secret)) append (list key value)))
         (work (unless kept (host-work-here *host*))))
-    (apply #'sb-thread:make-thread
-           (lambda (&rest arguments)
-             (let ((*secret-at-hand* secret)
-                   (*work-carried* work))
-               (stand-below-editor niceness)
-               (with-thread-guard ((or name "a thread"))
-                 (with-scratch-store (apply function arguments)))))
-           keys)))
+    (starting-alone
+      (apply #'sb-thread:make-thread
+             (lambda (&rest arguments)
+               (let ((*secret-at-hand* secret)
+                     (*work-carried* work))
+                 (stand-below-editor niceness)
+                 (with-thread-guard ((or name "a thread"))
+                   (with-scratch-store (apply function arguments)))))
+             keys))))
 
 (define-record (kept-answer (:constructor make-kept-answer ()) (:copier nil))
   "An answer that asks the file system or another slow source, kept by

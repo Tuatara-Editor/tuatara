@@ -325,10 +325,9 @@ line there would be part of the data or show as text."
   (check-writable buffer)
   (let ((mode (buffer-major-mode buffer)))
     (unless (or (mode-comment-syntax mode) (member (type-of mode) '(text-mode fundamental-mode)))
-      (refuse (substitute-command-keys "~a has no comments to keep a word list in: \\[spellcheck-correct] keeps ~
-                                       “~a” while the editor runs, or in a language's word list"
-                                      :for-format t)
-             (tuatara.modes:mode-lighter (type-of mode)) word)))
+      (refuse "~a has no comments to keep a word list in: \\[spellcheck-correct] keeps ~
+               “~a” while the editor runs, or in a language's word list"
+              (tuatara.modes:mode-lighter (type-of mode)) word)))
   (when (gethash word (local-words buffer))
     (return-from add-local-word :listed))
   (let* ((size (tuatara.buffer:buffer-size buffer))

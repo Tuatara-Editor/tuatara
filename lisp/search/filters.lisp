@@ -390,7 +390,8 @@ whose text cannot be had is not matched by it."
     (when (and (consp where) (eq (first where) :column))
       ;; a column of a table: the text of that cell as the list was last drawn
       (destructuring-bind (column list) (rest where)
-        (let ((cell (list-table-cell list entry column)))
+        (let ((cell (ignoring-errors-reported ("making an entry's cells to filter it")
+                      (list-table-cell list entry column))))
           (return-from entry-matches-p (and cell (search-filter-match-p filter cell))))))
     (or (and (null where) line-matched)
         (and text

@@ -95,6 +95,8 @@ end. It goes where *Messages* goes (\\[view-echo-area-messages]);
                                     (and *notify-program* (tuatara.io:find-program *notify-program*))
                                     :how "the agenda's and packages', kept in *Notifications* too"))
 
+(set-self-check-words :notify 'notify-self-check-words)
+
 (defun install-notifications ()
   "Bind \\[view-notifications], which shows what was told, to \\`C-h N'."
   (define-key *global-keymap* "C-h N" 'view-notifications))

@@ -267,12 +267,13 @@ a moment.")
                                                        (asdf:system-source-directory :tuatara))))
          (version (format nil "~{~d~^.~}" tuatara.git::*git-reading-version*))
          (script (mapcar (lambda (line)
-                           (cl-ppcre:regex-replace-all "\\s*\\(?[<>=]+\\s*[0-9]+(?::[0-9][0-9.]*|[0-9.]*)\\)?" line ""))
+                           (cl-ppcre:regex-replace-all "\\s*(\\([<>=]+\\s*[0-9][0-9.:]*\\)|[<>=]+\\s*[0-9]+(?::[0-9][0-9.]*|[0-9.]*))" line ""))
                          lines))
          (programs tuatara.defaults::*outside-programs*))
     (dolist (constraint (list (format nil "git-core >= ~a" version) (format nil "git (>= 1:~a)" version)
                               (format nil "'git>=~a:" version)))
       (true (find-if (lambda (line) (search constraint line)) lines) "~a" constraint))
+    ;; the rpm's, for Fedora and openSUSE, takes several lines, a package the two systems name apart as (A or B)
     (flet ((field (prefix commas)
              ;; the packages of the line beginning with PREFIX, with commas between them or not, and of the
              ;; lines after it that begin with a space, the field folded
@@ -289,13 +290,26 @@ a moment.")
                (and line (sort (mapcar (lambda (word) (string-trim ", " word))
                                        (tuatara.text:split-words (subseq line (length prefix))))
                                #'string<))))
+           (rpm-field (prefix pick)
+             ;; the packages of every line of the spec beginning with PREFIX, of (A or B) the one PICK takes
+             (let ((found '()))
+               (dolist (line script)
+                 (when (and (uiop:string-prefix-p prefix line) (not (find #\, line)))
+                   (cl-ppcre:do-matches-as-strings (word "\\([^()]* or [^()]*\\)|[^ ]+" (subseq line (length prefix)))
+                     (let ((names (tuatara.text:split-words (string-trim "()" word))))
+                       (push (funcall pick (remove "or" names :test #'string=)) found)))))
+               (sort found #'string<)))
            (table (system weight)
              (sort (loop for (nil . entry) in programs
                          when (or (null weight) (eq weight (getf entry :weight)))
                            append (copy-list (getf entry system)))
                    #'string<)))
-      (is equal (table :fedora :recommends) (field "Recommends: " nil))
-      (is equal (table :fedora :suggests) (field "Suggests: " nil))
+      (flet ((first-name (names) (first names))
+             (last-name (names) (first (last names))))
+        (is equal (table :fedora :recommends) (rpm-field "Recommends: " #'first-name))
+        (is equal (table :fedora :suggests) (rpm-field "Suggests: " #'first-name))
+        (is equal (table :opensuse :recommends) (rpm-field "Recommends: " #'last-name))
+        (is equal (table :opensuse :suggests) (rpm-field "Suggests: " #'last-name)))
       (is equal (table :debian :recommends) (field "Recommends: " t))
       (is equal (table :debian :suggests) (field "Suggests: " t))
       ;; Arch's optional packages, each with what it is for
@@ -316,9 +330,21 @@ a moment.")
   (true (search "Arch: imagemagick libjpeg-turbo libtiff libwebp libheif librsvg libraw openjpeg2 libjxl"
                 (tuatara.defaults::outside-program-install-words :pictures nil)))
   (is string= "install GnuPG (Fedora: gnupg2)" (tuatara.defaults::outside-program-install-words :gpg :fedora))
-  (true (search "Debian and Ubuntu: gnupg; Arch: gnupg" (tuatara.defaults::outside-program-install-words :gpg nil)))
+  (is string= "install GnuPG (openSUSE: gpg2)" (tuatara.defaults::outside-program-install-words :gpg :opensuse))
+  (true (search "openSUSE: gpg2; Debian and Ubuntu: gnupg; Arch: gnupg"
+                (tuatara.defaults::outside-program-install-words :gpg nil)))
   (let ((words (tuatara.defaults::git-self-check-words)))
     (true (or (search "by /" words) (search "install git" words)) "~a" words)))
+
+(define-test (self-check system-package-family-told)
+  ;; which packages a system takes, by what its /etc/os-release says, each as that system writes it
+  (loop for (family . lines) in '((:fedora "ID=fedora")
+                                  (:opensuse "ID=\"opensuse-tumbleweed\"" "ID_LIKE=\"opensuse suse\"")
+                                  (:opensuse "ID=\"opensuse-leap\"" "ID_LIKE=\"suse opensuse\"")
+                                  (:debian "ID=ubuntu" "ID_LIKE=debian")
+                                  (:arch "ID=omarchy" "ID_LIKE=arch")
+                                  (nil "ID=nixos"))
+        do (is eq family (tuatara.defaults::system-package-family (format nil "~{~a~%~}" lines)) "~a" lines)))
 
 (define-test (self-check archives-program-said)
   ;; bsdtar, which reads archives other than tar ones, named where it is found,
@@ -338,7 +364,7 @@ a moment.")
   (let ((tuatara.defaults::*seven-zip-names* '()))
     (true (search "7-Zip for the best of them, not found: encrypted 7z and rar, more zip methods: install 7-Zip ("
                   (tuatara.defaults::archive-self-check-words))))
-  (is string= "install bsdtar (Fedora: bsdtar; Debian and Ubuntu: libarchive-tools; Arch: libarchive)"
+  (is string= "install bsdtar (Fedora: bsdtar; openSUSE: bsdtar; Debian and Ubuntu: libarchive-tools; Arch: libarchive)"
       (tuatara.defaults::outside-program-install-words :archives nil))
   (let ((tuatara.io:*sandbox-path* "/nonexistent"))
     (true (search "archives by none: install bsdtar (" (tuatara.defaults::archive-self-check-words)))
@@ -434,6 +460,27 @@ a moment.")
       (dolist (name '(tuatara.syntax:syntax-helper-program tuatara.syntax:grammar-directories))
         (sb-int:unencapsulate name 'counted)))
     (is = 0 here)))
+
+;; what decodes files is said by each part itself: the report keeps its order, a package's lines last
+(define-test (self-check decoders-in-their-order)
+  ;; set, not bound: the check's thread reads it
+  (let ((packages tuatara.defaults::*self-check-decoder-functions*))
+    (unwind-protect
+         (progn
+           (setf tuatara.defaults::*self-check-decoder-functions* (list (lambda () "a package's line")))
+           (let ((check (tuatara.defaults::start-self-check)))
+             (sb-thread:join-thread (tuatara.runtime:job-thread check))
+             (tuatara.runtime:forget-job check)
+             (is equal
+                 (remove nil (list (tuatara.defaults::pdf-decoder-words) (tuatara.defaults::office-page-words)
+                                   (tuatara.defaults::image-decoder-words) (tuatara.defaults::external-program-words)
+                                   (tuatara.defaults::notify-self-check-words)
+                                   (tuatara.defaults::encrypted-self-check-words)
+                                   (tuatara.defaults::git-self-check-words) (tuatara.defaults::man-self-check-words)
+                                   (tuatara.defaults::archive-self-check-words)
+                                   (tuatara.defaults::org-notify-sound-self-check-words) "a package's line"))
+                 (tuatara.defaults::self-check-decoders check))))
+      (setf tuatara.defaults::*self-check-decoder-functions* packages))))
 
 (define-test (self-check old-bubblewrap-said)
   ;; a bubblewrap older than the one with the fix of a known hole is said to be worth updating, a later one is not

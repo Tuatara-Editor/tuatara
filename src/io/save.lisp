@@ -809,7 +809,7 @@ what a save expects there (SAVE-EXPECTED)."
 (defun begin-save (buffer path force)
   "Begin a save of BUFFER as PATH, on the editor's thread, as every save begins:
 refused when BUFFER cannot be saved there (CHECK-SAVABLE) or is being saved
-already, and with FILE-CHANGED-ON-DISK when the file there is not as the buffer
+already (SAVING-P), and with FILE-CHANGED-ON-DISK when the file there is not as the buffer
 last read or saved it, unless FORCE (SAVE-EXPECTED); a file with the journal of a save in place
 cut short beside it is put right first and checked then, as it is written
 \(WRITE-TEXT-FILE). A question may be asked first, of a drive not answering
@@ -824,7 +824,7 @@ its text (HOST-SAVE-TRANSFORM) and the mappings the writing must leave whole."
            (when (and listed (not (tuatara.buffer:live-buffer-p buffer)))
              (refuse "Buffer ~a was killed meanwhile: nothing saved" (tuatara.buffer:buffer-name buffer)))
            (check-savable buffer path)
-           (when (save-of buffer)
+           (when (saving-p buffer)
              (refuse "Buffer ~a is already being saved" (tuatara.buffer:buffer-name buffer)))))
     (check nil)
     (let* ((path (expand-path path))

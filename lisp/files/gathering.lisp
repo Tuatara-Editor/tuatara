@@ -54,14 +54,11 @@ seconds, a stoppable call taking longer ends the work too (GATHERING-SLOW-P)."
          (editor *editor*)
          (gap (floor internal-time-units-per-second 20))
          (pending nil)
-         (timer nil))
+         (telling nil))
     (flet ((wake ()
              (setf (gathering-woken gathering) (get-internal-real-time)
                    pending nil)
              (when editor (wake-editor editor))))
-      ;; a thing given sooner than a twentieth after the last wake is told of when the twentieth is over, by a
-      ;; timer, so that it is not held back while the work finds nothing more
-      (setf timer (sb-ext:make-timer (lambda () (when pending (wake))) :name name :thread t))
       (tuatara.runtime:make-guarded-thread
        (lambda ()
          (unwind-protect
@@ -74,11 +71,15 @@ seconds, a stoppable call taking longer ends the work too (GATHERING-SLOW-P)."
                            (let ((since (- (get-internal-real-time) (gathering-woken gathering))))
                              (cond ((> since gap) (wake))
                                    ((not pending)
-                                    (setf pending t)
-                                    (sb-ext:schedule-timer timer
-                                                           (/ (- gap since -1) internal-time-units-per-second))))))
+                                    ;; told of when the twentieth is over, and so not held back while the work
+                                    ;; finds nothing more
+                                    (setf pending t
+                                          telling (tuatara.runtime:call-later
+                                                   (/ (- gap since -1) internal-time-units-per-second)
+                                                   (lambda () (when pending (wake)))
+                                                   :name name))))))
                          (gathering-cancel gathering)))
-           (sb-ext:unschedule-timer timer)
+           (tuatara.runtime:cancel-call telling)
            (setf (gathering-done gathering) t)
            (sb-thread:signal-semaphore (gathering-finished gathering))
            (wake)))

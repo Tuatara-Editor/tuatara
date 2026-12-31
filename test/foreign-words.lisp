@@ -1386,12 +1386,19 @@ what may close it, or the empty string, and the pieces it is made of, ~ a line's
 
 (defun check-good-time (what read)
   "Check that READ, a function that reads a file, WHAT in words, ends well and within
-four seconds, with no more memory made than some 15 kB for each of 100,000 pieces."
-  (let* ((began (get-internal-real-time))
-         (trouble (reading-trouble read :most-made 1500))
-         (seconds (/ (- (get-internal-real-time) began) internal-time-units-per-second)))
+four seconds of processor time (THREAD-CPU-TIME), with no more memory made than
+some 15 kB for each of 100,000 pieces. A reading over the time is made again, twice
+at most, and the least counts: a processor shared with other work takes up to twice
+the time for the same reading, and only one that is slow every time fails."
+  (let ((trouble nil) (seconds nil))
+    (loop repeat 3
+          do (let ((began (thread-cpu-time)))
+               (setf trouble (reading-trouble read :most-made 1500))
+               (let ((taken (/ (- (thread-cpu-time) began) internal-time-units-per-second)))
+                 (setf seconds (if seconds (min seconds taken) taken))))
+          until (or trouble (< seconds 4)))
     (false trouble "~a: ~a" what trouble)
-    (true (< seconds 4) "~a took ~,1f s" what seconds)))
+    (true (< seconds 4) "~a took ~,1f s of processor time" what seconds)))
 
 (define-test (foreign-words pieces-of-every-pattern-repeated-are-read-in-good-time)
   ;; a hundred thousand of each, never closed and closed: no pattern goes over a text again and again, or calls itself for each

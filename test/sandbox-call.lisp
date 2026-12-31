@@ -27,6 +27,14 @@ or memory, or is stopped says so, and stopping it ends that Tuatara at once.")
         (with-open-file (in \"/proc/net/dev\")
           (loop for line = (read-line in nil) while line count (find #\\: line)))))
 
+(defun write-nowhere (inputs directory &key places)
+  (list (if directory \"given\" \"none\")
+        (with-open-file (in (first inputs)) (read-line in))
+        (loop for place in places
+              collect (handler-case (with-open-file (out place :direction :output :if-exists :supersede)
+                                      (write-line \"x\" out) \"wrote\")
+                        (error () \"refused\")))))
+
 (defun spin (inputs directory) (declare (ignore inputs directory)) (loop))
 
 (defun hog (inputs directory)
@@ -229,6 +237,37 @@ package repository's tests load theirs."
       (false (tuatara.io:path-kind (namestring (merge-pathnames "link" output)) :follow nil))
       (true (member 0 reports) "~a" reports))))
 
+(define-test (sandbox-call with-no-directory)
+  ;; a function given no directory reads its input and gives its result; it cannot write over its input, and what it
+  ;; writes beside it, in another directory or in /tmp is not on the machine
+  (with-sandbox-call-package (dir)
+    (let* ((input (merge-pathnames "evidence.txt" dir))
+           (beside (merge-pathnames "beside.txt" dir))
+           (elsewhere (merge-pathnames "x" (ensure-directories-exist (merge-pathnames "elsewhere/" dir))))
+           (scratch (format nil "/tmp/tuatara-nowhere-~d" (random (expt 2 60) (make-random-state t)))))
+      (alexandria:write-string-into-file (format nil "the first line~%") input)
+      (multiple-value-bind (result failure outcome removed)
+          (tuatara:sandbox-call (sbxcall "write-nowhere") (list (namestring input)) nil
+                                :arguments (list :places (append (mapcar #'namestring (list input beside elsewhere))
+                                                                 (list scratch)))
+                                :seconds 120)
+        (is eq :done outcome "~a" failure)
+        (is equalp #("none" "the first line") (subseq result 0 2))
+        (is equal "refused" (aref (aref result 2) 0) "~s" result)
+        (is equal "wrote" (aref (aref result 2) 3) "~s" result)
+        (is eql 0 removed))
+      (is string= (format nil "the first line~%") (alexandria:read-file-into-string input))
+      (dolist (place (list beside elsewhere scratch))
+        (false (probe-file place) "~a written" place))
+      ;; how it went is told as for any other
+      (multiple-value-bind (result failure outcome) (tuatara:sandbox-call (sbxcall "break-down") '() nil)
+        (false result)
+        (is eq :failed outcome)
+        (true (search "broken on purpose" failure) "~a" failure))
+      ;; a directory that is not there is still refused
+      (fail (tuatara:sandbox-call (sbxcall "break-down") '() (namestring (merge-pathnames "not-there/" dir)))
+          'tuatara.runtime:refusal))))
+
 (define-test (sandbox-call package-built-on-another)
   ;; a package loaded after another (:after), built on it, runs shut in with that one loaded first
   (with-test-directory (dir)
@@ -287,14 +326,13 @@ package repository's tests load theirs."
 (define-test (sandbox-call function-of-tuatara-own)
   ;; a function of Tuatara's own runs shut in with no package loaded: an Office file's account of itself
   (with-test-directory (dir)
-    (let ((xlsx (write-office-test-file (merge-pathnames "birds.xlsx" dir) *xlsx-test-parts*))
-          (output (namestring (ensure-directories-exist (merge-pathnames "out/" dir)))))
+    (let ((xlsx (write-office-test-file (merge-pathnames "birds.xlsx" dir) *xlsx-test-parts*)))
       (tuatara.io:call-with-file
        xlsx
        (lambda (fd path size)
          (declare (ignore path size))
          (multiple-value-bind (result failure outcome)
-             (tuatara:sandbox-call 'tuatara.defaults::office-about-shut-in (list fd) output
+             (tuatara:sandbox-call 'tuatara.defaults::office-about-shut-in (list fd) nil
                                    :arguments '(:xlsx) :seconds 120)
            (is eq :done outcome "~a" failure)
            (true (search "- Made by :: Bo Kaikoura" (or result "")) "~a" result)))))))

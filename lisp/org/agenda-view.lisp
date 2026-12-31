@@ -704,17 +704,18 @@ buffer is (KEEP-FROM-DISK), until it is drawn without them."
       (allow-on-disk buffer))
   (let ((old-line (ignoring-errors-reported ("finding the line of point in ~a" (tuatara.buffer:buffer-name buffer))
                     (tuatara.buffer:buffer-line-number buffer (tuatara.buffer:buffer-point buffer)))))
+    ;; the columns first: a filter on one judges the entries by them; the cells of a line are made once one asks, by the
+    ;; settings it is drawn with
+    (let ((times (eq (getf view :kind) :agenda)) (untimed *org-agenda-untimed-text*) (grid *org-agenda-time-grid*)
+          (item (find-if #'org-agenda-item-p whats)))
+      (flet ((cells (what)
+               (let ((*org-agenda-untimed-text* untimed) (*org-agenda-time-grid* grid))
+                 (and (org-agenda-item-p what) (org-agenda-item-cells what :times times)))))
+        (keep-list-table buffer (coerce *org-agenda-columns* 'simple-vector) #'cells (and item (cells item)))))
     (show-list-text buffer text spans '() :entries whats :key sources :refill 'org-agenda-refill)
     (setf (tuatara.buffer:buffer-local buffer 'org-agenda-drawn-view) view
           (tuatara.buffer:buffer-local buffer 'org-agenda-drawn-at) (org-now)
           (tuatara.buffer:buffer-local buffer 'org-agenda-change-at) change)
-    (let ((texts (make-hash-table :test 'eq)) (first nil) (times (eq (getf view :kind) :agenda)))
-      (loop for what across whats
-            when (org-agenda-item-p what)
-              do (let ((cells (org-agenda-item-cells what :times times)))
-                   (setf (gethash what texts) cells)
-                   (unless first (setf first cells))))
-      (keep-list-table buffer (coerce *org-agenda-columns* 'simple-vector) texts first))
     (multiple-value-bind (shown lines) (list-shown-entries buffer)
       (let* ((last (max 0 (1- (tuatara.buffer:buffer-line-count buffer))))
              (line (flet ((date-line (day)
@@ -1339,9 +1340,10 @@ after changes made from the agenda."
 
 (defun org-agenda-autosave (buffer)
   "Save BUFFER when it has changes not saved and its file is one of
-*ORG-AGENDA-AUTOSAVE-FILES* (ORG-SAVE-SOON)."
+*ORG-AGENDA-AUTOSAVE-FILES*, once a save of it under way is done (AGAIN, as
+SAVE-BUFFER-WITH-CARE has it)."
   (when (and (org-agenda-autosave-file-p buffer) (tuatara.buffer:buffer-modified-p buffer))
-    (org-save-soon buffer)))
+    (save-buffer-with-care buffer :again t)))
 
 (defun org-agenda-files-small-p (buffer)
   "True when the agenda files are small enough for BUFFER's agenda to be drawn

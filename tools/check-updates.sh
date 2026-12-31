@@ -23,7 +23,7 @@
 #     still points at the commit (a tag moved or gone is a sign of a takeover)
 #     and the newest release, asked of the repository by git ls-remote; one
 #     commented by a branch is compared with the branch's newest commit;
-#   - the Ubuntu, Fedora and Arch images of tools/containers.sh, whose digest
+#   - the Ubuntu, Fedora, Arch and openSUSE images of tools/containers.sh, whose digest
 #     changes with each rebuilt image (security updates), asked of the
 #     registry by skopeo.
 # Nothing is changed: a pin is moved by hand, a grammar's only after its
@@ -273,7 +273,7 @@ check_repository "AppImage exclude list" https://github.com/AppImageCommunity/pk
   "$excludelist_commit" > "$work/excludelist"
 # the images packages are made in, each a line as version_line writes
 . "$root/tools/containers.sh"
-for image in "$ubuntu_image" "$fedora_image" "$arch_image"; do
+for image in "$ubuntu_image" "$fedora_image" "$arch_image" "$opensuse_image"; do
   pinned="${image##*@sha256:}"
   if ! command -v skopeo >/dev/null; then
     printf '%s\t%s\t%s\n' "${image%@*} image" "${pinned:0:12}" "(skopeo not installed)"

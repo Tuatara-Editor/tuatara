@@ -1375,6 +1375,24 @@ help left out."
                 (is equal '("NEXT" "Deadline this week" ":home::work:urgent:")
                     (let ((cells (tuatara.defaults::org-agenda-item-cells item)))
                       (list (aref cells 3) (aref cells 5) (aref cells 6)))))))
+          ;; drawn again, a filter on a column leaves what it left
+          (dolist (keys '("r" "L"))
+            (let ((text (agenda (format nil "SPC a a a C-x / f k e y w o r d RET N E X T RET ~a" keys))))
+              (true (search "NEXT Deadline this week" text) "~a: ~a" keys (first-line text))
+              (false (search "TODO Deadline soon" text) "~a" keys)))
+          ;; a line's cells are made once a filter asks for one, and once only: a drawing makes those of one line
+          (let ((asked '()) (drawn nil))
+            (sb-int:encapsulate 'tuatara.defaults::org-agenda-item-cells 'noted
+                                (lambda (function item &rest arguments)
+                                  (push item asked)
+                                  (apply function item arguments)))
+            (unwind-protect
+                 (progn (agenda (list "SPC a a a" (lambda () (setf drawn (length asked) asked '()))
+                                      "C-x / f k e y w o r d RET O RET C-x / f h e a d i n g RET e RET"))
+                        (is = 1 drawn)
+                        (true (> (length asked) 3))
+                        (is = (length asked) (length (remove-duplicates asked))))
+              (sb-int:unencapsulate 'tuatara.defaults::org-agenda-item-cells 'noted)))
           ;; another day's grid goes with its date when that date has nothing left
           (let ((text (agenda "SPC a a a C-c D l C-x / s n o t h i n g RET")))
             (true (uiop:string-prefix-p "Filtered by nothing: 0 of " (first-line text)))

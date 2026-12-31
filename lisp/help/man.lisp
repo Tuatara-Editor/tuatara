@@ -63,6 +63,8 @@ own pages searched besides the system's."
   "What shows manual pages here, as \\[self-check] says it."
   (outside-program-self-check-words :man "manual pages (M-x man)" (man-program)))
 
+(set-self-check-words :man 'man-self-check-words)
+
 (defun man-run (arguments &key (width 80) cancel file)
   "Run man with ARGUMENTS shut in the sandbox, as the person's environment
 would not change it, and return the octets it printed. With FILE, the file at

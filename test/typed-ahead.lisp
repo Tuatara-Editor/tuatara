@@ -101,6 +101,33 @@ taken in; :DEFERRED, an action another thread puts off."
                                           "C-c y" (list :until (asking "New"))
                                           "k e a SPC n e s t RET k e a SPC n e s t RET")))
 
+(define-test (typed-ahead question-no-recorded-key-answers-takes-no-key-typed-ahead)
+  ;; what ASK-UNRECORDED asks once a play has stopped is not answered by a yes typed before it shows, whatever keys
+  ;; typed ahead did where it was put off; one typed once it shows answers it
+  (dolist (outside '(nil t))
+    (let ((answer :unanswered) (ahead :unknown))
+      (flet ((played (&rest after)
+               (setf answer :unanswered)
+               (apply #'session-of-note
+                      (lambda ()
+                        (flet ((ask ()
+                                 (tuatara.defaults::ask-unrecorded
+                                  "Asked first"
+                                  (lambda ()
+                                    (setf ahead tuatara.command::*typed-ahead-answers*
+                                          answer (tuatara.command:yes-or-no-p* "Lose it?"))))))
+                          (if outside
+                              (let ((tuatara.command::*typed-ahead-answers* t)) (ask))
+                              (ask))))
+                      after)))
+        (tuatara-user:define-recorded-keys 'tuatara-user::test-recorded-question "C-c y")
+        (played (format nil "M-x ~a RET y e s RET" (rimu-typed "test-recorded-question")))
+        (is eq :unanswered answer "~a" outside)
+        (is eq nil ahead "~a" outside)
+        (played (format nil "M-x ~a RET" (rimu-typed "test-recorded-question"))
+                (list :until (asking "Lose it?")) "y e s RET")
+        (is eq t answer "~a" outside)))))
+
 (define-test (typed-ahead action-put-off-by-a-command-keeps-its-keys)
   ;; what a key's command puts off till the next turn still follows that key: typed ahead answers hold
   (let ((answer :unanswered))

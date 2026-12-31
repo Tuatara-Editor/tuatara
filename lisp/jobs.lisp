@@ -184,6 +184,53 @@ question of the work comes at the same place in both."
       (let ((kind (tuatara.runtime:job-kind job)))
         (tuatara.runtime:take-in-jobs (lambda (other) (typep other kind))))))
 
+(defun wait-in-play (ready-p words pause)
+  "While recorded keys play, wait until READY-P, a function of no arguments, is
+true, however long it takes, the echo area saying WORDS, a string or a function
+giving one, once it takes a while (WAIT-WHILE-INTERRUPTIBLY). PAUSE, a function of
+some seconds, waits that long at most for the work to get further. \\`C-g' stops the
+waiting and the play, the work going on. Refused, which stops the play too, when
+work in the background asks something meanwhile (QUESTION-FROM-WORK-P): none of
+the recorded keys is to answer that, and the work goes on once you have."
+  (unless (wait-while-interruptibly (lambda (seconds)
+                                      (loop with deadline = (tuatara.runtime:deadline-in seconds)
+                                            for left = (tuatara.runtime:seconds-left deadline)
+                                            until (or (question-from-work-p) (funcall ready-p))
+                                            unless (plusp left) return t
+                                              do (funcall pause (min left 1/50))))
+                                    :message words)
+    (quit-play)
+    (give-up-waiting))
+  (unless (funcall ready-p)
+    (refuse "A question waits for your answer (~a)" (if (functionp words) (funcall words) words))))
+
+(defun finish-in-play (job)
+  "While recorded keys play, wait for JOB, just started, to end, however long it
+takes, and take it in, so that the keys after it act on what it leaves; \\`C-g',
+and a question from work in the background, stop the play, JOB going on
+\(WAIT-IN-PLAY). Returns JOB."
+  (wait-in-play (lambda () (not (tuatara.runtime:job-running-p job)))
+                (lambda () (tuatara.runtime:job-told job))
+                (lambda (seconds)
+                  (sb-thread:join-thread (tuatara.runtime:job-thread job) :timeout seconds :default nil)))
+  (unless (member job (tuatara.runtime:take-in-jobs (lambda (other) (eq other job))))
+    (refuse "A question waits for your answer (~a)" (tuatara.runtime:job-told job)))
+  job)
+
+(defun ask-unrecorded (why function)
+  "Call FUNCTION, which asks what comes up only for what work in the background found,
+such as a password or whether to lose changes. Recorded keys may hold no answer to it,
+and one meant for another question is never to be taken: while they play, the play
+stops, WHY, a string, said, and FUNCTION is called after it. No key typed before the
+question shows answers it then."
+  (cond ((keys-playing-p)
+         (message "~a" why)
+         (note-command-failed)
+         (defer-action (lambda ()
+                         (let ((*typed-ahead-answers* nil))
+                           (funcall function)))))
+        (t (funcall function))))
+
 (defun result-refusal (buffer what &optional (change 0))
   "Why BUFFER may no longer take the result of a job that ended in the
 background, in words, or NIL when it may, WHAT that result is (\"the
@@ -601,7 +648,7 @@ that work stopped first."
          (job (or (and first-type (find-if (lambda (job) (typep job first-type)) running))
                   (find-if #'tuatara.runtime:job-holds-queue-p running)
                   (first running))))
-    (cond ((null job) (message "Nothing is running in this buffer"))
+    (cond ((null job) (refuse "Nothing is running in this buffer"))
           ((multiple-value-bind (question details) (tuatara.runtime:job-stop-question job)
              (y-or-n-p* question :details (and details (list details))))
            (tuatara.runtime:job-stop job)
@@ -757,8 +804,8 @@ there are jobs-mode's."
 window and go there, the list staying in its own."
   (declare (ignore list))
   (let ((buffer (job-entry-buffer entry)))
-    (cond ((null buffer) (message "This job has no buffer"))
-          ((not (live-buffer-p buffer)) (message "The job's buffer has been killed"))
+    (cond ((null buffer) (refuse "This job has no buffer"))
+          ((not (live-buffer-p buffer)) (refuse "The job's buffer has been killed"))
           (other (pop-to-buffer buffer :other t))
           (t (show-buffer buffer)))))
 

@@ -108,17 +108,21 @@ taken in (JOINT-SAVE-WORDS). After a save, give a buffer saved as
 another file that file's name, and the major mode that name calls for when it
 calls for one. A scratch buffer saved as notes.org is in Org mode then. A
 buffer opened safely keeps showing its text as it is. Then run
-*AFTER-SAVE-FUNCTIONS*, and go on with what was to follow the save
-\(*SAVE-CONTINUATIONS*)."
-  (let ((buffer (tuatara.io:save-job-buffer job))
-        (mates (tuatara.io:save-job-mates job))
-        (seconds (tuatara.runtime:seconds-since (tuatara.io:save-job-started job)))
-        (then (cdr (assoc job *save-continuations*))))
+*AFTER-SAVE-FUNCTIONS*, save once more when that was asked for meanwhile
+\(SAVE-BUFFER-WITH-CARE's AGAIN) and the buffer has changes, and go on with what was
+to follow the save (*SAVE-CONTINUATIONS*)."
+  (let* ((buffer (tuatara.io:save-job-buffer job))
+         (mates (tuatara.io:save-job-mates job))
+         (seconds (tuatara.runtime:seconds-since (tuatara.io:save-job-started job)))
+         (then (cdr (assoc job *save-continuations*)))
+         ;; however this one ended
+         (again (shiftf (tuatara.buffer:buffer-local buffer 'save-again) nil)))
     (setf *save-continuations* (remove job *save-continuations* :key #'car))
     (when (and then (eq (tuatara.runtime:published (tuatara.io:save-job-status job)) :done) (live-buffer-p buffer))
       (defer-action (lambda () (funcall then buffer))))
     (ecase (tuatara.runtime:published (tuatara.io:save-job-status job))
       (:done
+       (when (live-buffer-p buffer) (note-saved-encrypted buffer (tuatara.io:save-job-path job)))
        (let ((copy (when (and (member job *saves-as*) (live-buffer-p buffer))
                      (let ((name (tuatara.io:native-file-name (tuatara.buffer:buffer-file buffer))))
                        (unless (string= name (tuatara.buffer:buffer-name buffer))
@@ -131,7 +135,13 @@ buffer opened safely keeps showing its text as it is. Then run
                     (> seconds *save-wait*) (octets-words (tuatara.io:save-job-total job)) (duration-words seconds)
                     copy (said-with-save buffer))))
        (when (live-buffer-p buffer)
-         (run-hook *after-save-functions* buffer)))
+         (note-file-written buffer)
+         (run-hook *after-save-functions* buffer)
+         (when (and again (tuatara.buffer:buffer-modified-p buffer) (not (tuatara.io:saving-p buffer)))
+           (handling-errors-reported ("saving ~a once more" (tuatara.buffer:buffer-name buffer))
+               (save-buffer-with-care buffer :quiet t :wait 0)
+             (error (e) (message "~a is not saved: ~a" (tuatara.buffer:buffer-name buffer)
+                                 (tuatara.runtime:failure-words e :said t)))))))
       ((:stopped :failed)
        (setf (tuatara.buffer:buffer-local buffer :copy-saved) nil)
        (unless mates (message "~a" (tuatara.runtime:job-ending-words job)))
@@ -250,6 +260,11 @@ the buffer's own file."
 for *BEFORE-SAVE-FUNCTIONS* that make it again later (SAVE-BUFFER-WITH-CARE's
 THEN).")
 
+(defvar *save-encryption* '()
+  "What was chosen to encrypt the saves being made to, each a list of the buffer, the native
+name of the file and a plist of :KEYS and :SYMMETRIC: it holds for that save alone
+\(SAVE-ENCRYPTION).")
+
 (defun save-question (buffer file stamp quiet function prompt details)
   "Ask PROMPT, about a save of BUFFER to FILE, with FUNCTION (YES-OR-NO-P*, Y-OR-N-P*),
 DETAILS, one line, shown beside it, unless QUIET, when it is not asked and counts as
@@ -293,6 +308,15 @@ was opened safely. Saved as another file (\\[write-file]), it shows that copy fr
 then on, and may be saved."
   (and (tuatara.io:safe-visit-p buffer) (null (tuatara.buffer:buffer-local buffer :copy-of))))
 
+(defun save-not-taken-in (buffer)
+  "The save of BUFFER that runs, or has ended and is not taken in yet, or NIL."
+  (find-if #'tuatara.io:save-job-p (tuatara.runtime:jobs-of buffer)))
+
+(defun take-in-ended-save (buffer)
+  "Take in the save of BUFFER that has ended, if there is one, before another is asked for:
+which file BUFFER visits, and whether it is encrypted, is known only then."
+  (tuatara.runtime:take-in-jobs (lambda (job) (eq job (save-not-taken-in buffer)))))
+
 (defun save-refusal (buffer path file target existing other)
   "Why BUFFER is not saved to FILE (PATH as given, TARGET with its links
 followed, EXISTING the stamp of the file there, OTHER the buffer that visits
@@ -301,7 +325,7 @@ message; NIL when nothing refuses it. See SAVE-BUFFER-WITH-CARE."
   (let ((as (save-as-p buffer file))
         (name (tuatara.buffer:buffer-name buffer))
         (called (save-called buffer file))
-        (running (tuatara.io:save-of buffer))
+        (running (save-not-taken-in buffer))
         (refused (some (lambda (function) (funcall function buffer)) *save-refusals*))
         (evidence nil))
     (cond
@@ -455,7 +479,8 @@ off, maybe, until one of them is ready (formatted, say)."
   (buffers '() :read-only t :documentation "The buffers JOINT-SAVE saves.")
   (agreed '() :documentation "Those buffers of JOINT-SAVE whose own questions are answered.")
   (then '()
-        :documentation "What follows JOINT-SAVE, a list of a buffer and a function of it, called once it is saved."))
+        :documentation "What follows JOINT-SAVE, a list of a buffer and a function of it, called once it is saved.")
+  (encryption '() :documentation "What was chosen to encrypt files of JOINT-SAVE to, as *SAVE-ENCRYPTION* has it."))
 
 (defvar *joint-saves* '()
   "The saves of several files together agreed to and not begun yet, each a JOINT-SAVE.")
@@ -494,7 +519,10 @@ BUFFERS are being saved, or will be."
         (*saved-together* buffers)
         (names (buffers-told-to-all buffers)))
     (setf (joint-save-then joint) (append then (joint-save-then joint))
-          (joint-save-agreed joint) (union agreed (joint-save-agreed joint)))
+          (joint-save-agreed joint) (union agreed (joint-save-agreed joint))
+          (joint-save-encryption joint)
+          (union (remove-if-not (lambda (buffer) (member buffer buffers)) *save-encryption* :key #'first)
+                 (joint-save-encryption joint)))
     (labels ((not-saved (control &rest arguments)
                (apply #'message control arguments)
                (return-from begin-saving-together nil))
@@ -502,6 +530,7 @@ BUFFERS are being saved, or will be."
                ;; why is said already
                (not-saved "~a are not saved, as ~a was not" names (buffers-told-to-all (list buffer))))
              (look-at (buffer)
+               (take-in-ended-save buffer)
                (let* ((file (save-target buffer nil))
                       (landing (multiple-value-list (save-lands file)))
                       (target (first landing))
@@ -525,7 +554,7 @@ BUFFERS are being saved, or will be."
         (look-at buffer)
         (push buffer (joint-save-agreed joint)))
       ;; each made ready before anything is written; what follows a save is this one's to see to
-      (let ((*save-path* nil) (*save-then* nil))
+      (let ((*save-path* nil) (*save-then* nil) (*save-encryption* (joint-save-encryption joint)))
         (dolist (buffer buffers)
           (case (before-save-answer buffer)
             (:later
@@ -535,7 +564,8 @@ BUFFERS are being saved, or will be."
              (return-from begin-saving-together t))
             (:refused (stopped-by buffer)))))
       ;; why not is said already
-      (let ((jobs (or (begin-joint-save buffers) (return-from begin-saving-together nil))))
+      (let ((jobs (or (let ((*save-encryption* (joint-save-encryption joint))) (begin-joint-save buffers))
+                      (return-from begin-saving-together nil))))
         (forget-joint-save joint)
         (mapc #'forget-save-answers buffers)
         (loop for job in jobs
@@ -560,6 +590,7 @@ Those to be saved together with it are not saved either, which is said."
       (forget-joint-save joint)
       (message "~a are not saved, as ~a was not"
                (buffers-told-to-all (joint-save-buffers joint)) (buffers-told-to-all (list buffer)))))
+  (end-encryption-to-come buffer)
   (run-hook *save-given-up-functions* buffer))
 
 (defun before-save-answer (buffer)
@@ -570,7 +601,8 @@ Those to be saved together with it are not saved either, which is said."
 
 (defun forget-joint-save (joint)
   "Forget JOINT, a JOINT-SAVE begun or not to be."
-  (setf *joint-saves* (remove joint *joint-saves*)))
+  (setf *joint-saves* (remove joint *joint-saves*))
+  (mapc #'end-encryption-to-come (joint-save-buffers joint)))
 
 (defun begin-joint-save (buffers)
   "Start the saves of BUFFERS, all or none (TUATARA.IO:START-SAVES), a file changed on disk
@@ -628,7 +660,7 @@ NIL when not."
         (take-in-soon job wait (format nil "Saving ~a" (tuatara.buffer:buffer-name buffer)))
         t))))
 
-(defun save-buffer-with-care (buffer &key path then quiet (wait *save-wait*))
+(defun save-buffer-with-care (buffer &key path then quiet (wait *save-wait*) again)
   "Save BUFFER to its file, or to PATH (save as), as \\[save-buffer] does: ask
 before overwriting a file changed on disk since it was read, a write-protected
 file, or another existing file; then save on a thread of its own, waiting up to
@@ -655,7 +687,15 @@ answered no (the file changed on disk, write-protected, another file's name):
 the save is refused, and a copy is kept safe. So it is too, and not waited for
 here, while the editor is ended with no one to ask (*ENDING-UNDER-WAY*). When it
 is not saved, by a no, an error or \\`C-g', those waiting for it are told
-\(SAVE-GIVEN-UP)."
+\(SAVE-GIVEN-UP). While a save of BUFFER is under way another is refused; with
+AGAIN, true at once, BUFFER is saved once more when that one is done, if it has
+changes then, as with QUIET; put off by a function of *BEFORE-SAVE-FUNCTIONS*, it
+may ask when it is made. AGAIN goes with neither PATH nor THEN."
+  (when again
+    (when (or path then) (error "A save asked for once more takes neither a path nor what is to follow it"))
+    (when (tuatara.io:saving-p buffer)
+      (setf (tuatara.buffer:buffer-local buffer 'save-again) t)
+      (return-from save-buffer-with-care t)))
   ;; a save of BUFFER alone, also when others being saved together are asked about or made ready meanwhile
   (let ((made nil) (*saved-together* '()))
     (unwind-protect (handler-case (setf made (ask-and-save-buffer buffer path then (or quiet *ending-under-way*)
@@ -669,6 +709,7 @@ is not saved, by a no, an error or \\`C-g', those waiting for it are told
 (defun ask-and-save-buffer (buffer path then quiet wait)
   "Do what SAVE-BUFFER-WITH-CARE says, but for what follows when BUFFER is not saved. True
 when it is saved, or being saved."
+  (take-in-ended-save buffer)
   (let* ((file (save-target buffer path))
          (landing (multiple-value-list (save-lands file)))
          (target (first landing))
@@ -1069,7 +1110,7 @@ with LINE). Refused, saying so, while the file is still arriving
             (when start (return start)))
           (when (eq (tuatara.buffer:buffer-local buffer :index-failed) (tuatara.buffer:buffer-text buffer))
             (refuse "The lines of ~a could not be counted: ~a" (tuatara.buffer:buffer-name buffer)
-                   (tuatara.buffer:buffer-local buffer :index-error)))
+                    (tuatara.buffer:buffer-local buffer :index-error)))
           (let ((job (or (tuatara.io:index-job-of buffer) (tuatara.io:start-indexing buffer))))
             (unless job (return nil))
             (unless (wait-until-interruptibly

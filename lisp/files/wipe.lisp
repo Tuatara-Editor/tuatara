@@ -34,13 +34,15 @@ directory of them is asked once."
       "its file system keeps old copies (copy-on-write)"
       "an SSD may keep old copies"))
 
-(define-record (wipe-job (:include tuatara.runtime:job) (:constructor make-wipe-job (buffer paths same-as))
+(define-record (wipe-job (:include tuatara.runtime:job) (:constructor make-wipe-job (buffer paths same-as made))
                          (:copier nil))
   "PATHS being wiped, a job: TOTAL octets to overwrite, all passes counted;
 DONE, so far; WIPED, those gone; REFUSED, why none was wiped, when one was
-found not to hold what it had to, SAME-AS."
+found not to hold what it had to, SAME-AS; MADE, the file its one path was
+encrypted as, or NIL."
   (paths nil :documentation "The paths that WIPE-JOB wipes.")
   (same-as nil :documentation "The octets the one path of WIPE-JOB has to hold, or NIL; zeros once compared.")
+  (made nil :documentation "The path of the file that WIPE-JOB's one path was encrypted as, or NIL.")
   (total 0 :documentation "How many octets WIPE-JOB overwrites in all, every pass counted.")
   (done 0 :documentation "How many octets WIPE-JOB has overwritten so far.")
   (wiped '() :documentation "The paths WIPE-JOB has wiped and removed.")
@@ -76,12 +78,13 @@ file had to hold is gone from memory, also when no thread could be had."
     ;; changes still open here are auto-saved again
     (dolist (path wiped) (forget-copy-written (auto-save-path (tuatara.io:native path))))
     (paths-changed wiped)
-    (cond ((wipe-job-refused job) (message "~a" (wipe-job-refused job)))
+    (cond ((wipe-job-refused job) (message "~a" (wipe-job-refused job)) (note-command-failed))
           ((eq (tuatara.runtime:job-status job) :done)
            (message "Wiped: ~{~a~^, ~}~@[. ~a~]" (mapcar #'tuatara.io:native-file-name (reverse wiped)) left))
           (t (message "~@[Wiped ~{~a~^, ~}; ~]~a~@[. ~a~]"
                       (and wiped (mapcar #'tuatara.io:native-file-name (reverse wiped)))
-                      (tuatara.runtime:job-ending-words job) left)))))
+                      (tuatara.runtime:job-ending-words job) left)
+             (note-command-failed)))))
 
 (defun file-holds-p (path octets)
   "True when the file at PATH, a regular file, holds OCTETS and nothing else
@@ -118,16 +121,17 @@ taken."
          (format nil "~a is not wiped: what was encrypted does not hold the same octets"
                  (tuatara.io:native-file-name path)))))
 
-(defun start-wiping (paths &key same-as read)
+(defun start-wiping (paths &key same-as read made)
   "Wipe PATHS in the background (TUATARA.IO:WIPE-FILE, *WIPE-PASSES* times), and
 after each the files keeping its auto-saved changes (AUTO-SAVE-FILES-OF). With
 SAME-AS, octets, or READ, the stamp of a file, the one path only once the file
 opened to be wiped is seen to hold those octets, and to be as it was when the
 stamp was taken (WIPING-REFUSAL), none wiped else, and SAME-AS overwritten with
-zeros after."
+zeros after. MADE is the file the one path was encrypted as, when it was: a list
+may have it in the place of that path."
   (when paths (tuatara.io:ask-before-writing (first paths) "wipe"))
   (tuatara.runtime:start-job-thread
-   (make-wipe-job (current-buffer) paths same-as)
+   (make-wipe-job (current-buffer) paths same-as made)
    (let ((passes *wipe-passes*)
          (check (and (or same-as read)
                      (lambda (fd stamp) (wiping-refusal fd stamp (first paths) same-as read)))))
@@ -213,7 +217,7 @@ the file meanwhile is overwritten too; when it goes on adding to it, or cuts it
 short, the file is said not to be wiped and stays there."
   (let ((path (shown-file-argument "Wipe file: ")))
     (when (confirm-wipe (list path))
-      (start-wiping (list path)))))
+      (rimu-start-wiping (list path)))))
 
 ;;; After encrypting
 
@@ -242,18 +246,20 @@ wiped once gpg has it."
     ((null read)
      (wipe-string passphrase)
      (message "~a is not wiped: it was not all read, or changed, while it was encrypted"
-              (tuatara.io:native-file-name path)))
-    ((not (getf encryption :symmetric)) (start-wiping (list path) :read read))
+              (tuatara.io:native-file-name path))
+     (note-command-failed))
+    ((not (getf encryption :symmetric)) (start-wiping (list path) :read read :made target))
     (t (run-gpg-work (format nil "checking the passphrase opens ~a" (tuatara.io:native-file-name target))
                      (list "--no-symkey-cache" "--decrypt" "--output" "-")
                      (lambda (output statuses ok said)
                        (if (and output (gpg-decrypted-p statuses ok))
                            ;; compared with the file on the wiping's thread, never here
-                           (start-wiping (list path) :same-as output :read read)
+                           (start-wiping (list path) :same-as output :read read :made target)
                            (progn
                              (message "~a is not wiped: the passphrase given does not open ~a (~a)"
                                       (tuatara.io:native-file-name path) (tuatara.io:native-file-name target)
                                       (gpg-failure-words statuses said))
+                             (note-command-failed)
                              (when output (fill output 0)))))
                      :input-path target :expecting :encrypted
                      :passphrase (if passphrase-p

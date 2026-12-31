@@ -1549,6 +1549,496 @@ nothing more."
           (false chosen)
           (setf tuatara.runtime:*jobs* (remove job tuatara.runtime:*jobs*)))))))
 
+;; Regression: with a save as a .gpg file waiting for its keys and one of the file itself for the formatter, nothing
+;; chosen gave up both, and a choice left the file as it was with nothing said.
+(define-test (encrypted a-save-waiting-for-something-else-while-the-keys-are-asked)
+  (dolist (chosen '(nil (:symmetric t)))
+    (with-test-directory (dir)
+      (with-global (tuatara.defaults::*gpg-program*
+                    (put-program (merge-pathnames "gpg" dir) (format nil "#!/bin/sh~%exit 0~%")))
+        (let* ((file (put-file (namestring (merge-pathnames "a.txt" dir)) "text"))
+               (buffer (tuatara.io:visit-file file)) (laid-out nil)
+               (secret (namestring (merge-pathnames "one.gpg" dir))))
+          (flet ((wait ()
+                   (tuatara.runtime:wait-until (lambda ()
+                                                 (tuatara.runtime:take-in-jobs)
+                                                 (null (tuatara.runtime:jobs-of buffer)))
+                                               20)))
+            (unwind-protect
+                 (with-functions-replaced ((tuatara.defaults::read-buffer-encryption
+                                            (lambda (&rest arguments) (declare (ignore arguments)) chosen))
+                                           (tuatara.defaults::gpg-asker (constantly :agent))
+                                           (tuatara.defaults::encrypt-octets
+                                            (lambda (&rest arguments)
+                                              (declare (ignore arguments))
+                                              (octets-of "cipher")))
+                                           (tuatara.defaults::defer-action #'funcall))
+                   (let ((tuatara.defaults::*before-save-functions*
+                           ;; as the formatter does, which is given no encrypted text
+                           (list 'tuatara.defaults::encryption-before-save
+                                 (lambda (b)
+                                   (unless (or laid-out (tuatara.defaults::encrypted-buffer-p b))
+                                     (tuatara.defaults::put-off-save b)
+                                     :later)))))
+                     (with-messages-said (said)
+                       (tuatara.buffer:buffer-insert buffer 0 "new ")
+                       (true (tuatara.defaults::save-buffer-with-care buffer :path secret))
+                       (true (tuatara.defaults::save-buffer-with-care buffer))
+                       (wait)
+                       (setf laid-out t)
+                       (tuatara.defaults::make-waiting-saves buffer)
+                       (wait)
+                       (cond (chosen
+                              (is string= "cipher" (alexandria:read-file-into-string secret))
+                              (is string= "text" (alexandria:read-file-into-string file))
+                              (true (search "a.txt is not saved: its buffer was saved as one.gpg" (said)) "~a" (said)))
+                             (t
+                              (false (probe-file secret))
+                              (is string= "new text" (alexandria:read-file-into-string file))
+                              (true (search "one.gpg is not saved: nothing chosen to encrypt it to" (said)) "~a" (said))
+                              (false (search "a.txt is not saved" (said)))))
+                       (false (tuatara.defaults::save-put-off-p buffer)))))
+              (tuatara.buffer:buffer-mark-saved buffer)
+              (tuatara.buffer:kill-buffer buffer))))))))
+
+;; Regression: a save asked for while it was asked how to encrypt the file, for a save before it or by the command that
+;; chooses, was neither made nor said not to be.
+(define-test (encrypted saves-asked-for-while-the-keys-are-asked)
+  (loop for (chosen by-command) in '(((:symmetric t) nil) (nil nil) ((:symmetric t) t) (nil t))
+        do (with-test-directory (dir)
+             (with-global (tuatara.defaults::*gpg-program*
+                           (put-program (merge-pathnames "gpg" dir) (format nil "#!/bin/sh~%exit 0~%")))
+               (let* ((buffer (tuatara.io:visit-file (put-file (namestring (merge-pathnames "a.txt" dir)) "text")))
+                      (files (loop for name in '("one.gpg" "two.gpg")
+                                   collect (namestring (merge-pathnames name dir))))
+                      (case (list chosen by-command)) (followed '()))
+                 (unwind-protect
+                      (with-functions-replaced ((tuatara.defaults::read-buffer-encryption
+                                                 (lambda (&rest arguments) (declare (ignore arguments)) chosen))
+                                                (tuatara.defaults::gpg-asker (constantly :agent))
+                                                (tuatara.defaults::encrypt-octets
+                                                 (lambda (&rest arguments)
+                                                   (declare (ignore arguments))
+                                                   (octets-of "cipher")))
+                                                (tuatara.defaults::defer-action #'funcall))
+                        (with-messages-said (said)
+                          (when by-command
+                            ;; as a new .gpg file is, nothing chosen yet
+                            (setf (tuatara.buffer:buffer-local buffer :encrypted) (list :keys '() :symmetric nil))
+                            (let ((tuatara.command:*current-buffer* buffer))
+                              (tuatara.defaults::gpg-choose-encryption-keys))
+                            (true (tuatara.defaults::choosing-encryption-p buffer)))
+                          (dolist (file files)
+                            (let ((file file))
+                              (true (tuatara.defaults::save-buffer-with-care
+                                     buffer :path file
+                                            :then (lambda (b) (declare (ignore b)) (push file followed))))))
+                          (tuatara.runtime:wait-until (lambda ()
+                                                        (tuatara.runtime:take-in-jobs)
+                                                        (null (tuatara.runtime:jobs-of buffer)))
+                                                      20)
+                          (is equal (and chosen files) (reverse followed) "~a" case)
+                          (is equal (and chosen files) (remove-if-not #'probe-file files) "~a" case)
+                          (is eq (null chosen) (and (search "one.gpg and " (said))
+                                                    (search "two.gpg are not saved: nothing chosen to encrypt them to"
+                                                            (said))
+                                                    t)
+                              "~a: ~a" case (said))
+                          ;; none is left for a later save to make
+                          (false (tuatara.defaults::save-put-off-p buffer) "~a" case)))
+                   (tuatara.buffer:buffer-mark-saved buffer)
+                   (tuatara.buffer:kill-buffer buffer)))))))
+
+;; Regression: a save waiting for the keys was given up without a word when they could not be listed.
+(define-test (encrypted saves-waiting-for-keys-not-listed-are-said)
+  (loop for (does stopped why) in '(("echo 'gpg: no keyring' >&2; exit 2" nil "Could not list keys")
+                                    ("exec sleep 20" t "Stopped"))
+        do (with-test-directory (dir)
+             ;; run on a thread of its own, which sees only the global value
+             (with-global (tuatara.defaults::*gpg-program*
+                           (put-program (merge-pathnames "gpg" dir)
+                                        (format nil "#!/bin/sh~%[ \"$1\" = --dump-options ] && exit 0~%~a~%" does)))
+               (let ((tuatara.defaults::*before-save-functions* (list 'tuatara.defaults::encryption-before-save))
+                     (buffer (tuatara.io:visit-file (put-file (namestring (merge-pathnames "a.txt" dir)) "text")))
+                     (files (loop for name in '("one.gpg" "two.gpg")
+                                  collect (namestring (merge-pathnames name dir))))
+                     (followed nil))
+                 (unwind-protect
+                      (with-messages-said (said)
+                        (dolist (file files)
+                          (true (tuatara.defaults::save-buffer-with-care
+                                 buffer :path file :then (lambda (b) (declare (ignore b)) (setf followed t)))))
+                        (when stopped
+                          (tuatara.runtime:job-stop (find-if #'tuatara.defaults::gpg-job-p
+                                                             (tuatara.runtime:jobs-of buffer))))
+                        (tuatara.runtime:wait-until (lambda ()
+                                                      (tuatara.runtime:take-in-jobs)
+                                                      (null (tuatara.runtime:jobs-of buffer)))
+                                                    20)
+                        (true (search (format nil "two.gpg are not saved: the keys to encrypt them to were not listed (~a"
+                                              why)
+                                      (said))
+                              "~a" (said))
+                        (true (search "one.gpg and " (said)) "~a" (said))
+                        (false followed)
+                        (false (some #'probe-file files))
+                        (false (tuatara.defaults::save-put-off-p buffer)))
+                   (tuatara.buffer:kill-buffer buffer)))))))
+
+;; Regression: a plain file whose save waited beside one to a .gpg file was written encrypted.
+(define-test (encrypted a-plain-file-asked-for-first-is-never-encrypted)
+  ;; written plain before the .gpg file is; asked for after it, the buffer encrypted by then, not written at all; and no
+  ;; plain file has what was typed once the buffer was encrypted
+  (with-test-directory (dir)
+    (with-global (tuatara.defaults::*gpg-program*
+                  (put-program (merge-pathnames "gpg" dir) (format nil "#!/bin/sh~%exit 0~%")))
+      (let* ((buffer (tuatara.io:visit-file (put-file (namestring (merge-pathnames "a.txt" dir)) "text")))
+             (laid-out nil) (followed '()))
+        (flet ((save (name)
+                 (true (tuatara.defaults::save-buffer-with-care
+                        buffer :path (and name (namestring (merge-pathnames name dir)))
+                               :then (lambda (b) (declare (ignore b)) (push name followed)))))
+               (text (name) (file-text (merge-pathnames name dir))))
+          (unwind-protect
+               (with-functions-replaced ((tuatara.defaults::read-buffer-encryption (constantly '(:symmetric t)))
+                                         (tuatara.defaults::gpg-asker (constantly :agent))
+                                         (tuatara.defaults::encrypt-octets
+                                          (lambda (&rest arguments) (declare (ignore arguments)) (octets-of "cipher")))
+                                         (tuatara.defaults::defer-action #'funcall))
+                 (let ((tuatara.defaults::*before-save-functions*
+                         (list 'tuatara.defaults::encryption-before-save
+                               ;; as the formatter does, which is given no encrypted text
+                               (lambda (b)
+                                 (unless (or laid-out (tuatara.defaults::encrypted-buffer-p b))
+                                   (tuatara.defaults::put-off-save b)
+                                   :later)))))
+                   (with-messages-said (said)
+                     (tuatara.buffer:buffer-insert buffer 0 "new ")
+                     (mapc #'save '(nil "one.gpg" "b.txt"))
+                     (setf laid-out t)
+                     (tuatara.runtime:wait-until (lambda ()
+                                                   (tuatara.runtime:take-in-jobs)
+                                                   (null (tuatara.runtime:jobs-of buffer)))
+                                                 20)
+                     (is string= "new text" (text "a.txt"))
+                     (is string= "cipher" (text "one.gpg"))
+                     (false (probe-file (merge-pathnames "b.txt" dir)))
+                     (true (search "b.txt is not saved: its buffer was encrypted after that was asked for" (said))
+                           "~a" (said))
+                     (is equal '(nil "one.gpg") (reverse followed))
+                     (true (tuatara.defaults::encrypted-buffer-p buffer))
+                     ;; asked for now it is written, encrypted as the buffer is
+                     (save "b.txt")
+                     (tuatara.runtime:wait-until (lambda ()
+                                                   (tuatara.runtime:take-in-jobs)
+                                                   (null (tuatara.runtime:jobs-of buffer)))
+                                                 20)
+                     (is string= "cipher" (text "b.txt")))))
+            (tuatara.buffer:buffer-mark-saved buffer)
+            (tuatara.buffer:kill-buffer buffer)))))))
+
+;;; A save to a .gpg file, and what is left when it is not made
+
+(defun call-with-saves-encrypted (dir function &key (encrypt (lambda (encryption) (format nil "to ~a" encryption)))
+                                                 (held (constantly nil)))
+  "Call FUNCTION with a buffer visiting a.txt in DIR, changed to \"new text\"; a function that saves it to a name in
+DIR, or NIL for its own file; one that waits for its jobs; and one giving how often it was asked how to encrypt. The
+answers are the keys K1, K2 and so on in turn; ENCRYPT, a function of the key, gives what stands for gpg's text or
+fails. A save waits (PUT-OFF-SAVE) while HELD, a function, says so."
+  (with-global (tuatara.defaults::*gpg-program*
+                (put-program (merge-pathnames "gpg" dir) (format nil "#!/bin/sh~%exit 0~%")))
+    (let ((buffer (tuatara.io:visit-file (put-file (namestring (merge-pathnames "a.txt" dir)) "text"))) (asked 0)
+          (tuatara.defaults::*auto-save* t) (tuatara.defaults::*save-wait* 0)
+          (tuatara.defaults::*before-save-functions*
+            (list 'tuatara.defaults::encryption-before-save
+                  (lambda (b) (when (funcall held) (tuatara.defaults::put-off-save b) :later)))))
+      (unwind-protect
+           (with-functions-replaced ((tuatara.defaults::read-buffer-encryption
+                                      (lambda (&rest arguments)
+                                        (declare (ignore arguments))
+                                        (list :keys (list (format nil "K~d" (incf asked))) :symmetric nil)))
+                                     (tuatara.defaults::gpg-asker (constantly :agent))
+                                     (tuatara.defaults::encrypt-octets
+                                      (lambda (rope encryption &rest more)
+                                        (declare (ignore rope more))
+                                        (octets-of (funcall encrypt (first (getf encryption :keys))))))
+                                     (tuatara.defaults::defer-action #'funcall))
+             (tuatara.buffer:buffer-insert buffer 0 "new ")
+             (funcall function buffer
+                      (lambda (name)
+                        (tuatara.defaults::save-buffer-with-care
+                         buffer :path (and name (namestring (merge-pathnames name dir))) :wait 0))
+                      (lambda ()
+                        (tuatara.runtime:wait-until (lambda ()
+                                                      (tuatara.runtime:take-in-jobs)
+                                                      (null (tuatara.runtime:jobs-of buffer)))
+                                                    20))
+                      (lambda () asked)))
+        (tuatara.buffer:buffer-mark-saved buffer)
+        (tuatara.buffer:kill-buffer buffer)))))
+
+;; Regression: once gpg had failed, or its save was stopped, the plain file still visited was saved encrypted.
+(define-test (encrypted a-gpg-file-not-written-leaves-its-buffer-as-it-was)
+  (loop for (ending own) in '((:fails nil) (:stopped nil) (:fails t) (:stopped t))
+        for case = (list ending own)
+        do (with-test-directory (dir)
+             (let ((going (sb-thread:make-semaphore)) (go-on (sb-thread:make-semaphore)) (first t))
+               (flet ((text (name) (file-text (merge-pathnames name dir))))
+                 (call-with-saves-encrypted
+                  dir
+                  (lambda (buffer save wait asked)
+                    ;; an encrypted buffer has keys of its own, and nothing is asked
+                    (when own (tuatara.defaults::note-encrypted buffer (list :keys '("OWN") :symmetric nil)))
+                    (with-messages-said (said)
+                      (true (funcall save "one.gpg"))
+                      (tuatara.runtime:wait-until (lambda ()
+                                                    (tuatara.runtime:take-in-jobs)
+                                                    (tuatara.io:save-of buffer))
+                                                  20)
+                      (true (sb-thread:wait-on-semaphore going :timeout 10) "~a" case)
+                      ;; while it is written: kept from the disk, and a save asked for is refused, or waits its turn
+                      (true (tuatara.io:buffer-plaintext-p buffer) "~a" case)
+                      (false (tuatara.defaults::auto-save-wanted-p buffer) "~a" case)
+                      (false (funcall save nil))
+                      (true (search "is already being saved" (said)) "~a: ~a" case (said))
+                      (true (tuatara.io:buffer-plaintext-p buffer) "~a" case)
+                      (let ((tuatara.defaults::*save-path* (namestring (merge-pathnames "b.txt" dir))))
+                        (tuatara.defaults::put-off-save buffer))
+                      (when (eq ending :stopped) (tuatara.runtime:job-stop (tuatara.io:save-of buffer)))
+                      (sb-thread:signal-semaphore go-on)
+                      (funcall wait))
+                    (false (probe-file (merge-pathnames "one.gpg" dir)) "~a" case)
+                    (is eq own (tuatara.defaults::encrypted-buffer-p buffer) "~a" case)
+                    (is eq own (tuatara.io:buffer-plaintext-p buffer) "~a" case)
+                    (is eq (not own) (tuatara.defaults::auto-save-wanted-p buffer) "~a" case)
+                    (true (funcall save nil))
+                    (funcall wait)
+                    (is string= (if own "to OWN" "new text") (text "a.txt") "~a" case)
+                    (tuatara.defaults::make-waiting-saves buffer)
+                    (funcall wait)
+                    (is string= (if own "to OWN" "new text") (text "b.txt") "~a" case)
+                    (is = (if own 0 1) (funcall asked) "~a" case))
+                  :encrypt (lambda (key)
+                             (when (shiftf first nil)
+                               (sb-thread:signal-semaphore going)
+                               (sb-thread:wait-on-semaphore go-on :timeout 10)
+                               (when (eq ending :fails) (error "gpg could not encrypt it")))
+                             (format nil "to ~a" key))))))))
+
+;; Regression: a save that had ended and was not taken in yet counted as none: the buffer was plain meanwhile, what was
+;; typed then was auto-saved in clear and saved to the plain file, and the keys were forgotten.
+(define-test (encrypted a-save-ended-and-not-taken-in-keeps-its-text-from-the-disk)
+  (with-test-directory (dir)
+    (call-with-saves-encrypted
+     dir
+     (lambda (buffer save wait asked)
+       (with-functions-replaced ((tuatara.defaults::take-in-soon
+                                  ;; it ends just after the last look at it
+                                  (lambda (job &rest more)
+                                    (declare (ignore more))
+                                    (tuatara.runtime:wait-until
+                                     (lambda () (not (tuatara.runtime:job-running-p job))) 10))))
+         (true (funcall save "one.gpg"))
+         (tuatara.runtime:wait-until (lambda () (tuatara.runtime:take-in-jobs) (tuatara.io:saving-p buffer)) 20)
+         (true (tuatara.io:saving-p buffer))
+         (false (tuatara.io:save-of buffer))
+         (is string= "to K1" (file-text (merge-pathnames "one.gpg" dir)))
+         (tuatara.buffer:buffer-insert buffer 0 "SECRET ")
+         (true (tuatara.io:buffer-plaintext-p buffer))
+         (tuatara.defaults::save-given-up buffer)
+         (true (tuatara.io:buffer-plaintext-p buffer))
+         (false (tuatara.defaults::auto-save-wanted-p buffer))
+         ;; nor may one begin beside it
+         (fail (tuatara.io:start-save buffer) 'error)
+         (true (funcall save nil)))
+       (funcall wait)
+       (is string= "text" (file-text (merge-pathnames "a.txt" dir)))
+       (is string= "one.gpg" (file-namestring (tuatara.buffer:buffer-file buffer)))
+       (true (tuatara.defaults::encrypted-buffer-p buffer))
+       (false (tuatara.buffer:buffer-modified-p buffer))
+       (is equal '("K1") (getf (tuatara.buffer:buffer-local buffer :encrypted) :keys))
+       (is = 1 (funcall asked)))
+     :encrypt (lambda (key) (format nil "to ~a" key)))))
+
+(define-test (encrypted a-gpg-file-written-has-its-buffer-encrypted)
+  ;; asked for while it was written, a plain file is not written once the buffer is encrypted
+  (with-test-directory (dir)
+    (call-with-saves-encrypted
+     dir
+     (lambda (buffer save wait asked)
+       (true (funcall save "one.gpg"))
+       (tuatara.runtime:wait-until (lambda () (tuatara.runtime:take-in-jobs) (tuatara.io:save-of buffer)) 20)
+       (let ((tuatara.defaults::*save-path* (namestring (merge-pathnames "b.txt" dir))))
+         (tuatara.defaults::put-off-save buffer))
+       (funcall wait)
+       (with-messages-said (said)
+         (tuatara.defaults::make-waiting-saves buffer)
+         (true (search "b.txt is not saved: its buffer was encrypted after that was asked for" (said)) "~a" (said)))
+       (false (probe-file (merge-pathnames "b.txt" dir)))
+       (true (tuatara.defaults::encrypted-buffer-p buffer))
+       (true (tuatara.io:buffer-plaintext-p buffer))
+       ;; its keys are the buffer's own from then on
+       (tuatara.buffer:buffer-insert buffer 0 "more ")
+       (true (funcall save nil))
+       (funcall wait)
+       (is string= "to K1" (file-text (merge-pathnames "one.gpg" dir)))
+       (is = 1 (funcall asked)))
+     :encrypt (lambda (key) (sleep 1/5) (format nil "to ~a" key)))))
+
+;; Regression: keys chosen for a save that was not made were used for the next .gpg file, unasked.
+(define-test (encrypted keys-chosen-hold-for-the-save-they-were-asked-for)
+  (dolist (ending '(:refused :fails :given-up :waits))
+    (with-test-directory (dir)
+      (let ((held (member ending '(:given-up :waits))) (fail (eq ending :fails)))
+        (when (eq ending :refused) (put-file (namestring (merge-pathnames "one.gpg" dir)) "there"))
+        (call-with-saves-encrypted
+         dir
+         (lambda (buffer save wait asked)
+           (with-functions-replaced ((tuatara.defaults::yes-or-no-p* (constantly (not (eq ending :refused)))))
+             (let ((tuatara.defaults::*save-agreements* '()))
+               (if (eq ending :refused)
+                   ;; the file came while the keys were chosen
+                   (let ((tuatara.defaults::*save-path* (namestring (merge-pathnames "one.gpg" dir))))
+                     (is eq :later (tuatara.defaults::encryption-before-save buffer)))
+                   (true (funcall save "one.gpg")))
+               (funcall wait)
+               (when (eq ending :given-up) (tuatara.defaults::give-up-waiting-saves buffer))
+               (unless (eq ending :waits) (setf held nil))
+               (is eq (eq ending :waits) (tuatara.io:buffer-plaintext-p buffer) "~a" ending)
+               (is = 1 (funcall asked) "~a" ending)
+               (true (funcall save "team.gpg") "~a" ending)
+               (funcall wait)
+               (is = 2 (funcall asked) "~a" ending)
+               (setf held nil)
+               (tuatara.defaults::make-waiting-saves buffer)
+               (funcall wait)))
+           (is string= "to K2" (file-text (merge-pathnames "team.gpg" dir)) "~a" ending)
+           (is equal (case ending (:refused "there") (:waits "to K1"))
+               (let ((one (merge-pathnames "one.gpg" dir))) (and (probe-file one) (file-text one)))
+               "~a" ending))
+         :held (lambda () held)
+         :encrypt (lambda (key)
+                    (when (shiftf fail nil) (error "gpg could not encrypt it"))
+                    (format nil "to ~a" key)))))))
+
+;; Regression: what was typed between the choice of keys and the write was auto-saved in clear.
+(define-test (encrypted nothing-auto-saved-once-the-keys-are-chosen)
+  (dolist (fails '(nil t))
+    (with-test-directory (dir)
+      (let ((held t))
+        (call-with-saves-encrypted
+         dir
+         (lambda (buffer save wait asked)
+           (declare (ignore asked))
+           (true (tuatara.defaults::auto-save-wanted-p buffer))
+           (true (funcall save "one.gpg"))
+           (funcall wait)
+           (true (tuatara.defaults::save-put-off-p buffer))
+           (tuatara.buffer:buffer-insert buffer 0 "SECRET ")
+           (false (tuatara.defaults::auto-save-wanted-p buffer) "~a" fails)
+           ;; the plain file saved meanwhile is plain, as asked, and asks nothing; the text is kept from the disk still
+           (setf held nil)
+           (with-functions-replaced ((tuatara.defaults::yes-or-no-p*
+                                      (lambda (&rest arguments) (error "Asked: ~a" arguments))))
+             (true (funcall save nil)))
+           (funcall wait)
+           (is string= "SECRET new text" (file-text (merge-pathnames "a.txt" dir)) "~a" fails)
+           (tuatara.buffer:buffer-insert buffer 0 "MORE ")
+           (false (tuatara.defaults::auto-save-wanted-p buffer) "~a" fails)
+           (tuatara.defaults::make-waiting-saves buffer)
+           (funcall wait)
+           (is eq (not fails) (tuatara.defaults::encrypted-buffer-p buffer) "~a" fails)
+           (is eq fails (tuatara.defaults::auto-save-wanted-p buffer) "~a" fails))
+         :held (lambda () held)
+         :encrypt (lambda (key) (if fails (error "gpg could not encrypt it") key)))))))
+
+(define-test (encrypted keys-chosen-for-files-saved-together-hold-until-all-are)
+  ;; asked once for each, though each is made ready again once the other is; given up, both are plain again
+  (dolist (gives-up '(nil t))
+    (with-test-directory (dir)
+      (let ((held gives-up))
+        (call-with-saves-encrypted
+         dir
+         (lambda (buffer save wait asked)
+           (declare (ignore buffer save))
+           (let* ((buffers (loop for name in '("one.gpg" "two.gpg")
+                                 for buffer = (tuatara.buffer:make-buffer name)
+                                 do (setf (tuatara.buffer:buffer-file buffer) (namestring (merge-pathnames name dir)))
+                                    (tuatara.buffer:buffer-insert buffer 0 "text")
+                                 collect buffer))
+                  (tuatara.defaults::*before-save-functions*
+                    ;; as entries refiled round have it: neither is saved without the other
+                    (cons (lambda (b)
+                            (unless (member b tuatara.defaults::*saved-together*)
+                              (if (tuatara.defaults::save-buffers-together buffers :agreed (list b)) :later :refused)))
+                          tuatara.defaults::*before-save-functions*)))
+             (unwind-protect
+                  (flet ((settle ()
+                           (tuatara.runtime:wait-until (lambda ()
+                                                         (funcall wait)
+                                                         (notany #'tuatara.runtime:jobs-of buffers))
+                                                       20)))
+                    (true (tuatara.defaults::save-buffers-together buffers))
+                    (settle)
+                    (when gives-up
+                      (true (some #'tuatara.io:buffer-plaintext-p buffers))
+                      (setf held nil)
+                      (mapc #'tuatara.defaults::give-up-waiting-saves buffers))
+                    (is = (if gives-up 1 2) (funcall asked))
+                    (dolist (buffer buffers)
+                      (is eq (not gives-up) (tuatara.defaults::encrypted-buffer-p buffer))
+                      (is eq (not gives-up) (tuatara.io:buffer-plaintext-p buffer))
+                      (is eq (not gives-up) (and (probe-file (tuatara.buffer:buffer-file buffer)) t))))
+               (dolist (buffer buffers)
+                 (tuatara.buffer:buffer-mark-saved buffer)
+                 (tuatara.buffer:kill-buffer buffer)))))
+         :held (lambda () held))))))
+
+(define-test (encrypted text-decrypted-in-place-is-kept-from-the-disk-after-a-save-that-failed)
+  (with-test-directory (dir)
+    (let ((held t))
+      (call-with-saves-encrypted
+       dir
+       (lambda (buffer save wait asked)
+         (declare (ignore asked))
+         (true (funcall save "one.gpg"))
+         (funcall wait)
+         (tuatara.defaults::keep-from-disk buffer)
+         (setf held nil)
+         (tuatara.defaults::make-waiting-saves buffer)
+         (funcall wait)
+         (false (tuatara.defaults::encrypted-buffer-p buffer))
+         (true (tuatara.io:buffer-plaintext-p buffer))
+         (let ((questions 0))
+           (with-functions-replaced ((tuatara.defaults::yes-or-no-p*
+                                      (lambda (&rest arguments) (declare (ignore arguments)) (incf questions) nil)))
+             (ignore-errors (funcall save nil)))
+           (is = 1 questions))
+         (is string= "text" (file-text (merge-pathnames "a.txt" dir))))
+       :held (lambda () held)
+       :encrypt (lambda (key) (declare (ignore key)) (error "gpg could not encrypt it"))))))
+
+;; Regression: killed by C-g in a kill-buffer function, a buffer whose keys were being listed lost its save in silence.
+(define-test (encrypted a-save-waiting-for-keys-of-a-buffer-found-dead-is-said)
+  (with-test-directory (dir)
+    (with-global (tuatara.defaults::*gpg-program*
+                  (put-program (merge-pathnames "gpg" dir) (format nil "#!/bin/sh~%exit 0~%")))
+      (let ((tuatara.defaults::*before-save-functions* (list 'tuatara.defaults::encryption-before-save))
+            (buffer (tuatara.io:visit-file (put-file (namestring (merge-pathnames "a.txt" dir)) "text"))))
+        (with-messages-said (said)
+          (true (tuatara.defaults::save-buffer-with-care buffer :path (namestring (merge-pathnames "one.gpg" dir))))
+          (let ((tuatara.buffer:*kill-buffer-functions* (list (lambda (b)
+                                                                (declare (ignore b))
+                                                                (error 'tuatara.runtime:quit)))))
+            (fail (tuatara.buffer:kill-buffer buffer) 'tuatara.runtime:quit))
+          (tuatara.runtime:wait-until (lambda ()
+                                        (tuatara.runtime:take-in-jobs)
+                                        (null (tuatara.runtime:jobs-of buffer)))
+                                      20)
+          (true (search "one.gpg is not saved: its buffer was killed first" (said)) "~a" (said))
+          (false (tuatara.defaults::save-put-off-p buffer))
+          (false (probe-file (merge-pathnames "one.gpg" dir))))))))
+
 (defun said-last-p (words)
   "True when the last line of *Messages* has WORDS in it."
   (let ((messages (tuatara.buffer:find-buffer "*Messages*")))
@@ -1591,9 +2081,12 @@ what it said) without running gpg."
 (define-test (encrypted asked-again-once-the-key-listing-failed)
   ;; a key listing that fails, or is stopped, leaves the buffer free to be asked about again
   (with-test-directory (dir)
-    (let ((tuatara-user:*gpg-passphrase-from* :minibuffer)
-          (buffer (tuatara.buffer:make-buffer "*keys asked again test*"))
-          (given-up 0))
+    (let* ((given-up 0)
+           (tuatara-user:*gpg-passphrase-from* :minibuffer)
+           (buffer (tuatara.buffer:make-buffer "*keys asked again test*"))
+           (tuatara.defaults::*save-given-up-functions* (list (lambda (b) (declare (ignore b)) (incf given-up)))))
+      ;; as a new .gpg file is, nothing chosen yet
+      (setf (tuatara.buffer:buffer-local buffer :encrypted) (list :keys '() :symmetric nil))
       (unwind-protect
            (loop for (does stopped) in '(("echo 'gpg: no keyring' >&2; exit 2" nil) ("exec sleep 20" t)
                                          ("echo 'gpg: no keyring' >&2; exit 2" nil))
@@ -1603,8 +2096,8 @@ what it said) without running gpg."
                                   (put-program (merge-pathnames (format nil "gpg-~d" times) dir)
                                                (format nil "#!/bin/sh~%[ \"$1\" = --dump-options ] && exit 0~%~a~%"
                                                        does)))
-                      (tuatara.defaults::choose-encryption "it" '() #'identity :buffer buffer
-                                                           :given-up (lambda () (incf given-up)))
+                      (tuatara.defaults::choose-encryption "it" '() #'identity :buffer buffer)
+                      (tuatara.defaults::put-off-save buffer)
                       (true (tuatara.defaults::choosing-encryption-p buffer))
                       (let ((job (find buffer tuatara.runtime:*jobs* :key #'tuatara.runtime:job-buffer)))
                         (true job "asked ~:r time" times)
@@ -1809,82 +2302,84 @@ what it said) without running gpg."
       (skip "gpg is not installed here" (true nil))
       (with-test-directory (dir)
         (with-test-directory (trusted)
-          (let* ((tuatara-user:*untrusted-directories* (list (namestring dir)))
-                 (tuatara-user:*gpg-passphrase-from* :agent)
+          (let* ((tuatara-user:*gpg-passphrase-from* :agent)
                  (key (gpg-test-key))
                  (source (gpg-test-file (merge-pathnames "letter.txt.gpg" dir) "plain" :key key))
                  (made (namestring (merge-pathnames "letter.txt" trusted)))
                  (keys (namestring (merge-pathnames "keys.asc" trusted))))
-            (put-file made "there before")
-            (sb-posix:chmod made #o644)
-            (gpg-file-work-done (tuatara.defaults::decrypt-file-to source made))
-            (is string= "plain" (alexandria:read-file-into-string made))
-            (true (tuatara.defaults::untrusted-path-p made))
-            (is = #o600 (logand #o777 (sb-posix:stat-mode (sb-posix:stat made))))
-            (tuatara.defaults::write-gpg-output keys (octets-of "keys"))
-            (false (tuatara.defaults::untrusted-path-p keys)))))))
+            (with-global (tuatara-user:*untrusted-directories* (list (namestring dir)))
+              (put-file made "there before")
+              (sb-posix:chmod made #o644)
+              (gpg-file-work-done (tuatara.defaults::decrypt-file-to source made))
+              (is string= "plain" (alexandria:read-file-into-string made))
+              (true (tuatara.defaults::untrusted-path-p made))
+              (is = #o600 (logand #o777 (sb-posix:stat-mode (sb-posix:stat made))))
+              (tuatara.defaults::write-gpg-output keys (octets-of "keys"))
+              (false (tuatara.defaults::untrusted-path-p keys))))))))
 
 (define-test (encrypted gpg-output-marked-by-the-job)
   ;; what gpg makes of a file from outside is marked before it has its name, by the job: it is untrusted when the
   ;; editor ends before it takes the job in, on a drive without marks too; what it makes of a file of yours is not
   (with-test-directory (dir)
     (with-test-directory (trusted)
-      (let ((tuatara-user:*untrusted-directories* (list (namestring dir))) (before nil))
-        (flet ((made (name place)
-                 (let ((source (namestring (put-file (merge-pathnames (concatenate 'string name ".gpg") place) "x")))
-                       (target (namestring (merge-pathnames name trusted))))
-                   (setf before nil)
-                   (let ((job (tuatara.defaults::gpg-file-to source target "encrypt" '() "done")))
-                     (true (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime:job-running-p job))) 30))
-                     ;; never taken in
-                     (setf tuatara.runtime:*jobs* (remove job tuatara.runtime:*jobs*)))
-                   (is string= "plain" (file-text target))
-                   (list before (and (tuatara.defaults::untrusted-path-p target) t)))))
-          (sb-int:encapsulate 'tuatara.defaults::gpg-run-expecting 'plain
-                              (lambda (function arguments &key output-fd &allow-other-keys)
-                                (declare (ignore function arguments))
-                                (tuatara.io:write-octets output-fd (octets-of "plain") :path "plain")
-                                (values 5 '() t "")))
-          ;; as the new file is about to be renamed
-          (sb-int:encapsulate 'tuatara.io::rename-entry 'looked
-                              (lambda (function &rest arguments)
-                                (let ((new (find ".tuatara-write-" (tuatara.io:directory-names (namestring trusted))
-                                                 :test #'uiop:string-prefix-p)))
-                                  (when new
-                                    ;; it carries the mark, or the name it is to have is remembered
-                                    (setf before (and (or (tuatara.defaults::untrusted-path-p
-                                                           (concatenate 'string (namestring trusted) new))
-                                                          (tuatara.defaults::untrusted-path-p
-                                                           (namestring (merge-pathnames "unmarked.txt" trusted))))
-                                                      t))))
-                                (apply function arguments)))
-          (unwind-protect
-               (progn
-                 (is equal '(t t) (made "outside.txt" dir))
-                 (is equal '(nil nil) (made "mine.txt" trusted))
-                 (sb-int:encapsulate 'tuatara.io:set-path-xattr 'none (constantly nil))
-                 (unwind-protect (is equal '(t t) (made "unmarked.txt" dir))
-                   (sb-int:unencapsulate 'tuatara.io:set-path-xattr 'none))
-                 ;; and one whose renaming fails there is as it was, yours: not remembered as from outside
-                 (let ((mine (namestring (put-file (merge-pathnames "kept.txt" trusted) "mine"))))
+      (with-global (tuatara-user:*untrusted-directories* (list (namestring dir)))
+        (let ((before nil))
+          (flet ((made (name place)
+                   (let ((source (namestring (put-file (merge-pathnames (concatenate 'string name ".gpg") place) "x")))
+                         (target (namestring (merge-pathnames name trusted))))
+                     (setf before nil)
+                     (let ((job (tuatara.defaults::gpg-file-to source target "encrypt" '() "done")))
+                       (true (tuatara.runtime:wait-until (lambda () (not (tuatara.runtime:job-running-p job))) 30))
+                       ;; never taken in
+                       (setf tuatara.runtime:*jobs* (remove job tuatara.runtime:*jobs*)))
+                     (is string= "plain" (file-text target))
+                     (list before (and (tuatara.defaults::untrusted-path-p target) t)))))
+            (sb-int:encapsulate 'tuatara.defaults::gpg-run-expecting 'plain
+                                (lambda (function arguments &key output-fd &allow-other-keys)
+                                  (declare (ignore function arguments))
+                                  (tuatara.io:write-octets output-fd (octets-of "plain") :path "plain")
+                                  (values 5 '() t "")))
+            ;; as the new file is about to be renamed
+            (sb-int:encapsulate 'tuatara.io::rename-entry 'looked
+                                (lambda (function &rest arguments)
+                                  (let ((new (find ".tuatara-write-" (tuatara.io:directory-names (namestring trusted))
+                                                   :test #'uiop:string-prefix-p)))
+                                    (when new
+                                      ;; it carries the mark, or the name it is to have is remembered
+                                      (setf before (and (or (tuatara.defaults::untrusted-path-p
+                                                             (concatenate 'string (namestring trusted) new))
+                                                            (tuatara.defaults::untrusted-path-p
+                                                             (namestring (merge-pathnames "unmarked.txt" trusted))))
+                                                        t))))
+                                  (apply function arguments)))
+            (unwind-protect
+                 (progn
+                   (is equal '(t t) (made "outside.txt" dir))
+                   (is equal '(nil nil) (made "mine.txt" trusted))
                    (sb-int:encapsulate 'tuatara.io:set-path-xattr 'none (constantly nil))
-                   (sb-int:encapsulate 'tuatara.io::rename-entry 'full
-                                       ;; its own alone: the list of what came from outside can be written
-                                       (lambda (function from-dirfd &rest more)
-                                         (if (uiop:string-prefix-p
-                                              (string-right-trim "/" (namestring trusted))
-                                              (sb-posix:readlink (format nil "/proc/self/fd/~d" from-dirfd)))
-                                             (values -1 sb-posix:enospc)
-                                             (apply function from-dirfd more))))
-                   (unwind-protect
-                        (fail (tuatara.defaults::gpg-run-to-file mine (constantly t) t '()
-                                                                 :origin (namestring (merge-pathnames "kept.gpg" dir))))
-                     (sb-int:unencapsulate 'tuatara.io::rename-entry 'full)
+                   (unwind-protect (is equal '(t t) (made "unmarked.txt" dir))
                      (sb-int:unencapsulate 'tuatara.io:set-path-xattr 'none))
-                   (is string= "mine" (file-text mine))
-                   (false (tuatara.defaults::untrusted-path-p mine))))
-            (sb-int:unencapsulate 'tuatara.io::rename-entry 'looked)
-            (sb-int:unencapsulate 'tuatara.defaults::gpg-run-expecting 'plain)))))))
+                   ;; and one whose renaming fails there is as it was, yours: not remembered as from outside
+                   (let ((mine (namestring (put-file (merge-pathnames "kept.txt" trusted) "mine"))))
+                     (put-file (merge-pathnames "kept.gpg" dir) "x")
+                     (sb-int:encapsulate 'tuatara.io:set-path-xattr 'none (constantly nil))
+                     (sb-int:encapsulate 'tuatara.io::rename-entry 'full
+                                         ;; its own alone: the list of what came from outside can be written
+                                         (lambda (function from-dirfd &rest more)
+                                           (if (uiop:string-prefix-p
+                                                (string-right-trim "/" (namestring trusted))
+                                                (sb-posix:readlink (format nil "/proc/self/fd/~d" from-dirfd)))
+                                               (values -1 sb-posix:enospc)
+                                               (apply function from-dirfd more))))
+                     (unwind-protect
+                          (fail (tuatara.defaults::gpg-run-to-file
+                                 mine (constantly t) t '() :origin (namestring (merge-pathnames "kept.gpg" dir))))
+                       (sb-int:unencapsulate 'tuatara.io::rename-entry 'full)
+                       (sb-int:unencapsulate 'tuatara.io:set-path-xattr 'none))
+                     (is string= "mine" (file-text mine))
+                     (false (tuatara.defaults::untrusted-path-p mine))))
+              (sb-int:unencapsulate 'tuatara.io::rename-entry 'looked)
+              (sb-int:unencapsulate 'tuatara.defaults::gpg-run-expecting 'plain))))))))
 
 (define-test (encrypted keys-to-delete-each-take-one-line)
   ;; whoever made a key chose its name: one with a line end in it adds no line to the question whether to delete it

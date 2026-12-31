@@ -11,7 +11,7 @@
 ;;;; reads, every offset checked against the file, every structure held to a
 ;;;; count. Their pixels are drawn in the sandbox (decode.lisp). M-x
 ;;;; show-file-metadata lists them in a section "Pictures inside", each
-;;;; compared with the picture shown; in an image's view n and p step through
+;;;; compared with the picture shown; in an image's view l and h step through
 ;;;; them.
 
 (in-package #:tuatara.defaults)
@@ -1277,10 +1277,10 @@ it a first value of NIL does not say that the file keeps one picture only."
 
 ;;; Drawing and comparing
 
-(defun inner-picture-image (fd kind picture width height &key cancel enlarge)
+(defun inner-picture-image (fd kind picture width height &key cancel enlarge part)
   "PICTURE, one of the file open as file descriptor (FD), of KIND, drawn in
-the sandbox no larger than WIDTH by HEIGHT pixels (with ENLARGE, as large as
-fits): two values, as DECODE-IMAGE gives them. A picture of no pixels (an
+the sandbox no larger than WIDTH by HEIGHT pixels (ENLARGE and PART as
+DECODE-IMAGE takes them): three values, as DECODE-IMAGE gives them. A picture of no pixels (an
 empty layer), and one kept in a way that is only listed, are said not to be
 drawn."
   (if (null (inner-picture-source picture))
@@ -1291,17 +1291,17 @@ drawn."
       (destructuring-bind (how &optional n &rest more) (inner-picture-source picture)
         (declare (ignore more))
         (ecase how
-          (:frame (decode-image fd kind width height :cancel cancel :enlarge enlarge :frame n))
-          (:layer (decode-image fd kind width height :cancel cancel :enlarge enlarge :frame n :layer t))
+          (:frame (decode-image fd kind width height :cancel cancel :enlarge enlarge :frame n :part part))
+          (:layer (decode-image fd kind width height :cancel cancel :enlarge enlarge :frame n :layer t :part part))
           (:apng-frame (let ((frame (and n (apng-frame-png n (lambda (start end)
                                                                 (tuatara.io:read-fd-exactly fd (- end start) start))))))
                          (if frame
-                             (decode-picture frame :png width height :cancel cancel :enlarge enlarge)
+                             (decode-octets frame :png width height :cancel cancel :enlarge enlarge :part part)
                              (values nil (list (cons ", not drawn: the frame could not be read" :comment))))))
           (:octets (destructuring-bind (start length kind) (rest (inner-picture-source picture))
                      (let ((octets (tuatara.io:read-fd-exactly fd length start)))
                        (if octets
-                           (decode-picture octets kind width height :cancel cancel :enlarge enlarge)
+                           (decode-octets octets kind width height :cancel cancel :enlarge enlarge :part part)
                            (values nil (list (cons ", not drawn: it could not be read" :comment)))))))))))
 
 (defun images-difference (a b &optional at)

@@ -30,12 +30,14 @@ are done with what they make in the background, or after 20 seconds."
                                                         (after-pdf-views function start)))
         (funcall function))))
 
-(defun pdf-session (file first then &key cell-pixels (width 120) (height 30))
+(defun pdf-session (file first then &key cell-pixels picture-cells (width 120) (height 30))
   "Visit FILE with C-x C-f in an editor session, typing FIRST, then, once what
 the PDF's views make in the background is done, THEN (keys, or steps as
-QUEUE-TEST-KEYS takes them); CELL-PIXELS has the frontend show pictures.
-Returns the frontend and the editor."
-  (let ((f (tuatara.frontend.fake:make-fake-frontend :width width :height height :cell-pixels cell-pixels))
+QUEUE-TEST-KEYS takes them); CELL-PIXELS has the frontend show pictures, as a
+terminal, of PICTURE-CELLS cells at most, when that is given. Returns the
+frontend and the editor."
+  (let ((f (tuatara.frontend.fake:make-fake-frontend :width width :height height :cell-pixels cell-pixels
+                                                     :picture-cells picture-cells))
         (start (get-internal-real-time)))
     (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
       (when scratch (tuatara.buffer:kill-buffer scratch)))

@@ -743,12 +743,12 @@ fi" (made "share/") (made "bare/") (made "coders/"))
         (true (search "damaged: corrupt ^[[31mdata" damaged) "~s" damaged)))))
 
 (define-test (image-view tiff-pages-stepped)
-  ;; a TIFF's pages: n and p step through them, the header naming the one shown; a link's picture 3 shows the third
+  ;; a TIFF's pages: l and h step through them, the header naming the one shown; a link's picture 3 shows the third
   (with-test-directory (dir)
     (let ((file (merge-pathnames "pages.tif" dir)))
       (three-page-tiff file)
       (image-forget)
-      (multiple-value-bind (f editor) (image-session file "n" :cell-pixels '(10 20) :width 160 :settle #'identity)
+      (multiple-value-bind (f editor) (image-session file "l" :cell-pixels '(10 20) :width 160 :settle #'identity)
         (let ((view (tuatara.defaults::image-view-of
                      (tuatara.display:window-buffer (tuatara.command:editor-window editor)))))
           (true (tuatara.frontend.fake:fake-frame-showing f "picture 1 of 3: page 1 of 3, 64 × 48"))
@@ -756,7 +756,7 @@ fi" (made "share/") (made "bare/") (made "coders/"))
           (is = 3 (length (tuatara.defaults::image-view-pictures view)))))
       ;; before the first, the last
       (image-forget)
-      (multiple-value-bind (f editor) (image-session file "p" :cell-pixels '(10 20) :width 160 :settle #'identity)
+      (multiple-value-bind (f editor) (image-session file "h" :cell-pixels '(10 20) :width 160 :settle #'identity)
         (declare (ignore editor))
         (true (tuatara.frontend.fake:fake-frame-showing f "picture 3 of 3: page 3 of 3, 64 × 48")))
       ;; a link to the third, as M-x show-file-metadata writes it
@@ -774,7 +774,7 @@ fi" (made "share/") (made "bare/") (made "coders/"))
           (true (tuatara.frontend.fake:fake-frame-showing f "picture 3 of 3")))))))
 
 (define-test (image-view outside-pictures-left-until-asked)
-  ;; a TIFF from outside is drawn with its pictures inside unread by Tuatara; n reads them and shows page 2
+  ;; a TIFF from outside is drawn with its pictures inside unread by Tuatara; l reads them and shows page 2
   (with-test-directory (dir)
     (let ((file (merge-pathnames "pages.tif" dir))
           (reads 0)
@@ -792,7 +792,7 @@ fi" (made "share/") (made "bare/") (made "coders/"))
                  (is eq :unasked (tuatara.defaults::image-view-pictures (tuatara.defaults::image-view-of buffer)))
                  (is = 0 reads)))
              (image-forget)
-             (multiple-value-bind (f editor) (image-session file "n" :cell-pixels '(10 20) :width 160
+             (multiple-value-bind (f editor) (image-session file "l" :cell-pixels '(10 20) :width 160
                                                                      :settle #'identity)
                (declare (ignore editor))
                (true (tuatara.frontend.fake:fake-frame-showing f "picture 2 of 3: page 2 of 3, 32 × 24"))
@@ -935,7 +935,7 @@ BIG-endian or, as a little-endian TIFF writes them, backwards."
         (note-has note "- Picture 3 :: Photoshop layer \"Green\", 20 × 20; at 50, 30 on the picture")
         (note-has note "looks the same as the part of the picture shown under it"))
       (image-forget)
-      (multiple-value-bind (f editor) (image-session file "n n" :cell-pixels '(10 20) :width 200 :settle #'identity)
+      (multiple-value-bind (f editor) (image-session file "l l" :cell-pixels '(10 20) :width 200 :settle #'identity)
         (declare (ignore editor))
         (true (tuatara.frontend.fake:fake-frame-showing f "picture 3 of 3: Photoshop layer \"Green\", 20 × 20")))
       ;; a picture shown that leaves the green layer out: that layer differs from what lies under it
@@ -998,7 +998,7 @@ index, a larger preview (32 × 24 green) after its picture."
         (true (cl-ppcre:scan "- Picture 3 :: Photoshop's thumbnail, 16 × 12; in its APP13 segment \\(resource 1036\\).*differs from the picture shown in 100% of it" note) "~a" note)
         (true (cl-ppcre:scan "- Picture 4 :: a larger preview \\(VGA\\), 32 × 24; listed in its MPF index \\(APP2\\), number 2.*differs from the picture shown in 100% of it" note) "~a" note))
       (image-forget)
-      (multiple-value-bind (f editor) (image-session file "p" :cell-pixels '(10 20) :width 200 :settle #'identity)
+      (multiple-value-bind (f editor) (image-session file "h" :cell-pixels '(10 20) :width 200 :settle #'identity)
         (declare (ignore editor))
         (true (tuatara.frontend.fake:fake-frame-showing f "picture 4 of 4: a larger preview (VGA), 32 × 24")))))
   ;; an index pointing past the file's end, or at what is no JPEG: left out
@@ -1103,7 +1103,7 @@ data taken: the first frame is the file's picture data, or with HIDDEN,
         (true (cl-ppcre:scan "- Picture 2 :: frame 2 of 3, 32 × 24; at 0, 0 on the picture; shown 0.50 s;.*differs from the part of the picture shown under it in 100% of it" note) "~a" note)
         (true (cl-ppcre:scan "- Picture 3 :: frame 3 of 3, 16 × 12; at 8, 6 on the picture;.*looks the same as the part of the picture shown under it" note) "~a" note))
       (image-forget)
-      (multiple-value-bind (f editor) (image-session file "n" :cell-pixels '(10 20) :width 200 :settle #'identity)
+      (multiple-value-bind (f editor) (image-session file "l" :cell-pixels '(10 20) :width 200 :settle #'identity)
         (declare (ignore editor))
         (true (tuatara.frontend.fake:fake-frame-showing f "picture 2 of 3: frame 2 of 3, 32 × 24")))))
   ;; picture data that is no frame (no fcTL before it): said to be left out by programs showing the animation
@@ -1128,7 +1128,7 @@ data taken: the first frame is the file's picture data, or with HIDDEN,
        (concatenate '(vector (unsigned-byte 8)) (subseq octets 0 33) profile (subseq octets 33))
        file :if-exists :supersede)
       (image-forget)
-      (let ((f (image-session file "n" :cell-pixels '(10 20) :width 200 :settle #'identity)))
+      (let ((f (image-session file "l" :cell-pixels '(10 20) :width 200 :settle #'identity)))
         (true (tuatara.frontend.fake:fake-frame-showing f "picture 2 of 2: frame 2 of 2, 32 × 24"))))))
 
 (define-test (image-view apng-many-chunks-joined)
@@ -1234,7 +1234,7 @@ data taken: the first frame is the file's picture data, or with HIDDEN,
 (define-test (image-view pictures-left-out-in-the-header)
   (let ((view (tuatara.defaults::make-image-view "a.tif" :tiff "TIFF image")))
     (setf (tuatara.defaults::image-view-pictures view) '()
-          (tuatara.defaults::image-view-left view) "at least 3 more not listed")
+          (tuatara.defaults::image-view-left-out view) "at least 3 more not listed")
     (is string= "TIFF image; at least 3 more not listed" (tuatara.defaults::image-view-header-words view))))
 
 (define-test (image-view damage-named-without-the-program)
@@ -1255,7 +1255,7 @@ data taken: the first frame is the file's picture data, or with HIDDEN,
                                    (lambda (&rest arguments)
                                      (declare (ignore arguments))
                                      (values (tuatara.text:make-octets 0) :failed "cannot develop it")))
-                                  (tuatara.defaults::decode-picture
+                                  (tuatara.defaults::decode-octets
                                    (lambda (octets kind width height &key enlarge &allow-other-keys)
                                      (declare (ignore octets kind width height))
                                      (push enlarge enlarged)
@@ -1267,3 +1267,117 @@ data taken: the first frame is the file's picture data, or with HIDDEN,
                     (is eq :image image)
                     (is equal '(t) enlarged)
                     (true (search "the camera kept" (car (first notes))))))))))))
+
+(defun near-colour-p (image colour)
+  "True when IMAGE's first pixel is COLOUR, its red, green and blue, or nearly."
+  (and image (every (lambda (a b) (<= (abs (- a b)) 3)) (tuatara.frontend:image-pixels image) colour)))
+
+(define-test (image-view colours-of-print)
+  ;; a picture in the four colours of print is shown in its colours made red, green and blue, and said to be
+  ;; approximate; one of another make-up is not
+  (with-test-directory (dir)
+    (flet ((drawn (name &rest arguments)
+             (let ((file (namestring (merge-pathnames name dir))))
+               (uiop:run-program (append (list "magick" "-size" "60x40") arguments (list file)))
+               (multiple-value-bind (image notes own)
+                   (tuatara.io:call-with-file file
+                                              (lambda (fd path size)
+                                                (declare (ignore path size))
+                                                (tuatara.defaults::decode-image
+                                                 fd (nth-value 1 (tuatara.defaults::file-kind file)) 30 30)))
+                 (is equal '(60 40) own)
+                 (values image
+                         (format nil "~{~a~}" (mapcar #'car notes)))))))
+      (dolist (name '("print.jpg" "print.tif"))
+        (multiple-value-bind (image words) (drawn name "xc:cmyk(10%,80%,20%,5%)" "-colorspace" "CMYK" "-quality" "100")
+          ;; red 0.9 of 0.95, green 0.2 of it, blue 0.8
+          (true (near-colour-p image '(218 48 194)) "~a" name)
+          (true (search "CMYK: its colours are approximate" words))))
+      (multiple-value-bind (image words) (drawn "screen.png" "xc:#336699")
+        (true (near-colour-p image '(51 102 153)))
+        (is string= "" words)))))
+
+(defun inked-tiff (pages &key big (count-type 3))
+  "The octets of a TIFF of PAGES, each a list, how many numbers of 8 bits a pixel
+has and what the file says of each after the fourth, 2 for how opaque it is, and
+8 by 8 pixels large in the colours of print. Its numbers are big-endian with BIG,
+and how many a pixel has is said as COUNT-TYPE, 3 a SHORT, 4 a LONG."
+  (let ((octets (if big (list 77 77 0 42 0 0 0 8) (list 73 73 42 0 8 0 0 0))) (at 8))
+    (labels ((number (value bytes)
+               (let ((little (little-integer value bytes))) (if big (reverse little) little)))
+             (entry (tag type values pointed)
+               ;; the value itself where it has room, from its first octet, else where it stands
+               (append (number tag 2) (number type 2) (number (length values) 4)
+                       (if pointed
+                           (number pointed 4)
+                           (let ((value (loop for each in values append (number each (if (= type 3) 2 4)))))
+                             (append value (make-list (- 4 (length value)) :initial-element 0))))))
+             (page (samples extra next)
+               (let* ((bits (+ at 2 (* 12 (if extra 12 11)) 4))
+                      (extras (+ bits (* 2 samples)))
+                      (pixels (+ extras (* 2 (length extra))))
+                      (end (+ pixels (* 64 samples))))
+                 (values (append (number (if extra 12 11) 2)
+                                 (loop for (tag type values pointed)
+                                         in `((256 3 (8)) (257 3 (8)) (258 3 ,(make-list samples) ,bits) (259 3 (1))
+                                              (262 3 (5)) (273 4 (,pixels)) (277 ,count-type (,samples)) (278 3 (8))
+                                              (279 4 (,(* 64 samples))) (284 3 (1)) (332 3 (,(if (> samples 4) 2 1)))
+                                              ,@(and extra `((338 3 ,extra ,(and (rest (rest extra)) extras)))))
+                                       append (entry tag type values pointed))
+                                 (number (if next end 0) 4)
+                                 (loop repeat samples append (number 8 2))
+                                 (loop for each in extra append (number each 2))
+                                 (loop repeat 64 append (append (list 25 204 51 13)
+                                                                (make-list (- samples 4) :initial-element 255))))
+                         end))))
+      (loop for ((samples . extra) . rest) on pages
+            do (multiple-value-bind (page end) (page samples extra rest)
+                 (setf octets (append octets page) at end))))
+    (coerce octets '(simple-array (unsigned-byte 8) (*)))))
+
+(define-test (image-view inks-left-out)
+  ;; a TIFF of more inks than the four of print is drawn from those, and the line over it says how many it leaves out,
+  ;; on any of its pages, in either order of octets; a number saying how opaque a pixel is is no ink, wherever it stands
+  (with-test-directory (dir)
+    (let ((file (merge-pathnames "inks.tif" dir))
+          (pages '((4) (6 0 0) (5 2) (5 0) (6 0 2) (6 2 0) (8 0 0 1 0))))
+      (dolist (big '(nil t))
+        (alexandria:write-byte-vector-into-file (inked-tiff pages :big big) file :if-exists :supersede)
+        (loop for page from 0
+              for inks in '("" ", 2 more inks left out" "" ", 1 more ink left out" ", 1 more ink left out"
+                            ", 1 more ink left out" ", 3 more inks left out")
+              do (multiple-value-bind (image notes)
+                     (tuatara.io:call-with-file file (lambda (fd path size)
+                                                       (declare (ignore path size))
+                                                       (tuatara.defaults::decode-image fd :tiff 30 30 :frame page)))
+                   ;; colours are made less by how opaque a pixel is, which is 255 here, but where it is not last
+                   (true image "page ~a: ~a" page notes)
+                   (when (member page '(0 1 2 3)) (true (near-colour-p image '(218 48 194)) "page ~a" page))
+                   (is string= (format nil ", CMYK: its colours are approximate~a" inks)
+                       (format nil "~{~a~}" (mapcar #'car notes)) "big-endian ~a, page ~a" big page))))
+      ;; what is no TIFF of inks, or is cut short, or says how many in a number it may not use, has none
+      (dolist (octets (list (subseq (inked-tiff '((6 0 0))) 0 60)
+                            (subseq (inked-tiff '((8 0 0 0 0))) 0 170)
+                            (inked-tiff '((4)))
+                            (inked-tiff '((6 0 0)) :count-type 4)))
+        (is = (if (= 170 (length octets)) 4 0)
+            (tuatara.io:call-with-memory-file
+             "inks" octets (lambda (fd) (tuatara.defaults::tiff-inks-left-out fd (subseq octets 0 60) 0))))))))
+
+(define-test (image-view colours-of-print-by-graphicsmagick)
+  ;; GraphicsMagick writes the four inks as a PAM of four channels unless told to make them red, green and blue: it is
+  ;; told, before the picture is made its size, and such a PAM is no picture; what it calls them is known
+  (let* ((decoder (find "GraphicsMagick" tuatara.defaults::*image-decoders* :key (lambda (d) (getf d :name))
+                                                                             :test #'string=))
+         (arguments (tuatara.defaults::picture-arguments decoder :tiff 30 20)))
+    (true (< (search '("-colorspace" "RGB") arguments :test #'equal) (position "-resize" arguments :test #'equal)))
+    (dolist (kind '("CMYK" "CMYK_ALPHA"))
+      (false (tuatara.defaults::decoded-image
+              (kind-octets (format nil "P7~%WIDTH 1~%HEIGHT 1~%DEPTH 4~%MAXVAL 255~%TUPLTYPE ~a~%ENDHDR~%" kind)
+                           (list 25 204 51 13 255)))))
+    (dolist (colours '("ColorSeparation" "ColorSeparationMatte" "CMYK"))
+      (multiple-value-bind (size noted) (tuatara.defaults::noted-size (format nil "#60x40 ~a" colours))
+        (is equal '(60 40) size)
+        (is string= ", CMYK: its colours are approximate" (tuatara.defaults::print-colours-words noted 0))))
+    (is eq nil (tuatara.defaults::print-colours-words "TrueColorMatte" 0))
+    (is eq nil (tuatara.defaults::print-colours-words nil 2))))

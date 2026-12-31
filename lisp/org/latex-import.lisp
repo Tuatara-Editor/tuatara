@@ -726,9 +726,9 @@ ending tried when it has none); else words saying what it was."
          (found (and safe
                      (flet ((size (path)
                               (or (ignoring-errors-reported ("measuring ~a" path)
-                                                            (tuatara.io:call-with-file path (lambda (fd p size)
-                                                                                              (declare (ignore fd p))
-                                                                                              size)))
+                                    (tuatara.io:call-with-file path (lambda (fd p size)
+                                                                      (declare (ignore fd p))
+                                                                      size)))
                                   (1+ *note-picture-limit*))))
                        (loop for ending in '("" ".png" ".jpg" ".jpeg" ".pdf" ".svg")
                              for path = (concatenate 'string *latex-org-directory* name ending)

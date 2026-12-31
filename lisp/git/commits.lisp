@@ -99,12 +99,12 @@ git makes all the same."
                        (git-operation directory)
                        amended)))
            (lambda (staged last doing-now amended)
-             (cond ((and amend (null last)) (message "No commit yet to amend"))
+             (cond ((and amend (null last)) (refuse "No commit yet to amend"))
                    ((and (not amend) (null staged)
                          (not (member doing-now '(:merge :cherry-pick :revert)))
                          (notany (lambda (a) (member a '("--all" "--allow-empty") :test #'string=)) arguments))
-                    (message "Nothing staged: \\<git-status-mode>\\[git-stage] stages a file, ~
-                              -a in the commit menu commits every change"))
+                    (refuse "Nothing staged: \\<git-status-mode>\\[git-stage] stages a file, ~
+                             -a in the commit menu commits every change"))
                    (t (git-write-commit top (or last "") staged doing arguments amended))))))
 
 (define-command git-commit (:cursors :once)
@@ -199,9 +199,9 @@ it and end the editor git started, so that git goes on."
          (note-on (tuatara.buffer:buffer-local buffer 'git-note-on))
          (amended (tuatara.buffer:buffer-local buffer 'git-amended)))
     (cond ((and (null top) (git-message-file-p buffer)) (git-message-file-done buffer))
-          ((null top) (message "Not a commit's message: save it, and git takes it"))
+          ((null top) (refuse "Not a commit's message: save it, and git takes it"))
           (note-on (git-note-finish buffer top note-on message))
-          ((zerop (length (string-trim '(#\Space #\Newline #\Tab) message))) (message "No message: not committed"))
+          ((zerop (length (string-trim '(#\Space #\Newline #\Tab) message))) (refuse "No message: not committed"))
           (t (git-run "Committing" top
                       (list* "commit" "--cleanup=whitespace" "-F" "-"
                              (tuatara.buffer:buffer-local buffer 'git-commit-arguments))

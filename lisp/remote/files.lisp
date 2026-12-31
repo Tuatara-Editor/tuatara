@@ -972,6 +972,18 @@ O(the file's size), over the network."
   "What the buffer of the file NAME on another machine says while it is read."
   (format nil "Reading ~a...~%" name))
 
+(defun fail-late-visit (buffer name)
+  "Fail a play of recorded keys as RIMU-FAIL-LATE does, BUFFER, shown for a visit of the
+file NAME, saying only that it is being read, that the rest of it is arriving
+\(REMOTE-WAIT-FOR-ARRIVAL), or that it could not be read: the keys after it are for the
+file. While keys are recorded, only a file still to come is told of."
+  (let ((coming (or (remote-arriving-words buffer)
+                    ;; one that has ended and is not taken in yet too
+                    (and (find-if #'remote-job-p (tuatara.runtime:jobs-of buffer))
+                         (format nil "~a is still being read" name)))))
+    (when (or coming (keys-playing-p))
+      (rimu-fail-late (or coming (format nil "~a could not be read" name))))))
+
 (defun visit-remote (name safe show)
   "Visit the file NAME on another machine (/ssh:HOST:/path) as VISIT-PATH
 visits a file: SAFE for a safe visit, SHOW a function of the buffer. A
@@ -994,7 +1006,8 @@ visited the file already."
                (let ((job (start-remote-visit buffer (make-remote-file host path) safe)))
                  (funcall show buffer)
                  (take-in-soon job *save-wait* (format nil "Reading ~a" (remote-name host path)))
-                 (if (live-buffer-p buffer) buffer (or (remote-read-job-replacement job) buffer)))))
+                 (cond ((live-buffer-p buffer) (fail-late-visit buffer (remote-name host path)) buffer)
+                       (t (or (remote-read-job-replacement job) buffer))))))
         (cond ((null existing)
                (let ((buffer (tuatara.buffer:make-buffer
                               (tuatara.buffer:unique-buffer-name
@@ -1011,8 +1024,9 @@ visited the file already."
                (values (begin existing) t))
               (t
                (funcall show existing)
-               (when (and safe (not (tuatara.buffer:buffer-local existing :remote-reading)))
-                 (say-not-opened-safely existing))
+               (cond ((tuatara.buffer:buffer-local existing :remote-reading)
+                      (fail-late-visit existing (remote-name host path)))
+                     (safe (say-not-opened-safely existing)))
                (values existing t)))))))
 
 (defun start-remote-visit (buffer remote safe)

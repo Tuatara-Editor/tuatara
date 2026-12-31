@@ -14,28 +14,6 @@
 
 (in-package #:tuatara.runtime)
 
-(defun wait-on (waitqueue mutex seconds)
-  "Wait on WAITQUEUE at most SECONDS, MUTEX held before and after, as
-SB-THREAD:CONDITION-WAIT does, except that MUTEX is held again even when the
-time runs out (CONDITION-WAIT then returns without it, and a loop around it
-would wait again, or read and write, without the lock). True when woken."
-  (or (sb-thread:condition-wait waitqueue mutex :timeout seconds)
-      (progn (unless (sb-thread:holding-mutex-p mutex)
-               (sb-thread:grab-mutex mutex))
-             nil)))
-
-(defun wait-on-until (waitqueue mutex done-p seconds)
-  "Wait on WAITQUEUE, MUTEX held before and after (WAIT-ON), until DONE-P, a
-function called with MUTEX held, returns true or SECONDS have passed (NIL: as
-long as it takes). Returns what DONE-P last returned."
-  (let ((deadline (and seconds (deadline-in seconds))))
-    (loop
-      (let ((done (funcall done-p)))
-        (when done (return done))
-        (let ((left (and deadline (seconds-left deadline))))
-          (when (and left (<= left 0)) (return nil))
-          (wait-on waitqueue mutex left))))))
-
 (sb-ext:defglobal **cpu-count** nil
   "The number of processors Tuatara may run on, once asked (CPU-COUNT).")
 

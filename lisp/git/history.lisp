@@ -33,13 +33,13 @@ they offer."
              (lambda (job top) (git-revision-candidates job top at commits-only))
              (lambda (candidates default)
                (if (null candidates)
-                   (message "No commit yet")
+                   (refuse "No commit yet")
                    (let ((revision (completing-read-value prompt candidates
                                                           :keep-order t :require-match commits-only
                                                           :default (candidate-string default) :details details)))
                      (cond ((zerop (length revision)))
                            ((git-revision-p revision) (funcall then revision))
-                           (t (message "Not a name git takes: ~a" revision)))))))))
+                           (t (refuse "Not a name git takes: ~a" revision)))))))))
 
 (defun git-revision-candidates (job top at commits-only)
   "On JOB's thread: what GIT-ASK-REVISION offers for the repository at TOP, in
@@ -84,16 +84,23 @@ rebase those changed on disk too, in the order of their names."
 
 (defun git-sequence-skip (what noun top)
   "Skip the commit git WHAT, called NOUN, stopped at in the repository at TOP
-\(GIT-SEQUENCE-STEP), after asking when changes in the files are lost with it."
+\(GIT-SEQUENCE-STEP), after asking when changes in the files are lost with it, which
+no recorded key answers (ASK-UNRECORDED)."
   (git-ask "Looking for changes" top
            (lambda (job top) (git-files-skip-resets job top what))
            (lambda (files)
-             (git-sequence-step what noun :skip top
-                                :ask (and files "Skip this commit?")
-                                :details (details-lines
-                                          '(("These files go back to the last commit; what was changed in them is lost:"
-                                             . :warning))
-                                          (names-shown files))))))
+             (if files
+                 (ask-unrecorded
+                  "Not skipped: changes in the files are lost with this commit"
+                  (lambda ()
+                    (git-sequence-step
+                     what noun :skip top
+                     :ask "Skip this commit?"
+                     :details (details-lines
+                               '(("These files go back to the last commit; what was changed in them is lost:"
+                                  . :warning))
+                               (names-shown files)))))
+                 (git-sequence-step what noun :skip top)))))
 
 (defun git-sequence-step (what noun step top &key ask details)
   "Go on with, skip or stop (STEP :CONTINUE, :SKIP or :ABORT) what git is in
@@ -293,12 +300,12 @@ menu's switches go with it (--autosquash orders fixups first)."
                                          (lambda (job) (git-rebase-list job top base switches directory))
                                          (lambda (todo said head comment)
                                            (cond ((null todo)
-                                                  (message "git made no list of commits after ~a to rebase~@[: ~a~]"
-                                                           base
-                                                           (and said (plusp (length said))
-                                                                (git-failure-words "rebase" said))))
+                                                  (refuse "git made no list of commits after ~a to rebase~@[: ~a~]"
+                                                          base
+                                                          (and said (plusp (length said))
+                                                               (git-failure-words "rebase" said))))
                                                  ((null (git-rebase-todo-lines todo comment))
-                                                  (message "No commits after ~a to rebase" base))
+                                                  (refuse "No commits after ~a to rebase" base))
                                                  (t (git-show-rebase-todo top base switches head todo comment))))
                                          :after (lambda () (delete-private-directory directory))
                                          :quiet t))))))
@@ -372,6 +379,7 @@ so, once one is given none, which git would not commit."
           (let ((new (read-string (format nil "New subject of ~a: " hash) :initial subject)))
             (when (zerop (length (string-trim '(#\Space #\Tab) new)))
               (message "~a was given no subject: nothing was rebased" hash)
+              (note-command-failed)
               (return nil))
             (push (list hash new) subjects)))))))
 
@@ -467,7 +475,7 @@ branch below that the list moves along too (rebase.updateRefs) as well."
          (top (git-here))
          (rebase (tuatara.buffer:buffer-local buffer 'git-rebase)))
     (if (null rebase)
-        (message "Not a rebase's list")
+        (refuse "Not a rebase's list")
         (destructuring-bind (base switches head) rebase
           (let ((lines (uiop:split-string (tuatara.buffer:buffer-string buffer) :separator '(#\Newline))))
             (multiple-value-bind (subjects ok) (git-ask-new-subjects lines)

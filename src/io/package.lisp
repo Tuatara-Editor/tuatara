@@ -59,7 +59,7 @@ elsewhere.")
    #:+most-socket-path+
    #:send-with-descriptors #:receive-with-descriptors #:+most-descriptors+ #:native #:remove-file #:touch-path
    #:make-symbolic-link #:make-hard-link #:copy-regular-file #:copy-open-file-to #:scratch-name #:saving-name-p
-   #:percent-encoded
+   #:call-making-copy #:file-system-syncer #:percent-encoded
    #:url-path #:path-file-name #:percent-decoded #:percent-decoded-octets #:path-within-p #:real-path #:real-path-so-far
    #:real-path-or-parent #:really-within-p #:path-in-directories-p #:ensure-directories #:native-file-name
    #:scope-owner #:owner-ended-p
@@ -86,6 +86,7 @@ elsewhere.")
    #:*default-program-path* #:program-missing #:program-output #:give-program-input
    #:program-environment #:*own-variables*
    #:program-variable #:own-directory #:variable-listed-p #:listed-environment #:host-program-environment
+   #:host-key-directories
    #:start-program #:in-starter #:holding-starter #:call-with-program #:done-with-program #:end-unwanted-program
    #:end-programs-in-time
    #:user-shell #:session-command #:session-leader #:session-processes #:signal-session #:process-unreaped-p

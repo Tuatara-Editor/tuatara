@@ -107,16 +107,26 @@ actions as QUEUE-TEST-KEYS takes them, are queued once it is done."
                    (queue-test-keys f then)))))
       #'wait)))
 
+(defmacro with-global ((symbol value) &body body)
+  "Run BODY with the global value of SYMBOL, as every thread sees it, VALUE,
+the old one put back after."
+  (let ((old (gensym "OLD")))
+    `(let ((,old (sb-ext:symbol-global-value ',symbol)))
+       (setf (sb-ext:symbol-global-value ',symbol) ,value)
+       (unwind-protect (progn ,@body)
+         (setf (sb-ext:symbol-global-value ',symbol) ,old)))))
+
 (defmacro with-messages-said ((said) &body body)
-  "Run BODY with *Messages* keeping every line said, and SAID, a function of
-none, giving the text said since BODY began; a log that keeps only its last
-lines would move the text under an offset taken before."
+  "Run BODY with *Messages* keeping every line said, on this thread or by work on
+another, and SAID, a function of none, giving the text said since BODY began; a log
+that keeps only its last lines would move the text under an offset taken before."
   (let ((log (gensym "LOG")) (start (gensym "START")))
-    `(let* ((tuatara.command:*messages-kept* most-positive-fixnum)
-            (,log (tuatara.command::messages-buffer))
-            (,start (tuatara.buffer:buffer-size ,log)))
-       (flet ((,said () (tuatara.buffer:buffer-string ,log :start (min ,start (tuatara.buffer:buffer-size ,log)))))
-         ,@body))))
+    `(with-global (tuatara.command:*messages-kept* most-positive-fixnum)
+       (let* ((tuatara.command:*messages-kept* most-positive-fixnum)
+              (,log (tuatara.command::messages-buffer))
+              (,start (tuatara.buffer:buffer-size ,log)))
+         (flet ((,said () (tuatara.buffer:buffer-string ,log :start (min ,start (tuatara.buffer:buffer-size ,log)))))
+           ,@body)))))
 
 (defmacro counting-calls ((function &key (stub nil stubbed)) &body body)
   "Run BODY with calls of FUNCTION counted, the count following BODY's value as
@@ -1265,7 +1275,12 @@ that asks one, waits for its answer; it is then given up."
     (let ((old (tuatara.buffer:find-buffer "*Messages*"))) (when old (tuatara.buffer:kill-buffer old)))
     (dotimes (i 5) (tuatara.command:log-message (format nil "line ~d" i)))
     (is equal (list "line 2" "line 3" "line 4")
-        (mapcar (lambda (line) (subseq line 27)) (log-lines)))))
+        (mapcar (lambda (line) (subseq line 27)) (log-lines)))
+    ;; a test asking what was said is told it whole, said by another thread too, in a log as full as it gets
+    (with-global (tuatara.command:*messages-kept* 3)
+      (with-messages-said (said)
+        (sb-thread:join-thread (sb-thread:make-thread (lambda () (tuatara.command:log-message "said elsewhere"))))
+        (is = 1 (occurrences "said elsewhere" (said)))))))
 
 (define-modal-test (command system-clipboard)
   ;; what is copied goes on the system clipboard as well

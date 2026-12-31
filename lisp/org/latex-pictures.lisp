@@ -63,7 +63,7 @@ header's bit depth), which not every PDF reader draws once in a PDF."
                        (declare (ignore size))
                        (tuatara.io:read-fd-octets fd :path name :size-hint 32 :most 32)))
                 (ignoring-errors-reported ("reading the head of ~a" path)
-                                          (tuatara.io:call-with-file path #'head)))))
+                  (tuatara.io:call-with-file path #'head)))))
     (and head (>= (length head) 25) (= 16 (aref head 24)))))
 
 (defun latex-picture (path)

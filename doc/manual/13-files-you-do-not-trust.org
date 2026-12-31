@@ -50,9 +50,12 @@ to what it makes from an untrusted file: what rimu copies, moves or hard-links
 out of your downloads, what it unpacks from an archive there, an archive it
 packs of such a file or of a directory holding one at any depth, what it copies
 from another machine not on your list of trusted servers, a file saved out of
-such a PDF, what gpg decrypts or signs of such a file, the copy that ~C-x C-w~
+such a PDF, what ~M-x gpg-encrypt-file~ and ~M-x gpg-decrypt-file~ make of such
+a file, its clear-signed text or signed file (a detached signature holds nothing
+of the file and gets no mark), the copy that ~C-x C-w~
 writes of a file opened safely when the copy is kept safe, whether you answered
-so or it is kept so without a question, and the directory a package's program
+so or it is kept so without a question, what ~M-x evidence-copy-out~ copies out
+of evidence (the =evidence= package, below), and the directory a package's program
 shut in writes in. So an archive downloaded and unpacked into
 =~/Work/= stays untrusted, and so does a project made of it or holding it at its
 top: its git, language servers and builds run nothing until you trust it. The
@@ -532,7 +535,9 @@ evidence, and by which entry of the setting.
 
 To work on a file, copy it out. ~M-x evidence-copy-out~ copies files out of
 evidence to a directory you name, checks each copy against its original and
-writes a log beside them.
+writes a log beside them. A copy is untrusted as its original is and opens
+safely; the log is an ordinary file. Files on another machine are not copied
+out.
 
 ~M-x evidence-make-hashes~ keeps the SHA-256 of every file of an evidence
 directory beside it, and ~M-x evidence-verify-hashes~ says later which files are

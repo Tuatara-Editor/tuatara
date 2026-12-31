@@ -212,10 +212,10 @@ those it points at.")
   (:method (mode buffer) (declare (ignore mode)) (list buffer)))
 
 (defun wheel-targets ()
-  "The buffers the wheel commands act on here (MODE-WHEEL-BUFFERS), or NIL
-after saying there is none."
+  "The buffers the wheel commands act on here (MODE-WHEEL-BUFFERS); refused when
+there is none."
   (or (mode-wheel-buffers (buffer-major-mode (current-buffer)) (current-buffer))
-      (progn (message "No buffer on this line") nil)))
+      (refuse "No buffer on this line")))
 
 (defun wheel-put-on (targets)
   "Put TARGETS, buffers, on the wheel after those on it, leaving those on it
@@ -247,14 +247,12 @@ already where they are, and say so."
 with none marked the buffer on the current line. Each client of an editor
 running in the background has a wheel of its own. A buffer that a session can
 keep (*KEEP-SESSION*) is on the wheel again when the session is opened again."
-  (let ((targets (wheel-targets)))
-    (when targets (wheel-put-on targets))))
+  (wheel-put-on (wheel-targets)))
 
 (define-command buffer-wheel-remove (:cursors :once)
   "Take this buffer off the wheel; in the buffer list, the marked buffers, or
 with none marked the buffer on the current line."
-  (let ((targets (wheel-targets)))
-    (when targets (wheel-take-off targets))))
+  (wheel-take-off (wheel-targets)))
 
 (defvar *kill-buffer-query-functions* '()
   "Functions of a buffer asked before it is killed; each returns true to go

@@ -311,7 +311,7 @@ back, and C-g when it keeps on."
 
 (defparameter *standing-threads*
   '("main thread" "tuatara hang watch" "tuatara stoppable work" "tuatara file watcher" "tuatara evidence directories"
-    "tuatara speller"
+    "tuatara speller" "tuatara program starting" "tuatara timed calls"
     ;; the walk's editor has no program that parses text: each look at a text looks for it again, for ever,
     ;; on such a thread, which finds none and starts nothing (WALK sees to it that there is none)
     "syntax helper starting in the background")
@@ -427,7 +427,8 @@ the next step, or, no step left, the end."
 
 (defun wait-for-work ()
   "Wait until nothing goes on in the background."
-  (wait-for (lambda () (null (work-going)))))
+  (handler-case (wait-for (lambda () (null (work-going))))
+    (error (condition) (error "~a~%still going: ~{~a~^, ~}" condition (work-going)))))
 
 (defun find-lines ()
   "Search the files of the evidence and list the lines found."
@@ -538,9 +539,31 @@ TRIED-P is true of are tried in it. OPTIONS are those of MAKE-PLACE."
   (visit "work/repo/a.txt")
   (call "GIT")
   (wait-for-work))
+(defun git-status-at (directory name)
+  "Show the status of the repository in DIRECTORY, point on the line of the file NAME."
+  (visit (concatenate 'string directory "repo/a.txt"))
+  (call "GIT")
+  (wait-for-work)
+  (go-to name))
+(defun git-work-status-at (name)
+  "Show the status of the person's own repository, as it was made, point on the line of the file NAME."
+  (restore-work)
+  (take-stock-of-work)
+  (git-status-at "work/" name))
+(define-place :git-changed (#'made-for-here-p :answer "kept/new") (git-status-at "kept/" "a.txt"))
+(define-place :git-staged (#'made-for-here-p :answer "kept/new") (git-status-at "kept/" "staged.txt"))
+(define-place :git-untracked (#'made-for-here-p :answer "kept/new") (git-status-at "kept/" "loose.txt"))
+(define-place :git-work-changed (#'made-for-here-p :answer "kept/new") (git-work-status-at "a.txt"))
+(define-place :git-work-staged (#'made-for-here-p :answer "kept/new") (git-work-status-at "staged.txt"))
 (define-place :menu ((named "MENU-")) (visit "kept/repo/a.txt") (call "GIT") (wait-for-work) (call "GIT-COMMIT-MENU"))
 (define-place :rewind (#'made-for-here-p) (visit "kept/repo/a.txt") (call "GIT-REWIND") (wait-for-work))
 (define-place :refs (#'made-for-here-p) (visit "kept/repo/a.txt") (call "GIT-SHOW-REFS") (wait-for-work))
+(define-place :refs-below ((named "LIST-PREVIOUS-ENTRY"))
+  (visit "kept/repo/a.txt")
+  (call "GIT-SHOW-REFS")
+  (wait-for-work)
+  (loop repeat 2 do (call "LIST-NEXT-ENTRY")))
+(define-place :project ((named "PROJECT")) (visit "kept/repo/a.txt"))
 (define-place :log (#'made-for-here-p) (visit "kept/repo/a.txt") (call "GIT-LOG") (wait-for-work))
 (define-place :commit (#'made-for-here-p)
   (put "work/repo/staged.txt" (princ-to-string (get-internal-real-time)))
@@ -595,6 +618,13 @@ TRIED-P is true of are tried in it. OPTIONS are those of MAKE-PLACE."
   (go-to "a.txt")
   (type-in "new-" (tuatara.buffer:buffer-point (here))))
 (define-place :new-name ((named "RIMU-RENAME" "RIMU-TOUCH") :say "renamed.txt") (list-files "kept/" :line "a.txt"))
+(defun mark-for-deletion (words)
+  "Mark the line of the list here holding WORDS for deletion, point left there."
+  (wait-for-text words)
+  (call "LIST-MARK-FOR-DELETION")
+  (go-to words))
+
+(define-place :deletions ((named "LIST-EXECUTE")) (list-files "kept/" :line "a.txt") (mark-for-deletion "a.txt"))
 (define-place :gone-into ((named "RIMU-LAST-DIRECTORY"))
   (list-files "kept/" :line "sub")
   (call "RIMU-OPEN")
@@ -646,15 +676,45 @@ TRIED-P is true of are tried in it. OPTIONS are those of MAKE-PLACE."
   (go-to "Heading"))
 (define-place :bookmarks (#'made-for-here-p) (visit "kept/a.txt") (tuatara.defaults::bookmark-set)
   (call "BOOKMARK-MANAGER"))
+(define-place :bookmark-named ((named "BOOKMARK" "LIST-EXECUTE") :say "found" :fresh t)
+  (visit "kept/a.txt")
+  (let ((*answer* "found"))
+    (call "BOOKMARK-SET"))
+  (call "BOOKMARK-MANAGER")
+  (mark-for-deletion "found"))
 (define-place :buffers (#'made-for-here-p)
   (open-to-change "kept/a.txt")
   (type-in "more ")
   (call "BUFFER-MANAGER")
   (call "LIST-TOGGLE-MARKS"))
 (define-place :cache (#'made-for-here-p) (call "CACHE-MANAGER"))
+;; a cache that holds something: its directory is never one in the evidence, where nothing is kept
+(define-place :cache-line (#'made-for-here-p)
+  (put "work/cache/kea/pictures/one" "drawn")
+  (setf tuatara-user:*cache-directory* (in "work/cache/"))
+  (call "CACHE-MANAGER")
+  (mark-for-deletion "pictures"))
 (define-place :auto-saves (#'made-for-here-p) (call "AUTO-SAVES-MANAGER"))
 (define-place :servers (#'made-for-here-p) (call "SERVER-MANAGER"))
+(define-place :server-named ((named "SERVER-TRUST") :say "tui.example") (call "SERVER-MANAGER"))
+
+(defun trust-a-server ()
+  "Have one server on the list of those trusted, a machine that is nowhere."
+  (tuatara.defaults::state-list-put tuatara.defaults::*trusted-servers*
+                                    (list (list "kea.example" nil nil nil nil nil "2026-01-02"))))
+
+(define-place :server-line (#'made-for-here-p :say "Dropped")
+  (trust-a-server)
+  (call "SERVER-MANAGER")
+  (mark-for-deletion "kea.example"))
 (define-place :packages (#'made-for-here-p) (call "PACKAGE-MANAGER"))
+;; packages kept in the evidence, one of them from a repository
+(define-place :package-line (#'made-for-here-p)
+  (setf tuatara-user:*packages-directory* (in "kept/")
+        tuatara.packages::*declared-packages* (list (list "kea" (concatenate 'string "file://" (in "work/repo/"))
+                                                          nil nil nil)))
+  (call "PACKAGE-MANAGER")
+  (go-to "kea"))
 (define-place :fonts (#'made-for-here-p)
   (setf (tuatara.frontend.fake::fake-fonts (tuatara.command:editor-frontend tuatara.command:*editor*)) '("Kiwi Mono"))
   (call "FONT-LIST"))
@@ -667,6 +727,44 @@ TRIED-P is true of are tried in it. OPTIONS are those of MAKE-PLACE."
 (define-place :filters (#'made-for-here-p) (call "SEARCH-FILTER-LIST"))
 (define-place :jobs (#'made-for-here-p) (call "JOBS-MANAGER"))
 (define-place :keys (#'made-for-here-p) (call "GPG-KEYS-MANAGER"))
+
+(defun stand-in-gpg ()
+  "Make the program that stands in for gpg: it has one key, which it lists and exports."
+  (let ((program (put "gpg" "#!/bin/sh" "for a; do case $a in"
+                      "--list-secret-keys) exit 0;;"
+                      "--list-keys) printf '%s\\n' 'pub:u:255:22:AABBCCDDEEFF0011:1::::::escaESCA:' \\"
+                      "'fpr:::::::::0123456789ABCDEF0123456789ABCDEF01234567:' \\"
+                      "'uid:u::::1::X::Kea Taranaki <kea@example.org>:'; exit 0;;"
+                      "--export) printf '%s\\n' '-----BEGIN PGP PUBLIC KEY BLOCK-----' kea \\"
+                      "'-----END PGP PUBLIC KEY BLOCK-----'; exit 0;;"
+                      "esac; done" "exit 2")))
+    (sb-posix:chmod program #o700)
+    program))
+
+(define-place :key-line (#'made-for-here-p :answer "kept/keys.asc")
+  (setf tuatara.defaults::*gpg-program* (stand-in-gpg))
+  ;; shut in, the system's own directories are seen as some other user's, and gpg would never be run
+  (sb-int:encapsulate 'tuatara.defaults::gpg-home-refusal 'walk (constantly nil))
+  (trust-a-server)
+  (open-to-change "kept/a.txt")
+  (call "GPG-KEYS-MANAGER")
+  (wait-for-text "Kea"))
+;; the files a PDF of the person's own holds
+(define-place :attachments ((lambda (command)
+                              (or (made-for-here-p command) (funcall (named "PDF-VIEW-ATTACHMENT-SAVE") command))))
+  (put "work/holds.pdf" "%PDF-1.4"
+       "1 0 obj <</Type/Catalog/Pages 2 0 R/Names<</EmbeddedFiles<</Names[(seen.txt) 4 0 R]>>>>>> endobj"
+       "2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj"
+       "3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 72 72]>> endobj"
+       "4 0 obj <</Type/Filespec/F(seen.txt)/EF<</F 5 0 R>>>> endobj"
+       "5 0 obj <</Type/EmbeddedFile/Length 4>> stream" "seen" "endstream endobj"
+       "trailer <</Root 1 0 R/Size 6>>" "startxref" "0" "%%EOF")
+  (tuatara.defaults::visit-path (in "work/holds.pdf"))
+  (wait-for-work)
+  (call "PDF-VIEW-ATTACHMENTS")
+  (wait-for-work)
+  (tuatara.command:show-buffer (or (tuatara.buffer:find-buffer "*PDF embedded files*")
+                                   (error "No files listed: ~a" (messages)))))
 
 ;;; Being there: a place is made again when a command left it otherwise than it was
 
@@ -709,7 +807,13 @@ TRIED-P is true of are tried in it. OPTIONS are those of MAKE-PLACE."
                  (tuatara.buffer:buffer-mark-active-p (here)) active)))
         (t (leave-all editor)
            (tuatara.command::set-prefix editor nil)
-           (funcall (place-maker place))
+           (handler-case (funcall (place-maker place))
+             (error (condition)
+               ;; nothing can be tried there: told, and the walk ends
+               (write-line-of (list "making the place" (place-name place) (list :failed (princ-to-string condition))
+                                    '() 0 '()))
+               (setf *steps* '())
+               (error condition)))
            (wait-for-work)
            ;; what making the place changed is not laid to the command given in it
            (let ((changes (changes)))
@@ -727,7 +831,8 @@ TRIED-P is true of are tried in it. OPTIONS are those of MAKE-PLACE."
   "The place this editor tries.")
 
 (defvar *outcome* nil
-  "What came of the step's command: :NOT-RUN, :DONE, :REFUSED, :QUIT or (:FAILED WORDS).")
+  "What came of the step's command: :NOT-RUN, :DONE, :REFUSED, :QUIT or (:FAILED
+WORDS); and written of one not run as the directory is evidence, :HELD-BACK.")
 
 (defvar *said* '()
   "What the editor said since the step began, the latest first.")
@@ -793,12 +898,12 @@ in the step's line."
         ;; what began meanwhile may still write: the step has not ended
         (when (or late (null (work-going)))
           (write-line-of (list (if (eq command :idle) "idle" (string-downcase command)) (place-name *place*)
-                               (if (and (eq *outcome* :done)
+                               (if (and (member *outcome* '(:done :not-run))
                                         (some (lambda (line)
                                                 (or (search "is an evidence directory (" line)
                                                     (search "another name in the evidence directory" line)))
                                               said))
-                                   :refused
+                                   (if (eq *outcome* :done) :refused :held-back)
                                    *outcome*)
                                changes (seconds-since *began*) going
                                said))

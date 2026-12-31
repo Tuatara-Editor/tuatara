@@ -380,7 +380,7 @@ git could read (GIT-REAL-DIRECTORIES)."
                (list* path branch (and unknown (list t))))))
       (cons (tree main common)
             (loop for (name nil nil own) in (sort (copy-list (ignoring-errors-reported ("reading ~a" linked)
-                                                                 (tuatara.io:directory-entries linked)))
+                                                               (tuatara.io:directory-entries linked)))
                                                   #'string< :key #'first)
                   for place = (tuatara.io:slash-ended (tuatara.io:path-join linked name))
                   for gitdir = (and (eq own :directory)

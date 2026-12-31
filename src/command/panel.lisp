@@ -156,6 +156,16 @@ shown: (secret) in place of what a variable marked secret holds
 \(ESCAPE-CONTROLS)."
   (values (escape-controls (tuatara.runtime:secrets-hidden text))))
 
+(defun refresh-prompt (editor)
+  "Show the prompt of EDITOR's completing read as its words are now (SHOWN-PROMPT),
+when they may change while it is open: those of a function, or with a SOURCE."
+  (let ((completion (editor-completion editor)))
+    (when (and completion (editor-minibuffer-active editor)
+               (or (completion-source completion) (functionp (completion-prompt completion))))
+      (let ((prompt (prompt-told (shown-prompt completion))))
+        (unless (equal prompt (editor-minibuffer-prompt editor))
+          (setf (editor-minibuffer-prompt editor) prompt))))))
+
 (defun take-in-source (editor)
   "Call the SOURCE of the completing read under way, when it has one, to take
 in what was found in the background: its candidates worked out again when
@@ -168,10 +178,7 @@ True while more may come."
         (setf (completion-working completion) working
               (completion-listed completion) listed)
         (when changed (setf (completion-stale completion) t))
-        (when (editor-minibuffer-active editor)
-          (let ((prompt (prompt-told (shown-prompt completion))))
-            (unless (equal prompt (editor-minibuffer-prompt editor))
-              (setf (editor-minibuffer-prompt editor) prompt))))
+        (refresh-prompt editor)
         working))))
 
 (defun input-selectable-p (completion)

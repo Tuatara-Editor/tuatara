@@ -64,6 +64,34 @@ not in FOUND."
   (("src/io/programs.lisp" "the one place that starts programs: limits, environment, sessions and confinement"))
   "Programs are started in programs.lisp alone (START-PROGRAM and what is built on it).")
 
+(define-chokepoint threads-started
+  ((("make-thread")))
+  (("src/runtime/threads.lisp" "MAKE-GUARDED-THREAD, what starts every other thread")
+   ("frontends/gtk/window.lisp" "the editor's own thread beside the window's, which is no work in the background"))
+  "Threads are started with MAKE-GUARDED-THREAD, so that what goes wrong in one never ends the editor.")
+
+(define-chokepoint timers-made
+  ((("make-timer" "schedule-timer")))
+  ()
+  "What is to be done later is done with CALL-LATER: SBCL's timers start a thread each time, past STARTING-ALONE.")
+
+(define-test (definitions threads-and-programs-started-alone)
+  ;; one started past STARTING-ALONE can stop the whole editor for ever
+  (labels ((past (form)
+             "The names of what FORM starts outside STARTING-ALONE."
+             (cond ((symbolp form)
+                    (and (member (symbol-name form) '("MAKE-THREAD" "RUN-PROGRAM" "LAUNCH-PROGRAM") :test #'string=)
+                         (list (symbol-name form))))
+                   ((atom form) '())
+                   ((and (symbolp (first form)) (string= (symbol-name (first form)) "STARTING-ALONE")) '())
+                   (t (mapcan #'past (form-parts form))))))
+    (is equal '("MAKE-THREAD") (past '(let ((a 1)) (list a (sb-thread:make-thread #'f)))))
+    (is equal '() (past '(let ((a 1)) (starting-alone (sb-thread:make-thread #'f)))))
+    (is equal '() (loop for file in (core-source-files)
+                        append (loop for form in (source-file-forms file)
+                                     when (past form)
+                                       collect (list (tree-relative-name file) (second form)))))))
+
 (define-chokepoint prefix-argument-set
   (("setf" "editor-prefix-argument"))
   (("src/command/editor.lisp" "SET-PREFIX, which sets the argument and whether it was typed as a number together"))
@@ -84,7 +112,8 @@ for the environment a program is started with. Packages have uiop's getenv from 
    ("src/io/posix.lisp" "the descriptor-level writing every other writer is built on")
    ("src/io/whole-files.lisp" "files written whole, appended to, and lock files")
    ("src/io/save.lisp" "saving a buffer: the write, the temporary copy and the lock")
-   ("src/runtime/locks.lisp" "the logs sessions share, rotated by their own code")
+   ("src/runtime/locks.lisp" "a file opened for writing to have its lock taken")
+   ("src/runtime/logs.lisp" "the logs sessions share, rotated by their own code")
    ("src/program/client.lisp" "opens /dev/null for the daemon's output")
    ("src/program/main.lisp" "opens the terminal to write to it")
    ("src/program/man-pages.lisp" "writes the man pages into the build directory")
@@ -101,7 +130,7 @@ for the environment a program is started with. Packages have uiop's getenv from 
   ((("delete-file" "rename-file" "*:rename" "*:unlink" "*:rmdir" "delete-file-if-exists" "delete-directory-tree")))
   (("src/io/posix.lisp" "the descriptor-level calls every other remover is built on")
    ("src/io/save.lisp" "removing a temporary copy a save did not finish")
-   ("src/runtime/locks.lisp" "rotating the logs sessions share")
+   ("src/runtime/logs.lisp" "rotating the logs sessions share")
    ("frontends/tui/tui.lisp" "removing a picture's shared memory object")
    ("lisp/files/archives.lisp" "removing the directory an archive was opened into")
    ("src/package.lisp" "names the removing calls only, to have them called and not copied in"))

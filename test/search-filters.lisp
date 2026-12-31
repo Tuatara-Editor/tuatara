@@ -198,6 +198,19 @@ the list."
                                                (tuatara.defaults::make-search-filter "green" :where :colour) "x" "x"))
       (tuatara.buffer:kill-buffer buffer))))
 
+(define-test (search-filters column-of-an-entry-whose-cells-fail)
+  ;; an entry whose cells cannot be made is not matched, and the others are looked at all the same
+  (let* ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "filter cells")))
+         (filtering (tuatara.defaults::list-filtering-made buffer))
+         (filter (tuatara.defaults::make-search-filter "an" :where (list :column 0 buffer))))
+    (tuatara.defaults::keep-list-table buffer #("Name")
+                                       (lambda (entry) (if (eq entry :broken) (error "no cells") (vector entry)))
+                                       #("apple"))
+    (is equal '(nil t nil) (mapcar (lambda (entry)
+                                     (and (tuatara.defaults::entry-matches-p filtering filter entry nil) t))
+                                   '(:broken "banana" "apple")))
+    (tuatara.buffer:kill-buffer buffer)))
+
 ;;; Parts of the entries, as a mailbox's list names its headers
 
 (defparameter *filter-test-parts*

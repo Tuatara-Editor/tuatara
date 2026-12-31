@@ -6,6 +6,11 @@
 ;;;; file by spaces, the password file by colons, JSON Lines by its keys,
 ;;;; todo.txt by its parts. A filter (keep-lines, C-x / f and the others)
 ;;;; asks for one field here and tries its pattern on that alone.
+;;;;
+;;;; What a mode says of its records is defined here too: how they are cut
+;;;; into fields, whether a filter hides their lines, and how many are the
+;;;; header.  The methods of csv-mode and the other modes are below, so this
+;;;; file is loaded after the modes and before what asks them.
 
 (in-package #:tuatara.defaults)
 
@@ -16,6 +21,74 @@ still taken by its number.")
 (defparameter *record-keys-looked-at* 64
   "How many records are read for the names their fields go by (JSON Lines'
 keys), to offer them.")
+
+(define-setting *line-record-modes*
+  '(log-mode jsonl-mode todotxt-mode hosts-generic-mode etc-passwd-generic-mode
+    pip-requirements-mode gitignore-mode dotenv-mode)
+  "The major modes whose files hold a record a line, as a log does. Search
+filters (\\[search-filter-regex]) narrow them, and the modes made from them,
+by hiding the lines they leave out, as they narrow a CSV.
+- a list of mode names: log-mode, jsonl-mode, todotxt-mode and the others
+  of the standard list."
+  :values (list-of symbol))
+
+(defgeneric filters-hide-lines-p (mode buffer)
+  (:documentation "True when search filters (\\[search-filter-regex]) narrow BUFFER, in
+major mode MODE, by hiding its lines, each a record matched as it stands,
+rather than as a list of entries: the lines no filter leaves hidden from its
+windows, its header lines always shown (RECORD-HEADER-LINES), and its text
+never changed by them (a CSV, a log).")
+  (:method (mode buffer)
+    "A file of a mode in *LINE-RECORD-MODES*, or made from one."
+    (declare (ignore buffer))
+    (and mode (loop for name in (mode-precedence mode) thereis (member name *line-record-modes*)) t)))
+
+(defgeneric record-header-lines (mode buffer)
+  (:documentation "How many lines at the top of BUFFER, a file of records in major mode MODE,
+are its header unless \\[list-toggle-header] says otherwise (a CSV's one).")
+  (:method (mode buffer)
+    "No header: every line is a record."
+    (declare (ignore mode buffer))
+    0))
+
+(defun list-header-p (buffer)
+  "True when the first line of BUFFER, a file of records, is its header,
+always shown by search filters and never deleted by \\[list-keep-records]: as
+\\[list-toggle-header] said for BUFFER, else as its mode has it
+\(RECORD-HEADER-LINES: a CSV's first line, unless *CSV-HEADER* is NIL)."
+  (let ((said (tuatara.buffer:buffer-local buffer :list-header :mode)))
+    (if (eq said :mode)
+        (plusp (record-header-lines (buffer-major-mode buffer) buffer))
+        said)))
+
+(define-record (record-fields (:constructor make-record-fields (&key each names keys)) (:copier nil))
+  "How the records of a file are cut into fields, for a filter to try its
+pattern on one."
+  (each nil :documentation "A function of the text of a record, its length, a field and a function FN:
+calls FN with a string and where a value of the field stands in it (its start
+and end), for each value till FN returns true, returning what it returned; NIL
+when there is no such value. Makes nothing where it can.")
+  (names nil :documentation "The names of the fields in order, a field being its number from 0; those past
+the last named go by their numbers.")
+  (keys nil :documentation "NIL when a field is its number; else a function of the buffer giving the names
+its records' fields go by, a field being its name (JSON Lines' keys)."))
+
+(setf (documentation 'make-record-fields 'function)
+      "Make how a mode cuts its records into fields, for MODE-RECORD-FIELDS to give.
+EACH is a function of a record's text, its length, a field and a function FN,
+calling FN with a string and where a value of the field stands in it for each
+value till FN returns true. NAMES is the fields' names in order, a field being
+its number from 0. Or KEYS is a function of the buffer giving the names its
+fields go by, a field being its name.")
+
+(defgeneric mode-record-fields (mode buffer)
+  (:documentation "How the records of BUFFER, in major mode MODE, are cut into fields (a
+RECORD-FIELDS): \\[search-filter-show-records], \\[keep-lines] and the others ask for
+one and try the pattern on it alone. NIL when only the whole line is tried.")
+  (:method (mode buffer)
+    "No fields: the whole line."
+    (declare (ignore mode buffer))
+    nil))
 
 (defun record-ends (buffer &optional known)
   "How the records of BUFFER, a file of records, end: NIL when each is a line;
@@ -385,6 +458,27 @@ quoted."
       (dotimes (i field (funcall fn text start (or (position separator text :start start :end length) length)))
         (let ((at (position separator text :start start :end length)))
           (if at (setf start (1+ at)) (return nil)))))))
+
+(defmethod filters-hide-lines-p ((mode csv-mode) buffer)
+  "A CSV's records, a line each under its header line."
+  (declare (ignore buffer))
+  t)
+
+(defmethod record-header-lines ((mode csv-mode) buffer)
+  "A CSV's first line, naming its columns, unless *CSV-HEADER* is NIL."
+  (declare (ignore buffer))
+  (if *csv-header* 1 0))
+
+(defmethod mode-record-fields ((mode csv-mode) buffer)
+  "A CSV's fields, apart by its separator, each value without its quotes (a
+doubled quote in it read as one); named by the header when the first line is
+one."
+  (make-record-fields
+   ;; the separator as it is when a record is tried, after csv-define-separator too
+   :each (lambda (text length field fn)
+           (multiple-value-bind (field-start field-end) (csv-field-bounds text 0 length (csv-delimiter buffer) field)
+             (when field-start
+               (multiple-value-call fn (csv-value-text text field-start field-end)))))))
 
 (defmethod mode-record-fields ((mode log-mode) buffer)
   "A log's words, apart by spaces, named by its header when the first line is one."

@@ -3,8 +3,8 @@
 # for x86_64 and for aarch64, each built on a machine of its own processor,
 # the AppImage (with Ubuntu 26.04's libraries) and the Fedora and Ubuntu
 # packages, and for x86_64 the Arch package (each installed and run in its
-# own system first); the sources, those of the libraries each AppImage
-# bundles, and SHA256SUMS of every file. The files built get GitHub's build
+# own system first, Fedora's in openSUSE too); the sources, those of the
+# libraries each AppImage bundles, and SHA256SUMS of every file. The files built get GitHub's build
 # record (an attestation), which says what workflow and commit made them. It
 # is released beside them, one for all, so that anyone can check a download
 # with gh attestation verify, without an account. The AppImage's libraries

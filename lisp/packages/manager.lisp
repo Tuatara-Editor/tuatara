@@ -325,7 +325,7 @@ OTHER, opened safely, to read its source, each file previewed beside it;
 \\<rimu-mode>\\[rimu-up] in the package's directory comes back to LIST."
   (let ((package (declared-package name)))
     (if (null package)
-        (message "No package on this line")
+        (refuse "No package on this line")
         (destructuring-bind (name source version &rest more) package
           (declare (ignore more))
           (let ((directory (nth-value 1 (package-state name source version))))
@@ -335,7 +335,7 @@ OTHER, opened safely, to read its source, each file previewed beside it;
                                      :safe t
                                      :root (tuatara.io:native directory)
                                      :back list)
-                (message "~a is not fetched yet" name)))))))
+                (refuse "~a is not fetched yet" name)))))))
 
 (define-command package-trust-again (:cursors :once)
   "Trust the source of a package asked for anew, as the first time: who

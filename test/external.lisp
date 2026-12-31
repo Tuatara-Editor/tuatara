@@ -12,12 +12,14 @@ written back as the files' own; an AppImage is told by its header.")
 
 (defmacro with-stand-in-opener ((record directory) &body body)
   "Run BODY with *OPEN-EXTERNALLY-PROGRAM* a script in DIRECTORY that writes
-the names it is given to the file RECORD, as xdg-open would open them, and
-DIRECTORY untrusted (*UNTRUSTED-DIRECTORIES*)."
+the names it is given to the file RECORD, all of one call at once, as xdg-open
+would open them, and DIRECTORY untrusted (*UNTRUSTED-DIRECTORIES*)."
   (let ((script (gensym "SCRIPT")))
     `(let* ((,record (merge-pathnames "opened.txt" ,directory))
             (,script (merge-pathnames "stand-in-xdg-open" ,directory)))
-       (put-program ,script (format nil "#!/bin/sh~%printf '%s\\n' \"$@\" >> '~a'~%" (namestring ,record)))
+       (put-program ,script (format nil "#!/bin/sh~%{ cat '~a' 2>/dev/null; printf '%s\\n' \"$@\"; } > '~:*~a.new'~%~
+                                     mv '~:*~a.new' '~:*~a'~%"
+                                    (namestring ,record)))
        (let ((tuatara-user:*open-externally-program* (namestring ,script))
              (tuatara-user:*untrusted-directories* (list (namestring ,directory))))
          ,@body))))

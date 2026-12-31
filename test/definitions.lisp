@@ -235,19 +235,47 @@ lower one.")
 it names and why that is allowed. Questions the lower layers ask what is loaded
 above them go through the host's generic functions, which need no entry.")
 
+(defun code-alone (text)
+  "TEXT, Lisp source, with its strings, comments and characters left out, on the same
+number of lines."
+  (cl-ppcre:regex-replace-all "(?s)\"[^\"\\\\]*(?:\\\\.[^\"\\\\]*)*\"|;[^\\n]*|#\\\\."
+                              text
+                              (lambda (match &rest rest)
+                                (declare (ignore rest))
+                                (make-string (count #\Newline match) :initial-element #\Newline))
+                              :simple-calls t))
+
+(defun variables-not-imported (&optional (files (core-source-files)))
+  "Every (FILE NAME PACKAGE) where the code of one of FILES names *NAME* without a
+package, the package of the file has no such variable, and PACKAGE, another of
+*PACKAGE-LAYERS*, has: the file binds or reads a variable of its own by mistake."
+  (flet ((variable-p (name package)
+           (let ((symbol (find-symbol (string-upcase name) package)))
+             (and symbol (not (eq :unknown (sb-int:info :variable :kind symbol)))))))
+    (let ((packages (loop for (name) in *package-layers*
+                          for package = (find-package (string-upcase name))
+                          when package collect package))
+          (found '()))
+      (dolist (file files found)
+        (let* ((code (code-alone (uiop:read-file-string file)))
+               (name (cl-ppcre:register-groups-bind (name) ("(?m)^\\(in-package #:([^)\\s]+)\\)" code) name))
+               (own (and name (find-package (string-upcase name)))))
+          (when own
+            (dolist (variable (remove-duplicates
+                               (cl-ppcre:all-matches-as-strings
+                                "(?<![^\\s()'`,@])\\*[^\\s()'`,:*]+\\*(?![^\\s()'`,])" code)
+                               :test #'string-equal))
+              (unless (variable-p variable own)
+                (let ((other (find-if (lambda (package) (variable-p variable package)) packages)))
+                  (when other
+                    (push (list (file-namestring file) variable (string-downcase (package-name other))) found)))))))))))
+
 (defun layer-references (file)
   "The packages of Tuatara that the source FILE names, as (NAME . LINE): the
 packages its package definition uses or imports from, and every PACKAGE:SYMBOL
 or PACKAGE::SYMBOL in its code; strings and comments are not read."
-  (let* ((text (uiop:read-file-string file))
-         (code (cl-ppcre:regex-replace-all
-                "(?s)\"[^\"\\\\]*(?:\\\\.[^\"\\\\]*)*\"|;[^\\n]*|#\\\\."
-                text
-                (lambda (match &rest rest)
-                  (declare (ignore rest))
-                  (make-string (count #\Newline match) :initial-element #\Newline))
-                :simple-calls t))
-         (found '()))
+  (let ((code (code-alone (uiop:read-file-string file)))
+        (found '()))
     (flet ((note (name position)
              (push (cons (string-downcase name) (1+ (count #\Newline code :end position))) found)))
       (cl-ppcre:do-scans (start end starts ends "(?i)(?<![\\w.#:-])(tuatara[\\w.-]*):{1,2}(?=[^\\s:()])" code)
@@ -280,6 +308,23 @@ the exceptions allow."
                                          *layering-exceptions*)))
                   (push (list (file-namestring file) package (cdr reference) (car reference)) violations)))))))
     violations))
+
+(define-test (definitions variables-imported)
+  ;; a variable of another package that is not imported is one of the file's own package, bound to no effect
+  (let ((found (variables-not-imported)))
+    (is equal '() found "Named without being imported (file, variable, the package that has it): ~{~a~^; ~}" found))
+  ;; one in a file made for the purpose is found, and none in its strings, comments or with its package named
+  (let ((file (merge-pathnames (format nil "variables-~36r.lisp" (random (expt 36 8) (make-random-state t)))
+                               (uiop:temporary-directory))))
+    (unwind-protect
+         (progn
+           (with-open-file (out file :direction :output :if-exists :supersede)
+             (format out "(in-package #:tuatara.git)~%~%(let ((*wait-grace* 1)) \"*question-variables*\")~%~
+                          ; *question-variables*~%~
+                          tuatara.command::*question-variables* *editor* (* 2 3)~%"))
+           (is equal (list (list (file-namestring file) "*wait-grace*" "tuatara.command"))
+               (variables-not-imported (list file))))
+      (uiop:delete-file-if-exists file))))
 
 (define-test (definitions layering)
   ;; the layers are the packages' real order: a lower layer never names a higher one

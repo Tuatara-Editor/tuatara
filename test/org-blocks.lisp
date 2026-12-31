@@ -91,10 +91,11 @@
 
 (define-modal-test (org toc-not-made-is-said-with-the-save)
   ;; why a save made no table is said beside the words of the save, which take its place
+  ;; (a save that took long says between them how long)
   (with-test-directory (dir)
     (let ((path (namestring (put-file (merge-pathnames "style.org" dir) (format nil "* C :TOC_2_plain:~%* Kea~%")))))
       (let ((f (run-keys "j A ! ESC C-x C-s" :file path :width 160 :height 12)))
-        (true (message-says f "Wrote" "style.org; The table of contents is not made: no style \"plain\"")))
+        (true (message-says f "Wrote" "style.org" "; The table of contents is not made: no style \"plain\"")))
       (forget-file-buffers))))
 
 (define-test (org line-ends-looked-up-only-where-they-differ)

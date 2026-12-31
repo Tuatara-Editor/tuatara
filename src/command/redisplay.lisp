@@ -357,6 +357,11 @@ next frame, so they are read, never changed."
         (add (tuatara.runtime:call-hook-function f editor window rows)))
       (rest layers))))
 
+(defvar *mode-line-window* nil
+  "While the *MODE-LINE-FUNCTIONS* and their like are called, the window whose
+mode line is made, for one that says something of the window and not of the
+buffer alone (how large it shows a picture).")
+
 (defvar *mode-line-functions* '()
   "Functions of (EDITOR BUFFER) returning what to add to the mode line: a string,
 a list (STRING FACE) for text shown in a face of its own, or NIL.")
@@ -461,7 +466,8 @@ Returns the text and, as a second value, the spans of it in faces of their
 own, each (START END FACE). It is made again only when one of those parts
 differs from the last time for WINDOW."
   (flet ((call-all (functions buffer)
-           (loop for f in functions collect (tuatara.runtime:call-hook-function f editor buffer))))
+           (let ((*mode-line-window* window))
+             (loop for f in functions collect (tuatara.runtime:call-hook-function f editor buffer)))))
     (let* ((buffer (tuatara.display:window-buffer window))
            (point (or (tuatara.runtime:run-hook-until-success *mode-line-place-functions* editor window)
                       (tuatara.display:window-point window)))

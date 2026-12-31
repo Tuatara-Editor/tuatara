@@ -255,6 +255,138 @@ once set, is there (many ARM processors have none)."
            (true (search "CORE_EDGES=yes" text) "~s" text))
       (tuatara.io:done-with-program process))))
 
+(define-test (core-edges threads-and-programs-started-one-at-a-time)
+  ;; a program and a thread started at once stopped the whole editor when memory was collected just then
+  (let* ((started (list 0))
+         (starters (tuatara.runtime:starting-alone
+                     (prog1 (list (sb-thread:make-thread
+                                   (lambda ()
+                                     (let ((thread (tuatara.runtime:make-guarded-thread (constantly 1))))
+                                       (sb-ext:atomic-incf (car started))
+                                       (sb-thread:join-thread thread))))
+                                  (sb-thread:make-thread
+                                   (lambda ()
+                                     (let ((process (tuatara.io:start-program (list (tuatara.io:find-program "true")))))
+                                       (sb-ext:atomic-incf (car started))
+                                       (tuatara.io:done-with-program process)))))
+                       (sleep 0.2)
+                       (is = 0 (car started))))))
+    (dolist (starter starters) (sb-thread:join-thread starter :timeout 10))
+    (is = 2 (car started))))
+
+(defmacro core-edges-seconds (&body body)
+  "The seconds BODY takes."
+  `(let ((begun (get-internal-real-time)))
+     ,@body
+     (tuatara.runtime:seconds-since begun)))
+
+(define-test (core-edges a-start-that-hangs-holds-the-others-up-once)
+  ;; a program in a directory on a drive that does not answer held up every thread started after it
+  (let* ((go-on (sb-thread:make-semaphore)) (going (sb-thread:make-semaphore)) (alone nil)
+         (hanging (sb-thread:make-thread
+                   (lambda ()
+                     (tuatara.runtime:starting-alone
+                       (sb-thread:signal-semaphore going)
+                       (sb-thread:wait-on-semaphore go-on :timeout 5))))))
+    (sb-thread:wait-on-semaphore going :timeout 5)
+    (flet ((start () (sb-thread:join-thread (tuatara.runtime:make-guarded-thread (constantly 1)) :timeout 5)))
+      (true (< 0.3 (core-edges-seconds (start)) 2))
+      (true (< (core-edges-seconds (loop repeat 20 do (start))) 0.3)))
+    ;; ended while another start is under way, it does not let a third in beside that
+    (tuatara.runtime:starting-alone
+      (let ((third nil))
+        (sb-thread:signal-semaphore go-on)
+        (sb-thread:join-thread hanging :timeout 5)
+        (setf third (sb-thread:make-thread (lambda () (tuatara.runtime:starting-alone (setf alone t)))))
+        (sleep 0.1)
+        (false alone)
+        (setf hanging third)))
+    (sb-thread:join-thread hanging :timeout 5)
+    (true alone)))
+
+(define-test (core-edges a-program-waiting-for-another-is-started-alone)
+  ;; it waits for the program before it outside its own start, so that no thread is started beside its fork
+  (let ((first t) (alone '()) (at-once '()) (count (list 0)))
+    (flet ((start ()
+             (sb-thread:make-thread
+              (lambda ()
+                (tuatara.io:done-with-program
+                 (tuatara.io:start-program (list (tuatara.io:find-program "true"))))))))
+      (sb-int:encapsulate 'sb-ext:run-program 'looked-at
+                          (lambda (function &rest arguments)
+                            (let ((start tuatara.runtime::**start**))
+                              (push (and start (eq sb-thread:*current-thread* (tuatara.runtime::start-thread start)))
+                                    alone))
+                            (push (1+ (sb-ext:atomic-incf (car count))) at-once)
+                            (when (shiftf first nil) (sleep 1.5))
+                            (unwind-protect (apply function arguments)
+                              (sb-ext:atomic-decf (car count)))))
+      (unwind-protect
+           (let ((starters (list (start) (progn (sleep 0.1) (start)))))
+             (loop while (some #'sb-thread:thread-alive-p starters)
+                   do (sb-thread:join-thread (tuatara.runtime:make-guarded-thread (constantly 1)) :timeout 5)))
+        (sb-int:unencapsulate 'sb-ext:run-program 'looked-at))
+      (is equal '(t t) alone)
+      (is equal '(1 1) at-once))))
+
+(define-test (core-edges calls-made-later)
+  (let ((made '()) (lock (sb-thread:make-mutex)) (threads '()) (slow (sb-thread:make-semaphore)))
+    (flet ((later (seconds what &rest more)
+             (apply #'tuatara.runtime:call-later
+                    seconds (lambda ()
+                              (sb-thread:with-mutex (lock)
+                                (pushnew sb-thread:*current-thread* threads)
+                                (push what made)))
+                    more))
+           (made-p (what) (find what made)))
+      ;; in the order they are due, but for one cancelled; one that takes long or fails is nothing to the others
+      (tuatara.runtime:call-later 0.01 (lambda () (sb-thread:wait-on-semaphore slow :timeout 10) (push :slow made)))
+      (tuatara.runtime:call-later 0.02 (lambda () (error "This call fails")))
+      (later 0.3 :third)
+      (later 0.1 :first)
+      (later 0.2 :second)
+      (tuatara.runtime:cancel-call (later 0.15 :cancelled))
+      (tuatara.runtime:cancel-call nil)
+      (true (tuatara.runtime:wait-until (lambda () (made-p :third)) 5))
+      (is equal '(:third :second :first) made)
+      (sb-thread:signal-semaphore slow)
+      (true (tuatara.runtime:wait-until (lambda () (made-p :slow)) 5))
+      ;; again and again, until cancelled
+      (let ((call (later 0.01 :again :every 0.01)))
+        (true (tuatara.runtime:wait-until (lambda () (< 20 (count :again made))) 10))
+        (tuatara.runtime:cancel-call call)
+        (sleep 0.1)
+        (let ((count (count :again made)))
+          (sleep 0.1)
+          (is = count (count :again made))))
+      ;; many made no thread each
+      (true (<= (length threads) 4) "~d threads" (length threads))
+      ;; the caller's secret is not the call's
+      (let ((secret :unknown))
+        (let ((tuatara.runtime:*secret-at-hand* t))
+          (tuatara.runtime:call-later 0 (lambda () (setf secret tuatara.runtime:*secret-at-hand*))))
+        (true (tuatara.runtime:wait-until (lambda () (not (eq secret :unknown))) 5))
+        (false secret)))))
+
+(define-test (core-edges calls-made-later-cost-nothing-at-rest)
+  (let ((done nil))
+    (tuatara.runtime:call-later 0 (lambda () (setf done t)))
+    (tuatara.runtime:wait-until (lambda () done) 5)
+    ;; what other tests left to be said is said
+    (true (tuatara.runtime:wait-until (lambda () (null tuatara.runtime::**timed-calls**)) 5))
+    (sleep 0.2)
+    (flet ((woken ()
+             (loop for thread in (sb-thread:list-all-threads)
+                   when (equal "tuatara timed calls" (sb-thread:thread-name thread))
+                     collect (with-open-file (in (format nil "/proc/self/task/~d/status"
+                                                         (sb-thread:thread-os-tid thread)))
+                               (loop for line = (read-line in nil) while line
+                                     when (search "voluntary_ctxt_switches" line) collect line)))))
+      (let ((before (woken)))
+        (true before)
+        (sleep 1)
+        (is equal before (woken))))))
+
 (define-test (core-edges xml-declarations-passed-over-whole)
   ;; a ] in a quoted value, a quote in a comment of the DTD or in an instruction, ends nothing early
   (dolist (head (list "<!DOCTYPE x [ <!ENTITY a \"]>x<fake>y\"> <!ELEMENT b ANY> ]>"

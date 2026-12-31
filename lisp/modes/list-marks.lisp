@@ -230,8 +230,8 @@ entry (\"bookmark\"): no NOUNs marked for deletion, or no NOUN on this line."
          (*list-hidden-count* (list-hidden-count list keys))
          (*list-folded-count* (list-folded-count list keys)))
     (cond (keys (funcall act list keys))
-          (deletion (message "No ~a marked for deletion" (plural-noun noun)))
-          (t (message "No ~a on this line" noun)))))
+          (deletion (refuse "No ~a marked for deletion" (plural-noun noun)))
+          (t (refuse "No ~a on this line" noun)))))
 
 (defun plural-noun (noun)
   "The plural of NOUN, an English noun or words ending in one, made by the
@@ -392,7 +392,7 @@ marked (>) or the one on the line, as \\[list-delete-marked] does.")
   (:method (mode list keys mark)
     "A list that deletes nothing says so."
     (declare (ignore mode list keys mark))
-    (message "Nothing is deleted from this list")))
+    (refuse "Nothing is deleted from this list")))
 
 (defgeneric delete-list-entries (mode list mark)
   (:documentation "What \\[list-execute] (MARK :DELETION) and
@@ -431,7 +431,7 @@ a list whose entries open nothing says so."
     (multiple-value-bind (file line) (entry-place mode entry)
       (if file
           (keeping-list-selected other (lambda () (show-file-line file line :other t)))
-          (message "Nothing to open on this line")))))
+          (refuse "Nothing to open on this line")))))
 
 (defun keeping-list-selected (keep function)
   "Call FUNCTION, which shows something in another window and selects it, and
@@ -461,7 +461,7 @@ window with OTHER; on a section's heading, what the list does there
          (shown (if sectioned (entry-member entry) entry)))
     (cond ((and sectioned (section-entry-p entry)) (visit-section mode list (second entry) other))
           (shown (visit-entry mode list shown other))
-          (t (message "No ~a on this line" (list-entry-noun mode))))))
+          (t (refuse "No ~a on this line" (list-entry-noun mode))))))
 
 (define-command list-visit ()
   "Open the entry on the current line of the list: the buffer, the bookmark's

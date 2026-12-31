@@ -879,7 +879,8 @@ not empty and fill again at every key."
   (long nil :documentation "True while that search reads on for long, its pattern looking far ahead.")
   (regex t :documentation "True when what is typed is a regular expression's words, NIL for literal text.")
   (toggled nil :documentation "True once REGEX was switched, till the lines are worked out again.")
-  (checked (list nil) :documentation "The input and kind last looked at and its problem, ((INPUT . REGEX) . PROBLEM)."))
+  (problem-memo (pattern-problem-memo #'search-input-problem) :read-only t
+            :documentation "Why an input of a kind cannot be searched for (PATTERN-PROBLEM-MEMO)."))
 
 (setf (documentation '%make-files-search 'function) "Return a search of files (see FILES-SEARCH).")
 
@@ -900,11 +901,7 @@ background from now on (GATHER-FILE-TEXTS)."
 (defun files-search-problem (search input)
   "Why INPUT, of the kind SEARCH reads now, cannot be searched for, or NIL
 \(SEARCH-INPUT-PROBLEM), worked out once for each input and kind."
-  (let ((key (cons input (files-search-regex search))) (checked (files-search-checked search)))
-    (if (equal (car checked) key)
-        (cdr checked)
-        (cdr (setf (files-search-checked search)
-                   (cons key (search-input-problem input (files-search-regex search))))))))
+  (funcall (files-search-problem-memo search) input (files-search-regex search)))
 
 (defun files-search-toggle (search)
   "Switch SEARCH between a regular expression's words and literal text."

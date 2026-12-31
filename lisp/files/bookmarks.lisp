@@ -155,10 +155,10 @@ It becomes the latest."
     (state-list-put *bookmarks* (list bookmark))))
 
 (defun read-bookmark (prompt)
-  "A bookmark chosen with PROMPT, each listed with its file; NIL with none kept."
+  "A bookmark chosen with PROMPT, each listed with its file; refused with none kept."
   (let ((all (state-list-entries *bookmarks*)))
     (if (null all)
-        (progn (message "No bookmarks (\\[bookmark-set] sets one)") nil)
+        (refuse "No bookmarks (\\[bookmark-set] sets one)")
         (let ((chosen (completing-read prompt
                                        (mapcar (lambda (b)
                                                  (make-candidate (bookmark-name b)
@@ -397,7 +397,7 @@ in first, to change. Each is then listed under each of its categories."
          (places (list-acted-on list))
          (bookmarks (remove nil (mapcar #'find-bookmark (remove-duplicates (mapcar #'car places) :test #'string=)))))
     (if (null bookmarks)
-        (message "No bookmark on this line")
+        (refuse "No bookmark on this line")
         (let ((categories (progn (unfold-list-sections list (mapcar #'cdr places))
                                  (read-bookmark-categories (if (rest bookmarks)
                                                                (format nil
@@ -418,7 +418,7 @@ in first, to change. Each is then listed under each of its categories."
 in; a name another bookmark has already is taken from it after asking."
   (let ((bookmark (list-member-at (current-buffer))))
     (if (null bookmark)
-        (message "No bookmark on this line")
+        (refuse "No bookmark on this line")
         (let ((name (bookmark-clean-name (read-string (format nil "Rename ~a to: " (bookmark-name bookmark))
                                                       :initial (bookmark-name bookmark) :select-initial t))))
           (when (and (plusp (length name)) (string/= name (bookmark-name bookmark))

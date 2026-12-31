@@ -2208,6 +2208,18 @@ extra field of the AE-x kind (ID #x9901) saying strength 3."
                      (false (extract-failure (here dir "ui.7z") (here dir "ui/") :password "kiwi"))
                      (is string= "alpha" (alexandria:read-file-into-string (here dir "ui/a.txt"))))
               (true (tuatara.frontend.fake:fake-frame-showing f "bsdtar locks no 7z archive"))))
+        ;; played from recorded keys, the play stops at the passwords and says why
+        (let ((why nil))
+          (sb-int:encapsulate 'tuatara.defaults::note-command-failed 'why
+                              (lambda (inner)
+                                (setf why (session-message tuatara.command:*editor*))
+                                (funcall inner)))
+          (unwind-protect
+               (ops-session dir (keys-played (format nil "g f a . t x t RET C-u c C-a C-k ~a C-j k i w i RET k i w i RET"
+                                                     (rimu-typed (namestring (here dir "played.zip")))))
+                            :width 300)
+            (sb-int:unencapsulate 'tuatara.defaults::note-command-failed 'why))
+          (true (search "the keys after a password are not played" (or why "")) "~a" why))
         ;; C-u c to a tar name: said, nothing asked
         (let ((f (ops-session dir (format nil "g f a . t x t RET C-u c C-a C-k ~a C-j"
                                           (rimu-typed (namestring (here dir "ui.tar.gz"))))
@@ -3540,31 +3552,31 @@ in. Returns the operation and what was said."
 (define-test (rimu-operations trash-left-alone-is-said)
   ;; emptying the trash when what is shown is in a drive's trash that may not be used says so, not that it is empty,
   ;; and beside others the question says how many are left
-  (with-messages-said (said)
-    (let ((details '()) (deleted nil)
-          (list (tuatara.buffer:make-buffer "*trash test*"))
-          (sound (tuatara.defaults::make-trashed "/x/" "a" nil "/a" "" nil))
-          (other (tuatara.defaults::make-trashed "/y/" "b" "/y/" "/b" "" nil)))
-      (setf (tuatara.buffer:buffer-local list 'tuatara.defaults::trash-read-at) 1)
-      (unwind-protect
-           (with-functions-replaced ((tuatara.command:current-buffer (lambda (&rest rest) (declare (ignore rest)) list))
-                                     (tuatara.io:drive-trash-sound-p (constantly nil))
-                                     (tuatara.command:yes-or-no-p* (lambda (prompt &key ((:details words))
-                                                                                   &allow-other-keys)
-                                                                     (declare (ignore prompt))
-                                                                     (push words details) t))
-                                     (tuatara.defaults::trash-delete-things (lambda (things list)
-                                                                              (declare (ignore list))
-                                                                              (setf deleted things))))
-             (setf (tuatara.buffer:buffer-local list 'tuatara.defaults::trash-things) (list other))
-             (tuatara.defaults::rimu-trash-empty)
-             (true (search "Not deleted: the trash on that drive has links in it" (said)))
-             (is equal '() deleted)
-             (setf (tuatara.buffer:buffer-local list 'tuatara.defaults::trash-things) (list sound other))
-             (tuatara.defaults::rimu-trash-empty)
-             (is equal (list sound) deleted)
-             (true (search "1 thing left as it is: the trash on that drive" (first (last details)))))
-        (tuatara.buffer:kill-buffer list)))))
+  (let ((details '()) (deleted nil)
+        (list (tuatara.buffer:make-buffer "*trash test*"))
+        (sound (tuatara.defaults::make-trashed "/x/" "a" nil "/a" "" nil))
+        (other (tuatara.defaults::make-trashed "/y/" "b" "/y/" "/b" "" nil)))
+    (setf (tuatara.buffer:buffer-local list 'tuatara.defaults::trash-read-at) 1)
+    (unwind-protect
+         (with-functions-replaced ((tuatara.command:current-buffer (lambda (&rest rest) (declare (ignore rest)) list))
+                                   (tuatara.io:drive-trash-sound-p (constantly nil))
+                                   (tuatara.command:yes-or-no-p* (lambda (prompt &key ((:details words))
+                                                                                 &allow-other-keys)
+                                                                   (declare (ignore prompt))
+                                                                   (push words details) t))
+                                   (tuatara.defaults::trash-delete-things (lambda (things list)
+                                                                            (declare (ignore list))
+                                                                            (setf deleted things))))
+           (setf (tuatara.buffer:buffer-local list 'tuatara.defaults::trash-things) (list other))
+           (true (uiop:string-prefix-p "Not deleted: the trash on that drive has links in it"
+                                       (handler-case (tuatara.defaults::rimu-trash-empty)
+                                         (tuatara.runtime:refusal (refusal) (princ-to-string refusal)))))
+           (is equal '() deleted)
+           (setf (tuatara.buffer:buffer-local list 'tuatara.defaults::trash-things) (list sound other))
+           (tuatara.defaults::rimu-trash-empty)
+           (is equal (list sound) deleted)
+           (true (search "1 thing left as it is: the trash on that drive" (first (last details)))))
+      (tuatara.buffer:kill-buffer list))))
 
 (define-test (rimu-operations keywords-taken-off-only-when-confirmed)
   ;; no keywords given for files renamed with other keywords asks before it takes theirs off; no renames none
@@ -3665,3 +3677,500 @@ in. Returns the operation and what was said."
                (true (tuatara.frontend.fake:fake-frame-showing f "does not archive files on another machine"))))
         (tuatara.defaults::close-remote-links)
         (setf tuatara.defaults::*ssh-program* old)))))
+
+(defmacro with-lettered-files ((directory) &body body)
+  "Run BODY with DIRECTORY a new directory holding the files a to f and the empty
+directory aside, in one with a trash of its own (WITH-OPERATIONS-TREE), and time
+enough on a busy computer for what a play of recorded keys waits for."
+  (let ((above (gensym "ABOVE")))
+    `(with-operations-tree (,above)
+       (let ((,directory (ensure-directories-exist (merge-pathnames "in/" ,above)))
+             (tuatara.defaults::*save-wait* 10))
+         (ensure-directories-exist (merge-pathnames "aside/" ,directory))
+         (dolist (name '("a" "b" "c" "d" "e" "f"))
+           (put-file (merge-pathnames name ,directory) name))
+         ,@body))))
+
+(defun work-taken-in ()
+  "A step of OPS-SESSION's keys that waits for rimu's operations and has the
+lists of what they changed shown, as the ticks of the editor do between keys."
+  (lambda ()
+    (true (tuatara.runtime:wait-until
+           (lambda ()
+             (tuatara.runtime:take-in-jobs)
+             (tuatara.defaults::rimu-tick tuatara.command:*editor*)
+             (not (or tuatara.runtime:*jobs* tuatara.defaults::*rimu-waiting*)))
+           10))))
+
+(defun name-at (buffer &optional (point (tuatara.buffer:buffer-point buffer)))
+  "The name of the entry the line of POINT in the list BUFFER shows, or NIL."
+  (let ((entry (tuatara.defaults::list-entry-at buffer point)))
+    (and entry (tuatara.io:listed-name entry))))
+
+(defun keys-played (keys)
+  "The steps of OPS-SESSION's keys that play KEYS as recorded; a list (KEYS COUNT)
+plays them as often."
+  (destructuring-bind (keys &optional count) (if (listp keys) keys (list keys))
+    (list (lambda () (tuatara-user:define-recorded-keys 'tuatara-user::test-recorded-here keys))
+          (format nil "~@[C-u ~d ~]M-x ~a RET" count (rimu-typed "test-recorded-here")))))
+
+(define-test (rimu-operations point-on-the-entry-that-took-the-place)
+  ;; an entry gone leaves point on the next below that stays, or the nearest above at the end; one still there keeps it
+  (loop for (keys name) in '(("g f c RET D y" "d") ("g f a RET D y" "b") ("g f f RET D y" "e")
+                             ("g f b RET m m k D y" "d") ("g f a RET m m g f d RET D y" "d")
+                             ("g f e RET m m k D y" "d") ("g f c RET M C-a C-k ~a C-j" "d"))
+        do (dolist (played '(nil t))
+             ;; a play stops where nothing is left below
+             (unless (and played (member name '("e") :test #'string=))
+               (with-lettered-files (dir)
+                 (let* ((keys (format nil keys (rimu-typed (namestring (merge-pathnames "aside/" dir)))))
+                        (editor (nth-value 1 (ops-session dir (append (if played (keys-played keys) (list keys))
+                                                                      (list (work-taken-in)))
+                                                          :width 200))))
+                   (is equal name (name-at (session-buffer editor)) "~a, ~:[typed~;played~]: ~a" keys played
+                       (session-message editor))))))))
+
+(define-test (rimu-operations other-windows-on-the-entry-that-took-the-place)
+  ;; each other window showing the list, and one that shows it again when it comes back to it
+  (with-lettered-files (dir)
+    (let* ((editor (nth-value 1 (ops-session dir (list "g f c RET C-x 2 C-x o g f e RET D y" (work-taken-in)
+                                                       "C-x o D y" (work-taken-in))
+                                             :width 200)))
+           (list (session-buffer editor)))
+      (is equal '("d" "f")
+          (sort (mapcar (lambda (window) (name-at list (tuatara.display:window-point window)))
+                        (tuatara.command:editor-windows editor))
+                #'string<))))
+  (with-lettered-files (dir)
+    (let* ((list nil)
+           (editor (nth-value 1 (ops-session
+                                dir (list "g f c RET"
+                                          (lambda ()
+                                            ;; gone while the window shows another buffer
+                                            (setf list (tuatara.command:current-buffer))
+                                            (tuatara.command:show-buffer (tuatara.buffer:find-buffer "*scratch*"))
+                                            (progn
+                                              (tuatara.defaults::rimu-start-operation
+                                               :delete (list (list (tuatara.io:native (merge-pathnames "c" dir)))) list)))
+                                          (work-taken-in)
+                                          (lambda () (tuatara.command:show-buffer list)))
+                                :width 200))))
+      (is equal "d" (name-at (session-buffer editor))))))
+
+(define-test (rimu-operations recorded-keys-wait-for-the-work)
+  ;; each D deletes the file it was recorded on and never another: the next key waits for the work and the list
+  (loop for (keys left message)
+          in '(("D y D y" ("a" "d" "e" "f")) ("D y j D y" ("a" "c" "e" "f")) (("D y" 3) ("a" "e" "f"))
+               ("M C-a C-k ~a C-j D y" ("a" "d" "e" "f"))
+               ("C-x C-q i C-e x C-g C-c C-c D y" ("a" "c" "d" "e" "f"))
+               ("K D y" ("a" "b" "d" "e" "f"))
+               ;; a name the list does not show, once renamed
+               ("R C-a C-k . b C-j D y" (".b" "a" "c" "d" "e" "f") "hidden")
+               (("D y" 9) ("a") "No file is left below"))
+        do (with-lettered-files (dir)
+             (let* ((aside (rimu-typed (namestring (merge-pathnames "aside/" dir))))
+                    (keys (if (listp keys) keys (format nil keys aside)))
+                    (editor (nth-value 1 (ops-session dir (append (list "g f b RET") (keys-played keys)
+                                                                  (list (work-taken-in)))
+                                                      :width 200)))
+                    (said (session-message editor)))
+               (is equal left (rimu-names-in dir) "~a: ~a" keys said)
+               (is eq (and message t) (and (search "topped" said) t) "~a: ~a" keys said)
+               (when message (true (search message said) "~a" said))))))
+
+(defun call-with-operation-held (function)
+  "Call FUNCTION with a function that lets the operations of rimu begin; until it
+is called each waits, or is stopped."
+  (let ((free nil))
+    (sb-int:encapsulate 'tuatara.defaults::rimu-operate 'held
+                        (lambda (inner operation &rest arguments)
+                          (loop until free do (sleep 0.01))
+                          (apply inner operation arguments)))
+    (unwind-protect (funcall function (lambda () (setf free t)))
+      (setf free t)
+      (sb-int:unencapsulate 'tuatara.defaults::rimu-operate 'held))))
+
+(define-test (rimu-operations typed-keys-never-wait-for-the-work)
+  ;; by hand the next key is taken while the work goes on; recorded so, that is said
+  (dolist (recording '(nil t))
+    (with-lettered-files (dir)
+      (call-with-operation-held
+       (lambda (release)
+         (let ((at nil) (said nil))
+           (ops-session dir (list "g f b RET" (if recording "C-x (" "") "D y"
+                                  (lambda () (setf said (session-message tuatara.command:*editor*))) "j"
+                                  (lambda () (setf at (name-at (tuatara.command:current-buffer))))
+                                  (if recording "C-x )" "") release (work-taken-in))
+                        :width 200)
+           (is equal "c" at)
+           (is eq recording (and (search "Keys recorded now act on the list as it is" said) t) "~a" said)))))))
+
+(define-test (rimu-operations quit-stops-a-play-waiting-for-the-work)
+  ;; C-g ends the waiting and the play; the work it had begun goes on, and nothing after it is done
+  (with-lettered-files (dir)
+    (call-with-operation-held
+     (lambda (release)
+       (let ((said nil))
+         (ops-session dir (append (list (lambda ()
+                                          (setf (tuatara.frontend.fake:fake-pending
+                                                 (tuatara.command:editor-frontend tuatara.command:*editor*))
+                                                #'pending-while-playing))
+                                        "g f b RET")
+                                  (keys-played "D y j D y")
+                                  (list "C-g" (lambda ()
+                                                (setf said (session-message tuatara.command:*editor*))
+                                                (funcall release))
+                                        (work-taken-in)))
+                      :width 200)
+         (is equal '("a" "c" "d" "e" "f") (rimu-names-in dir) "~a" said)
+         (true (search "Quit after 0 of 1 plays" said) "~a" said))))))
+
+(define-test (rimu-operations recorded-keys-stop-where-the-work-asks-or-fails)
+  ;; what the work asks is not answered by the recorded keys, and a play goes no further than work not done
+  (with-lettered-files (dir)
+    (let* ((sub (merge-pathnames "aside/" dir))
+           (there (put-file (merge-pathnames "b" sub) "other"))
+           (mark (messages-mark)) (said nil))
+      (ops-session dir (append (list "g f b RET")
+                               (keys-played (format nil "M C-a C-k ~a C-j y D y" (rimu-typed (namestring sub))))
+                               (list (lambda ()
+                                       ;; the question is put once the play is over
+                                       (tuatara.runtime:wait-until
+                                        (lambda () (or tuatara.command::*actions-from-threads*
+                                                       (tuatara.command:editor-minibuffer-active
+                                                        tuatara.command:*editor*)))
+                                        10))
+                                     "n o RET" (work-taken-in)))
+                   :width 200)
+      (setf said (messages-since mark))
+      (true (search "A question waits for your answer" said) "~a" said)
+      (is equal '("a" "b" "c" "d" "e" "f") (rimu-names-in dir) "~a" said)
+      (is string= "other" (alexandria:read-file-into-string there))))
+  (with-lettered-files (dir)
+    (let ((said nil))
+      (ops-session dir (append (list "g f b RET" (lambda () (sb-posix:chmod (namestring dir) #o500)))
+                               (keys-played "D y j D y")
+                               (list (lambda ()
+                                       (setf said (session-message tuatara.command:*editor*))
+                                       (sb-posix:chmod (namestring dir) #o700))))
+                   :width 200)
+      (true (search "topped" said) "~a" said)
+      (is equal '("a" "b" "c" "d" "e" "f") (rimu-names-in dir)))))
+
+(define-test (rimu-operations first-read-shown-though-asked-again)
+  ;; asked for again while it is read for the first time, a directory is shown as soon as that read is over, and then
+  ;; read again: asking again and again never keeps a long one from being seen
+  (with-lettered-files (dir)
+    (let ((free nil) (tuatara.defaults::*rimu-read-wait* 0) (shown '()))
+      (sb-int:encapsulate 'tuatara.defaults::rimu-read 'held
+                          (lambda (inner &rest arguments)
+                            (loop repeat 1000 until free do (sleep 0.01))
+                            (apply inner arguments)))
+      (unwind-protect
+           (ops-session
+            dir (list (lambda ()
+                        (let* ((list (tuatara.command:current-buffer)) (job (tuatara.defaults::rimu-list-job list)))
+                          (flet ((listed () (and (tuatara.buffer:buffer-local list 'tuatara.defaults::rimu-listing) t)))
+                            (push (listed) shown)
+                            (tuatara.defaults::rimu-update list :reread t :wait nil)
+                            (setf free t)
+                            (sb-thread:join-thread (tuatara.defaults::rimu-job-thread job) :timeout 10 :default nil)
+                            (tuatara.defaults::rimu-take-in-read)
+                            (push (listed) shown)))))
+            :width 200)
+        (setf free t)
+        (sb-int:unencapsulate 'tuatara.defaults::rimu-read 'held))
+      (is equal '(t nil) shown))))
+
+(define-test (rimu-operations one-read-for-each-renaming)
+  ;; R in a play reads the directory once, as a long one takes time to read, and so does a new file
+  (loop for (keys reads left) in '((("R C-e x C-j j" 3) 3 ("a" "bx" "cx" "dx" "e" "f")) ("a n e w C-j" 1 nil))
+        do (with-lettered-files (dir)
+             (let ((read 0))
+               (ops-session
+                dir (append (list "g f b RET"
+                                  (lambda ()
+                                    (sb-int:encapsulate 'tuatara.defaults::rimu-read 'counted
+                                                        (lambda (inner &rest arguments)
+                                                          (incf read)
+                                                          (apply inner arguments)))))
+                            (keys-played keys)
+                            (list (lambda () (sb-int:unencapsulate 'tuatara.defaults::rimu-read 'counted))))
+                :width 200)
+               (is = reads read "~a" keys)
+               (when left (is equal left (rimu-names-in dir)))))))
+
+(define-test (rimu-operations recorded-keys-wait-for-the-list-laid-out)
+  ;; a list shown another way, here with the dotfiles, is waited for however long laying it out takes: the next key
+  ;; acts on what it then shows
+  (with-lettered-files (dir)
+    (put-file (merge-pathnames ".z" dir) "z")
+    (sb-int:encapsulate 'tuatara.defaults::rimu-lay-out 'slow
+                        (lambda (inner &rest arguments)
+                          (when (plusp tuatara.command::*keys-plays-within*) (sleep 0.5))
+                          (apply inner arguments)))
+    (unwind-protect
+         (let ((editor (nth-value 1 (ops-session dir (append (list "g f b RET") (keys-played "H g f . z RET D y k D y")
+                                                             (list (work-taken-in)))
+                                                 :width 200))))
+           (false (probe-file (merge-pathnames ".z" dir)) "~a" (session-message editor)))
+      (sb-int:unencapsulate 'tuatara.defaults::rimu-lay-out 'slow))))
+
+(define-test (rimu-operations waiting-play-stops-at-a-question)
+  ;; whatever a play waits for, a question from work in the background ends the waiting, refused, as nobody could
+  ;; answer it meanwhile
+  (let ((questions tuatara.defaults::**questions-from-work**) (ready nil))
+    (sb-ext:atomic-incf (car questions))
+    (unwind-protect
+         (fail (tuatara.defaults::wait-in-play (lambda () ready) "Reading" #'sleep) 'tuatara.runtime:refusal)
+      (sb-ext:atomic-decf (car questions)))
+    (false (tuatara.defaults::question-from-work-p))))
+
+(define-test (rimu-operations list-read-as-it-is-waited-for)
+  ;; the job of a list, there when asked whether it still reads, may be over a moment later
+  (let ((asked 0))
+    (sb-int:encapsulate 'tuatara.defaults::rimu-list-reading 'over
+                        (lambda (inner &rest arguments)
+                          (declare (ignore inner arguments))
+                          (when (= 1 (incf asked)) (tuatara.defaults::make-rimu-job 0 "/" nil nil))))
+    (unwind-protect (ops-session (user-homedir-pathname) (list (lambda ()
+                                                                 (setf asked 0)
+                                                                 (tuatara.defaults::rimu-await-lists))))
+      (sb-int:unencapsulate 'tuatara.defaults::rimu-list-reading 'over))
+    (true (>= asked 3) "~a" asked)))
+
+(define-test (rimu-operations recorded-keys-wait-for-wiping)
+  ;; g w is waited for as D is: the next key acts on the file below
+  (with-lettered-files (dir)
+    (let ((editor (nth-value 1 (ops-session dir (append (list "g f b RET") (keys-played "g w y e s RET D y")
+                                                        (list (work-taken-in)))
+                                            :width 200))))
+      (is equal '("a" "d" "e" "f") (rimu-names-in dir) "~a" (session-message editor)))))
+
+(define-test (rimu-operations recorded-keys-stop-where-the-file-is-gone)
+  ;; the file the cursor was on goes by another program: a play stops when the list is read again, and deletes nothing
+  ;; in its place
+  (loop with playing = nil
+        for keys in '("g r D y" "g r j D y")
+        do (with-lettered-files (dir)
+             (setf playing nil)
+             (sb-int:encapsulate 'tuatara.defaults::rimu-read 'gone
+                                 (lambda (inner &rest arguments)
+                                   (when playing
+                                     (uiop:delete-file-if-exists (merge-pathnames "b" dir)))
+                                   (apply inner arguments)))
+             (unwind-protect
+                  (let ((said (session-message
+                               (nth-value 1 (ops-session dir (append (list "g f b RET" (lambda () (setf playing t)))
+                                                                     (keys-played keys))
+                                                         :width 200)))))
+                    (is equal '("a" "c" "d" "e" "f") (rimu-names-in dir) "~a: ~a" keys said)
+                    (true (search "topped" said) "~a: ~a" keys said))
+               (sb-int:unencapsulate 'tuatara.defaults::rimu-read 'gone)))))
+
+(define-test (rimu-operations recorded-keys-stop-where-a-signed-file-is-gone)
+  ;; : s, its file taken away by another program before the list is read again
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (progn
+        (gpg-test-key)
+        (with-lettered-files (dir)
+          (let ((tuatara-user:*gpg-passphrase-from* :agent))
+            (sb-int:encapsulate 'tuatara.defaults::rimu-read 'gone
+                                (lambda (inner &rest arguments)
+                                  (when (probe-file (merge-pathnames "b.sig" dir))
+                                    (uiop:delete-file-if-exists (merge-pathnames "b" dir)))
+                                  (apply inner arguments)))
+            (unwind-protect
+                 (let ((said (session-message
+                              (nth-value 1 (ops-session dir (append (list "g f b RET") (keys-played ": s RET D y"))
+                                                        :width 200)))))
+                   (is equal '("a" "b.sig" "c" "d" "e" "f") (rimu-names-in dir) "~a" said)
+                   (true (search "topped" said) "~a" said))
+              (sb-int:unencapsulate 'tuatara.defaults::rimu-read 'gone)))))))
+
+(define-test (rimu-operations recorded-keys-after-encrypting-and-wiping)
+  ;; : e and yes to wiping: once the file is wiped the next key acts on what took its place; a file not wiped, as it was
+  ;; written to while it was encrypted or the passphrase asked again was another, stops the play
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (progn
+        (gpg-test-key)
+        (loop for (keys changed left)
+                in '((": e C-n C-n RET RET y e s RET D y" nil ("a" "c" "d" "e" "f"))
+                     (": e C-n C-n RET RET y e s RET D y" t ("a" "b" "b.gpg" "c" "d" "e" "f"))
+                     (": e C-n RET RET p w RET p w RET y e s RET n o RET D y" nil
+                      ("a" "b" "b.gpg" "c" "d" "e" "f")))
+              do (with-lettered-files (dir)
+                   (let ((tuatara-user:*gpg-passphrase-from* :minibuffer))
+                     (sb-int:encapsulate 'tuatara.defaults::wipe-original 'changed
+                                         (lambda (inner path target encryption read &rest more)
+                                           (apply inner path target encryption (and (not changed) read) more)))
+                     (unwind-protect
+                          (let ((said (session-message
+                                       (nth-value 1 (ops-session dir (append (list "g f b RET") (keys-played keys)
+                                                                             (list (work-taken-in)))
+                                                                 :width 200)))))
+                            (is equal left (remove "b.gpg~" (rimu-names-in dir) :test #'string=) "~a: ~a" keys said))
+                       (sb-int:unencapsulate 'tuatara.defaults::wipe-original 'changed))))))))
+
+(define-test (rimu-operations cursor-where-a-file-was-encrypted-and-wiped)
+  ;; by hand, whether the list is read between the encrypting and the wiping or only after both: the cursor is on the
+  ;; file encrypted, where it took the place of the one gone
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (progn
+        (gpg-test-key)
+        (loop for (slow seconds) in '((tuatara.defaults::rimu-read 0.3) (tuatara.io:wipe-file 1))
+              do (with-lettered-files (dir)
+                   (rimu-forget)
+                   (let ((tuatara-user:*gpg-passphrase-from* :minibuffer) (tuatara-user:*rimu-preview* nil)
+                         (tuatara.defaults::*modal-editing* nil) (at nil) (began nil))
+                     (sb-int:encapsulate slow 'slow
+                                         (lambda (inner &rest arguments)
+                                           (when began (sleep seconds))
+                                           (apply inner arguments)))
+                     (unwind-protect
+                          (auto-save-session
+                           (list (format nil "C-x d C-a C-k ~a C-j g f b RET : e" (rimu-typed (namestring dir)))
+                                 (list :until (lambda ()
+                                                (notany #'tuatara.defaults::gpg-job-p tuatara.runtime:*jobs*)))
+                                 "C-n C-n RET RET" (list :wait 0.3) (lambda () (setf began t)) "y e s RET"
+                                 (list :until (lambda () (not (probe-file (merge-pathnames "b" dir)))))
+                                 (work-taken-in)
+                                 (lambda ()
+                                   (setf at (tuatara.defaults::rimu-file-at-point
+                                             (session-buffer tuatara.command:*editor*)))))
+                           :width 200)
+                       (sb-int:unencapsulate slow 'slow))
+                     (is equal "b.gpg" (and at (file-namestring at)) "~a" slow)))))))
+
+(define-test (rimu-operations cursor-on-what-took-a-files-place)
+  ;; a file gone while others came: the first of those that would stand after it, before the next one that stayed; none
+  ;; when they stand before it, and by time a new one stands at the top
+  (loop for (come sort at) in '((("bb") :name "bb") (("ab") :name "c") (("ab" "bb" "bc") :name "bb") (("bb") :time "c"))
+        do (with-lettered-files (dir)
+             (loop for name in '("f" "e" "d" "c" "b" "a") for i from 0
+                   do (sb-posix:utime (merge-pathnames name dir) (+ 1000000 i) (+ 1000000 i)))
+             (let ((there nil))
+               (ops-session dir (list (if (eq sort :time) "s g f b RET" "g f b RET")
+                                      (lambda ()
+                                        (delete-file (merge-pathnames "b" dir))
+                                        (dolist (name come) (put-file (merge-pathnames name dir) name)))
+                                      "g r" (work-taken-in)
+                                      (lambda ()
+                                        (setf there (tuatara.defaults::rimu-file-at-point
+                                                     (session-buffer tuatara.command:*editor*)))))
+                            :width 200)
+               (is equal at (and there (file-namestring there)) "~a ~a" come sort)))))
+
+;; the cursor's line hidden together with many below it, as by a search filter: it goes to the nearest above still
+;; shown, in time that grows with the entries, not with the hidden ones times those shown
+(define-test (rimu-operations cursor-where-many-lines-are-hidden)
+  (let ((buffer (tuatara.buffer:make-buffer "*hidden lines*")))
+    (flet ((entries (letter count)
+             (coerce (loop for i below count
+                           for name = (format nil "~a~6,'0d" letter i)
+                           collect (tuatara.io:make-listed name (tuatara.text:string-octets name) nil nil nil nil nil))
+                     'simple-vector)))
+      (unwind-protect
+           (flet ((work (count)
+                    (let* ((shown (entries "a" count))
+                           (before (concatenate 'simple-vector shown (entries "b" count))))
+                      (setf (tuatara.buffer:buffer-local buffer 'tuatara.defaults::list-entries) shown
+                            (tuatara.buffer:buffer-local buffer 'tuatara.defaults::list-first-line) 0)
+                      (lambda () (tuatara.defaults::rimu-line-after buffer count before 0 nil)))))
+             (is = 999 (funcall (work 1000)))
+             (multiple-value-bind (in-step-p seconds) (time-in-step-p #'work 2000)
+               (true in-step-p "~a" seconds)))
+        (tuatara.buffer:kill-buffer buffer)))))
+
+(define-test (rimu-operations recorded-keys-say-that-the-list-changed)
+  ;; another program puts a file in the place of the one deleted: the play stops, and says where the cursor is
+  (with-lettered-files (dir)
+    (let ((playing nil))
+      (sb-int:encapsulate 'tuatara.defaults::rimu-operate 'come
+                          (lambda (inner &rest arguments)
+                            (when playing (put-file (merge-pathnames "ba" dir) "new"))
+                            (apply inner arguments)))
+      (unwind-protect
+           (let ((said (session-message
+                        (nth-value 1 (ops-session dir (append (list "g f b RET" (lambda () (setf playing t)))
+                                                              (keys-played "D y D y"))
+                                                  :width 200)))))
+             (is equal '("a" "ba" "c" "d" "e" "f") (rimu-names-in dir) "~a" said)
+             (true (search "The cursor is on ba, not on c: the list changed meanwhile" said) "~a" said))
+        (sb-int:unencapsulate 'tuatara.defaults::rimu-operate 'come)))))
+
+(define-test (rimu-operations recorded-keys-wait-for-no-other-list)
+  ;; the list of another directory, slow to be read, holds no play up; another list of the same directory does
+  (with-lettered-files (dir)
+    (let ((free nil) (aside (namestring (merge-pathnames "aside/" dir))) (began nil))
+      (sb-int:encapsulate 'tuatara.defaults::rimu-read 'held
+                          (lambda (inner directory &rest arguments)
+                            (when (and began (equal (tuatara.io:native directory) aside))
+                              (loop repeat 1000 until free do (sleep 0.01)))
+                            (apply inner directory arguments)))
+      (unwind-protect
+           (let ((start nil) (took nil))
+             (ops-session dir (append (list (format nil "g p ~a C-j" (rimu-typed aside))
+                                            (format nil "C-u M-x r i m u RET C-a C-k ~a C-j g f b RET"
+                                                    (rimu-typed (namestring dir)))
+                                            (lambda ()
+                                              (setf began t start (get-internal-real-time))
+                                              (let ((other (tuatara.defaults::rimu-make-list aside :name "*other*")))
+                                                (tuatara.defaults::rimu-update other :reread t :wait nil))))
+                                      (keys-played "D y D y")
+                                      (list (lambda ()
+                                              (setf took (tuatara.runtime:seconds-since start) free t))))
+                          :width 200)
+             (is equal '("a" "d" "e" "f") (rimu-names-in dir))
+             (true (< took 5) "~a" took))
+        (setf free t)
+        (sb-int:unencapsulate 'tuatara.defaults::rimu-read 'held))
+      ;; below a directory worked on, though another file beside it was too
+      (is equal '(t nil t t)
+          (let* ((here (namestring dir))
+                 (lists (mapcar (lambda (directory) (tuatara.defaults::rimu-make-list directory :name "*list*"))
+                                (list here "/usr/" aside (concatenate 'string aside "below/"))))
+                 (touched (tuatara.defaults::rimu-lists-touched
+                           (list aside (concatenate 'string aside "x") (concatenate 'string here "a")))))
+            (mapcar (lambda (list) (and (member list touched) t)) lists))))))
+
+(define-test (rimu-operations recorded-keys-stop-in-the-trash)
+  ;; what the list of the trash says of finding nothing to do stops the play before the next key
+  (loop for (keys words) in '(("X" "The trash is empty") ("D" "No thing on this line")
+                             ("x" "No things marked for deletion")
+                              ("RET" "No thing on this line"))
+        do (with-lettered-files (dir)
+             (let ((said (session-message
+                          (nth-value 1 (ops-session dir (append (list "g t" (work-taken-in))
+                                                                (keys-played (list keys 5)))
+                                                    :width 200)))))
+               (true (search "topped" said) "~a: ~a" keys said)
+               (true (search words said) "~a: ~a" keys said)))))
+
+(define-test (rimu-operations recorded-keys-wait-for-gpg-in-rimu)
+  ;; : s in a play is waited for, and the list then shows what it made: j goes to the signature, and D deletes that, as
+  ;; when the keys were recorded, never the file that was below; work of gpg that fails stops the play
+  (if (null (tuatara.defaults::gpg-path))
+      (skip "gpg is not installed here" (true nil))
+      (progn
+        (gpg-test-key)
+        (with-lettered-files (dir)
+          ;; the test key has no passphrase: gpg-agent has nothing to ask
+          (let* ((tuatara-user:*gpg-passphrase-from* :agent)
+                 (editor (nth-value 1 (ops-session dir (append (list "g f b RET") (keys-played ": s RET j D y")
+                                                              (list (work-taken-in)))
+                                                  :width 200))))
+            (is equal '("a" "b" "c" "d" "e" "f") (rimu-names-in dir) "~a" (session-message editor))
+            (false (search "topped" (session-message editor)) "~a" (session-message editor))
+            (true (probe-file (merge-pathnames "data/Trash/files/b.sig"
+                                               (uiop:pathname-parent-directory-pathname dir))))))
+        (with-lettered-files (dir)
+          (let ((said (session-message
+                       (nth-value 1 (ops-session dir (append (list "g f b RET") (keys-played ": d RET y e s RET D y")
+                                                             (list (work-taken-in)))
+                                                 :width 200)))))
+            (true (search "topped" said) "~a" said)
+            (is equal '("a" "b" "c" "d" "e" "f") (rimu-names-in dir)))))))

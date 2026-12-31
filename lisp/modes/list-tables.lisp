@@ -513,16 +513,30 @@ nothing changed, when the line does not hold the row as it was drawn."
 (defun keep-list-table (list titles texts first)
   "Keep the columns of LIST, as it was drawn, for a filter to try a pattern on
 one (LIST-TABLE-COLUMNS, LIST-TABLE-CELL): TITLES, a vector of their titles;
-TEXTS, a table from each entry to a vector of the texts of its cells; FIRST,
-the first row's, shown as an example. TITLES NIL: the list has no columns."
-  (setf (tuatara.buffer:buffer-local list 'list-table) (and titles (list titles texts first))))
+TEXTS, a table from each entry to a vector of the texts of its cells, or a
+function of an entry giving that vector, NIL for an entry with none. It is called
+when a cell of that entry is first asked for, maybe on a job's thread, and what
+it gave is kept, NIL too; two filters asking at once may both call it, and one it
+failed for is asked about again. FIRST, the first row's, is shown as an example.
+TITLES NIL: the list has no columns."
+  (setf (tuatara.buffer:buffer-local list 'list-table)
+        (and titles
+             (if (functionp texts)
+                 ;; two filters worked out in the background may ask at once
+                 (list titles (make-hash-table :test 'eq :synchronized t) first texts)
+                 (list titles texts first)))))
 
 (defun list-table-cell (list entry column)
   "The text of COLUMN (from 0) of ENTRY's row in LIST, a table made by
 RENDER-TABLE-LIST, as it was last drawn; NIL when it has none."
-  (let* ((table (tuatara.buffer:buffer-local list 'list-table))
-         (cells (and table (gethash (entry-member-or-self entry) (second table)))))
-    (and cells (< column (length cells)) (svref cells column))))
+  (destructuring-bind (&optional titles texts first make) (tuatara.buffer:buffer-local list 'list-table)
+    (declare (ignore first))
+    (when titles
+      (let ((item (entry-member-or-self entry)))
+        (multiple-value-bind (cells kept) (gethash item texts)
+          (unless (or kept (null make))
+            (setf cells (funcall make item) (gethash item texts) cells))
+          (and cells (< column (length cells)) (svref cells column)))))))
 
 (defun list-table-columns (list)
   "The columns of LIST, a table made by RENDER-TABLE-LIST, a pattern may be

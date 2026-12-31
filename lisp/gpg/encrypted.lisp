@@ -549,13 +549,7 @@ Refused, saying why, when a gpg.conf has a line that could cost you a file (REFU
          (environment (gpg-environment asker))
          (most (gpg-most-output (if input-path (tuatara.io:path-size input-path) (length input))))
          (process nil) (statuses '()) (said '()) (output nil) (too-much nil) (timed-out nil)
-         (unread nil) (whole nil)
-         (timer (and seconds
-                     (sb-ext:make-timer (lambda ()
-                                          (when (and process (sb-ext:process-alive-p process))
-                                            (setf timed-out t)
-                                            (ignoring-errors-reported ("ending gpg") (sb-ext:process-kill process 9))))
-                                        :name "tuatara gpg deadline" :thread t))))
+         (unread nil) (whole nil) (ending nil))
     (refuse-gpg-options program environment)
     (flet ((feeding (name fd octets path close &optional sum)
              (gpg-feeding-thread name process fd octets path sum close (lambda (e) (setf unread e)))))
@@ -568,7 +562,13 @@ Refused, saying why, when a gpg.conf has a line that could cost you a file (REFU
                                                                 :passphrase (first pipe) :second (first second))
                (lambda (started)
                  (setf process started)
-                 (when timer (sb-ext:schedule-timer timer seconds))
+                 (when seconds
+                   (setf ending (tuatara.runtime:call-later
+                                 seconds (lambda ()
+                                           (when (sb-ext:process-alive-p process)
+                                             (setf timed-out t)
+                                             (sb-ext:process-kill process 9)))
+                                 :name "ending gpg")))
                  (sb-posix:close (shiftf (second status) nil))
                  (when pipe (sb-posix:close (shiftf (first pipe) nil)))
                  (let ((second-writer (when second
@@ -612,7 +612,7 @@ Refused, saying why, when a gpg.conf has a line that could cost you a file (REFU
                :preserve-fds (append (list (second status)) (and pipe (list (first pipe)))
                                      (and second (list (first second))))
                :environment environment)))
-        (when timer (sb-ext:unschedule-timer timer))))
+        (tuatara.runtime:cancel-call ending)))
     (when timed-out (refuse "gpg gave no answer within ~d second~:p: stopped" seconds))
     (when unread
       (when (vectorp output) (fill output 0))
@@ -1148,7 +1148,8 @@ again once nothing else keeps them away."
 programs (TUATARA.IO:BUFFER-PLAINTEXT-P, which names what heeds it); no core
 dump of the editor while it is open. A save writes it encrypted, or asks
 first where it would write it as it is (TUATARA.IO:HOST-SAVE-TRANSFORM)."
-  (setf (tuatara.io:buffer-plaintext-p buffer) t)
+  (setf (tuatara.io:buffer-plaintext-p buffer) t
+        (tuatara.buffer:buffer-local buffer 'kept-for-save) nil)
   (sb-thread:with-recursive-lock (**dumpable-lock**)
     (pushnew buffer *encrypted-buffers*)
     (set-dumpable nil)))
@@ -1156,8 +1157,53 @@ first where it would write it as it is (TUATARA.IO:HOST-SAVE-TRANSFORM)."
 (defun note-encrypted (buffer encryption)
   "Mark BUFFER as holding an encrypted file's text, ENCRYPTION a plist of
 :KEYS and :SYMMETRIC, kept from the disk (KEEP-FROM-DISK)."
-  (setf (tuatara.buffer:buffer-local buffer :encrypted) encryption)
+  (setf (tuatara.buffer:buffer-local buffer :encrypted) encryption
+        (tuatara.buffer:buffer-local buffer 'encrypting-to) nil)
   (keep-from-disk buffer))
+
+(defun chosen-encryption (buffer file)
+  "What was chosen for the save of BUFFER to FILE, a native name, being made, and holds for
+no other (*SAVE-ENCRYPTION*): a plist of :KEYS and :SYMMETRIC, or NIL."
+  (third (find-if (lambda (save) (and (eq buffer (first save)) (equal file (second save)))) *save-encryption*)))
+
+(defun save-encryption (buffer file)
+  "What the save of BUFFER to FILE, a native name, being made is encrypted to, when it is:
+what was chosen for it (CHOSEN-ENCRYPTION), else BUFFER's own."
+  (or (chosen-encryption buffer file) (tuatara.buffer:buffer-local buffer :encrypted)))
+
+(defun keep-for-save (buffer)
+  "Keep BUFFER's text from the disk (KEEP-FROM-DISK), as a save encrypts it, until that has
+ended (END-ENCRYPTION-TO-COME)."
+  (unless (tuatara.io:buffer-plaintext-p buffer)
+    (keep-from-disk buffer)
+    (setf (tuatara.buffer:buffer-local buffer 'kept-for-save) t)))
+
+(defun encryption-to-come-p (buffer)
+  "True when a save that encrypts BUFFER runs or is not taken in yet, or one whose encryption
+is chosen is still to be made."
+  (flet ((of-buffer-p (saves) (find buffer saves :key #'first))
+         (encrypts-p (job)
+           (or (encrypted-buffer-p buffer) (gpg-name-p (tuatara.io:native (tuatara.io:save-job-path job))))))
+    (let ((save (save-not-taken-in buffer)))
+      (or (and save (encrypts-p save))
+          (some #'waiting-save-encryption (saves-put-off buffer))
+          (of-buffer-p *save-encryption*)
+          (some (lambda (joint) (of-buffer-p (joint-save-encryption joint))) *joint-saves*)))))
+
+(defun end-encryption-to-come (buffer)
+  "When no save is left that encrypts BUFFER (ENCRYPTION-TO-COME-P), have it as it was before
+one was asked for: a plain one is kept from the disk no more."
+  (unless (encryption-to-come-p buffer)
+    (setf (tuatara.buffer:buffer-local buffer 'encrypting-to) nil)
+    (when (shiftf (tuatara.buffer:buffer-local buffer 'kept-for-save) nil)
+      (allow-on-disk buffer))))
+
+(defun note-saved-encrypted (buffer path)
+  "Mark BUFFER, just saved as PATH, as encrypted when that save encrypted it (NOTE-ENCRYPTED)."
+  (when (or (encrypted-buffer-p buffer) (gpg-name-p (tuatara.io:native path)))
+    (note-encrypted buffer (or (tuatara.buffer:buffer-local buffer 'encrypting-to)
+                               (tuatara.buffer:buffer-local buffer :encrypted)
+                               (list :keys '() :symmetric nil)))))
 
 (defun allow-on-disk (buffer)
   "Keep BUFFER's text from the disk and other programs no more
@@ -1374,19 +1420,23 @@ when the question asked first is answered yes; else the save is refused.
 While the buffer shows only what stands in for the decrypted text (a
 passphrase still needed, a decryption that failed), nothing is saved. The
 transform called with NIL in place of the text lets go of the passphrase
-it holds, wiped, for a save that stops before it writes."
+it holds, wiped, for a save that stops before it writes. A buffer not
+encrypted becomes so once its file is written (NOTE-SAVED-ENCRYPTED), its text
+kept from the disk meanwhile."
   (refuse-placeholder-save buffer)
   (when (and (tuatara.io:buffer-plaintext-p buffer)
+             (not (tuatara.buffer:buffer-local buffer 'kept-for-save))
              (not (encrypted-buffer-p buffer))
              (not (gpg-name-p (tuatara.io:native path)))
              (not (yes-or-no-p* (format nil "Save ~a unencrypted?" (tuatara.buffer:buffer-name buffer))
                                 :details "It holds text decrypted in place.")))
     (refuse "~a is not saved: it holds text decrypted in place" (tuatara.buffer:buffer-name buffer)))
   (when (or (encrypted-buffer-p buffer) (gpg-name-p (tuatara.io:native path)))
-    (let ((encryption (tuatara.buffer:buffer-local buffer :encrypted)))
+    (let ((encryption (save-encryption buffer (tuatara.io:native path))))
       (unless (encryption-chosen-p encryption)
         (refuse "~a is not saved: nothing chosen to encrypt it to" (tuatara.buffer:buffer-name buffer)))
-      (note-encrypted buffer encryption)
+      (keep-for-save buffer)
+      (setf (tuatara.buffer:buffer-local buffer 'encrypting-to) encryption)
       (let* ((name (tuatara.buffer:buffer-name buffer))
              (passphrase (gpg-passphrase-for name :encrypting encryption))
              ;; settled here, not on the save's thread, where another client's frame may be the current one
@@ -1656,37 +1706,52 @@ keys listed, or the question waiting to be asked."
   (let ((job (tuatara.buffer:buffer-local buffer 'encryption-asking)))
     (and job (or (tuatara.runtime:job-running-p job) (eq (tuatara.runtime:job-status job) :done)))))
 
-(defun choose-encryption (what encryption then &key (none "Nothing chosen: nothing done") buffer details
-                                                     (given-up (constantly nil)))
+(defun choose-encryption (what encryption then &key (none "Nothing chosen: nothing done") buffer details)
   "Ask how WHAT is encrypted (READ-ENCRYPTION), those of ENCRYPTION offered,
 once gpg has listed the keys in the background, and call THEN with the
 encryption chosen, \\`C-g' in what that asks said to leave WHAT not encrypted;
-with nothing chosen, say NONE and call GIVEN-UP, of no
-arguments, as when the keys cannot be listed or \\`C-g' ends the question. For
+with nothing chosen, as when \\`C-g' ends the question, say NONE. For
 BUFFER, whose text it is, when given, keys none of which is yours are asked
 about again (READ-BUFFER-ENCRYPTION), and it is asked once at a time
 \(CHOOSING-ENCRYPTION-P), said so when asked again meanwhile, and nothing is
-asked or done once BUFFER is killed. DETAILS, when given, are shown beside the
-question."
+asked or done once BUFFER is killed. The saves of BUFFER put off until then
+\(PUT-OFF-SAVE) are made after THEN. Those that wait for keys are given up, which
+is said, with nothing chosen, or when the keys cannot be listed. DETAILS, when
+given, are shown beside the question."
   (if (and buffer (choosing-encryption-p buffer))
       (message "Already asking how to encrypt ~a" what)
       (let ((job (gpg-in-background "listing keys" (lambda (cancel) (gpg-keys :cancel cancel))
                                     (lambda (keys)
                                       (when buffer
                                         (setf (tuatara.buffer:buffer-local buffer 'encryption-asking) nil))
-                                      (when (or (null buffer) (live-buffer-p buffer))
-                                        (let ((chosen nil))
-                                          (unwind-protect
-                                               ;; C-g chooses nothing: what that leaves unsaved is said, not Quit
-                                               (setf chosen (handler-case
-                                                                (if buffer
-                                                                    (read-buffer-encryption buffer keys encryption)
-                                                                    (read-encryption what keys encryption details))
-                                                              (quit () nil)))
-                                            (unless chosen (message "~a" none) (funcall given-up)))
-                                          (when chosen
-                                            (undone-said ("Not encrypted: ~a" what) (funcall then chosen))))))
-                                    :after (lambda (done) (unless done (funcall given-up)))
+                                      (if (or (null buffer) (live-buffer-p buffer))
+                                          (let ((chosen nil))
+                                            (unwind-protect
+                                                 ;; C-g chooses nothing: what that leaves unsaved is said, not Quit
+                                                 (setf chosen (handler-case
+                                                                  (if buffer
+                                                                      (read-buffer-encryption buffer keys encryption)
+                                                                      (read-encryption what keys encryption details))
+                                                                (quit () nil)))
+                                              (unless (or chosen
+                                                          (and buffer
+                                                               (give-up-saves-without-keys
+                                                                buffer "nothing chosen to encrypt ~:[it~;them~] to")))
+                                                (message "~a" none)))
+                                            (when chosen
+                                              (unwind-protect
+                                                   (undone-said ("Not encrypted: ~a" what) (funcall then chosen))
+                                                (when buffer (make-waiting-saves buffer)))))
+                                          ;; they are said to be given up, when killing it did not
+                                          (make-waiting-saves buffer)))
+                                    :after (lambda (done)
+                                             (when (and buffer (not done))
+                                               (give-up-saves-without-keys
+                                                buffer "the keys to encrypt ~:[it~;them~] to were not listed~@[ (~a)~]"
+                                                (let ((job (shiftf
+                                                            (tuatara.buffer:buffer-local buffer 'encryption-asking)
+                                                            nil)))
+                                                  (and job (tuatara.runtime:job-ending-words job))))))
                                     :asker :agent :quiet t :buffer (or buffer (current-buffer)))))
         (when (and buffer (tuatara.runtime:job-p job))
           (setf (tuatara.buffer:buffer-local buffer 'encryption-asking) job)))))
@@ -1695,22 +1760,50 @@ question."
   "True when ENCRYPTION, a plist of :KEYS and :SYMMETRIC, names keys or a passphrase."
   (or (getf encryption :keys) (getf encryption :symmetric)))
 
+(defun encryption-lacking-p (buffer file chosen)
+  "True when a save of BUFFER to FILE, a native name or NIL for none, encrypts it (an
+encrypted buffer, or a name ending in .gpg) and there is nothing to encrypt it to: neither
+CHOSEN, what was chosen for that save, nor BUFFER's own."
+  (and (or (encrypted-buffer-p buffer) (and file (gpg-name-p file)))
+       (not (encryption-chosen-p (or chosen (tuatara.buffer:buffer-local buffer :encrypted))))))
+
+(defun saves-lacking-encryption (buffer)
+  "Those saves of BUFFER put off, each a WAITING-SAVE, with nothing to encrypt them to
+\(ENCRYPTION-LACKING-P)."
+  (remove-if-not (lambda (save)
+                   (encryption-lacking-p buffer (waiting-save-file save) (waiting-save-encryption save)))
+                 (saves-put-off buffer)))
+
+(defun give-up-saves-without-keys (buffer why &rest arguments)
+  "Give up the saves of BUFFER put off with nothing to encrypt them to (SAVES-LACKING-ENCRYPTION),
+not one that waits for something else, and say so with the words of WHY, a format control
+given whether they are several and then ARGUMENTS. Returns their files, in words."
+  (let ((lacking (saves-lacking-encryption buffer)))
+    (give-up-waiting-saves buffer :which (lambda (save) (member save lacking))
+                                  :reason (lambda (several) (apply #'format nil why several arguments)))))
+
 (defun encryption-before-save (buffer)
-  "Before BUFFER is saved encrypted (an encrypted buffer, or one saved under a
-name ending in .gpg) with nothing chosen yet to encrypt it to: ask how, once
-the keys are listed, and return :LATER, the save made again once chosen."
+  "Before BUFFER is saved encrypted with nothing chosen yet to encrypt it to
+\(ENCRYPTION-LACKING-P): ask how, once the keys are listed, and return :LATER, the
+save made again once chosen. One asked for while that is asked already, for a save
+or not, waits for the same answer, which holds for the saves that waited for it and
+no other. From then on BUFFER's text is kept from the disk (KEEP-FROM-DISK). A buffer
+not encrypted yet becomes so once its .gpg file is written: a save of its plain file
+asked for before that is still plain, and one that fails leaves it plain."
   (refuse-placeholder-save buffer)
-  (let* ((given *save-path*) (then *save-then*) (path (or given (tuatara.buffer:buffer-file buffer))))
-    (when (and (or (encrypted-buffer-p buffer) (and path (gpg-name-p (tuatara.io:native path))))
-               (not (encryption-chosen-p (tuatara.buffer:buffer-local buffer :encrypted))))
-      (choose-encryption (tuatara.buffer:buffer-name buffer) '()
-                         (lambda (encryption)
-                           (note-encrypted buffer encryption)
-                           (save-buffer-with-care buffer :path given :then then))
-                         :none (format nil "~a is not saved: nothing chosen to encrypt it to"
-                                       (tuatara.buffer:buffer-name buffer))
-                         :given-up (lambda () (save-given-up buffer))
-                         :buffer buffer)
+  (let* ((target (save-target buffer *save-path*))
+         (file (and target (tuatara.io:native target))))
+    (when (encryption-lacking-p buffer file (chosen-encryption buffer file))
+      ;; before the keys are asked for: that they cannot be may be known at once
+      (put-off-save buffer)
+      ;; none lacking: it is one with a save to the same file that waits, its keys chosen
+      (when (saves-lacking-encryption buffer)
+        (choose-encryption (tuatara.buffer:buffer-name buffer) '()
+                           (lambda (encryption)
+                             (dolist (save (saves-lacking-encryption buffer))
+                               (setf (waiting-save-encryption save) encryption)
+                               (keep-for-save buffer)))
+                           :buffer buffer))
       :later)))
 
 (define-command gpg-choose-encryption-keys ()
@@ -1756,6 +1849,8 @@ an encrypted file is handed over says nothing of the text in the debug log."
                   (:terminal "gpg-agent's pinentry, in the terminal lent it")
                   (:minibuffer "the minibuffer (gpg's loopback: the passphrase passes through the editor)")))
         (format nil "Encrypted files (.gpg) by none: ~a" (outside-program-install-words :gpg)))))
+
+(set-self-check-words :encrypted 'encrypted-self-check-words)
 
 (defun encrypted-new-file (buffer)
   "Find-file function: a new file whose name ends in .gpg is encrypted from the

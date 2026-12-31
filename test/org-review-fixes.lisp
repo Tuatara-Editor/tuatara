@@ -697,6 +697,122 @@ them. ANSWER may be a list, an answer to each question in turn, :QUIT for C-g; R
             (is = 0 followed)
             (false tuatara.defaults::*joint-saves*)))))))
 
+;; Regression: the save put off was dropped, and no one waiting for it was told.
+(define-modal-test (org refiled-source-put-off-is-made-or-given-up)
+  ;; asked for twice while the target is saved: made once the entry is seen on disk, what follows each done; made too
+  ;; when the refiling is undone meanwhile; given up when the entry is not found
+  (dolist (what '(:seen :undone :not-found))
+    (let ((followed '()) (given-up '()) (put-off :not-looked) (asked '()))
+      (flet ((saves (refile buffer save)
+               (declare (ignore refile save))
+               (let ((source (funcall buffer "source.org")))
+                 (dolist (word '(:first :second))
+                   (let ((word word))
+                     (tuatara.defaults::save-buffer-with-care source :then (lambda (b)
+                                                                             (declare (ignore b))
+                                                                             (push word followed)))))
+                 (true (tuatara.defaults::save-put-off-p source) "~a" what)
+                 (when (eq what :undone) (tuatara.buffer:buffer-undo source))))
+             (look (refile buffer save)
+               (declare (ignore refile save))
+               (setf put-off (tuatara.defaults::save-put-off-p (funcall buffer "source.org"))))
+             (entry-seen (&rest arguments) (declare (ignore arguments)) (values (not (eq what :not-found)) 0)))
+        (let ((tuatara.defaults::*save-given-up-functions*
+                (cons (lambda (buffer) (push (tuatara.buffer:buffer-name buffer) given-up))
+                      tuatara.defaults::*save-given-up-functions*)))
+          (with-answers (asked t)
+            (with-functions-replaced ((tuatara.defaults::org-entry-on-disk-p #'entry-seen))
+              (with-renames ((lambda (rename target) (declare (ignore target)) (sleep 1/2) (funcall rename)))
+                (refiled-files (list #'target-changed #'saves #'look)))))))
+      (is eq nil put-off "~a" what)
+      (is equal (if (eq what :not-found) '() '(:first :second)) (reverse followed) "~a" what)
+      (is equal (if (eq what :not-found) '("source.org") '()) given-up "~a" what))))
+
+;; Regression: a save waiting for a refiled entry was made of whatever file the buffer visited by then, and counted as
+;; one of the file asked for; of a buffer killed it was dropped without a word.
+(define-modal-test (org refiled-source-put-off-is-of-the-file-asked-for)
+  (loop for (what words) in '((:saved-as "source.org is not saved: its buffer was saved as other.org before it")
+                              (:killed "source.org is not saved: its buffer was killed first"))
+        do (let ((followed '()))
+             (destructuring-bind (source target modified asked said held)
+                 (refiled-round-saved
+                  (lambda (buffer save)
+                    (declare (ignore save))
+                    (let ((source (funcall buffer "source.org")))
+                      (tuatara.defaults::save-buffer-with-care source :then (lambda (b)
+                                                                              (declare (ignore b))
+                                                                              (push :own followed)))
+                      (true (tuatara.defaults::save-put-off-p source) "~a" what)
+                      (if (eq what :killed)
+                          (tuatara.buffer:kill-buffer source)
+                          (true (tuatara.defaults::save-buffer-with-care
+                                 source :path (concatenate 'string (directory-namestring
+                                                                    (tuatara.buffer:buffer-file source))
+                                                           "other.org"))))))
+                  :refile #'target-changed
+                  :round (lambda (rename target)
+                           (when (search "target.org" target) (sleep 1))
+                           (funcall rename)))
+               (declare (ignore modified asked held))
+               (true (search "* One" source) "~a: ~a" what source)
+               (true (search "** One" target) "~a: ~a" what target)
+               (is equal '() followed "~a" what)
+               (is = 1 (said-count words said) "~a: ~a" what said)
+               (let ((other (tuatara.buffer:find-buffer "other.org")))
+                 (when other (tuatara.buffer:kill-buffer other)))))))
+
+;; Regression: a save of the source tried again while the target's own waited asked the same question again.
+(define-modal-test (org refiled-target-asked-about-once-for-one-save)
+  (let* ((held t)
+         (tuatara.defaults::*before-save-functions*
+           (append tuatara.defaults::*before-save-functions*
+                   (list (lambda (buffer)
+                           (when (and held (string= "target.org" (tuatara.buffer:buffer-name buffer)))
+                             (tuatara.defaults::put-off-save buffer)
+                             :later))))))
+    (destructuring-bind (source target modified asked said held-both)
+        (refiled-round-saved (lambda (buffer save)
+                               (funcall save "source.org")
+                               ;; as when what lays the source out is done
+                               (tuatara.defaults::make-waiting-saves (funcall buffer "source.org"))
+                               (true (tuatara.defaults::save-put-off-p (funcall buffer "source.org")))
+                               (setf held nil)
+                               (tuatara.defaults::make-waiting-saves (funcall buffer "target.org")))
+                             :refile #'target-changed)
+      (declare (ignore held-both))
+      (is = 1 (length asked) "~a" asked)
+      (false (search "* One" source) "~a ~a" source said)
+      (true (search "** One" target) "~a" target)
+      (is equal '() modified "~a" said))))
+
+(define-modal-test (org refiled-source-put-off-is-made-as-the-editor-ends)
+  ;; asked for before that, it is saved once the entry is seen on disk, nothing asked: the target being written, or its
+  ;; own save waiting to be laid out
+  (dolist (target-put-off '(nil t))
+    (let ((tuatara.defaults::*before-save-functions*
+            (append tuatara.defaults::*before-save-functions*
+                    (list (lambda (buffer)
+                            (when (and target-put-off (null tuatara.defaults::*ending-under-way*)
+                                       (string= "target.org" (tuatara.buffer:buffer-name buffer)))
+                              (tuatara.defaults::put-off-save buffer)
+                              :later))))))
+      (destructuring-bind (source target modified asked said held)
+          (refiled-round-saved
+           (lambda (buffer save)
+             (funcall save "source.org")
+             (true (tuatara.defaults::save-put-off-p (funcall buffer "source.org")))
+             (with-functions-replaced ((tuatara.defaults::wait-for-copies-deleted (constantly nil)))
+               (said-at-the-end (lambda () (tuatara.defaults::end-saves-unasked 20)))))
+           :refile #'target-changed
+           :round (lambda (rename target)
+                    (when (search "target.org" target) (sleep 1))
+                    (funcall rename)))
+        (declare (ignore held))
+        (is = 1 (length asked) "~a: ~a" target-put-off asked)
+        (false (search "* One" source) "~a: ~a ~a" target-put-off source said)
+        (true (search "** One" target) "~a: ~a" target-put-off target)
+        (is equal '() modified "~a: ~a" target-put-off said)))))
+
 (define-modal-test (org refiled-target-killed-while-it-is-saved)
   ;; the target closed while its save is still being written: its file is looked at once that has ended
   (dolist (refile (list #'target-changed #'refiled-round))
@@ -994,21 +1110,21 @@ stopped; or :WAIT, a file that has to be made ready first."
   ;; a save of the target under way at the refiling: the source is written only once the second save, the
   ;; one with the entry, is on disk
   (let ((order '()))
-    (sb-int:encapsulate 'tuatara.defaults::org-save-soon 'noted
-                        (lambda (f buffer)
+    (sb-int:encapsulate 'tuatara.defaults::save-buffer-with-care 'noted
+                        (lambda (f buffer &rest options)
                           (when (string= "source.org" (tuatara.buffer:buffer-name buffer))
                             (push (search "** One" (alexandria:read-file-into-string
                                                     (tuatara.buffer:buffer-file
                                                      (tuatara.buffer:find-buffer "target.org"))))
                                   order))
-                          (funcall f buffer)))
+                          (apply f buffer options)))
     (unwind-protect
          (let ((tuatara.defaults::*save-wait* 0))
            (refiled-files (list (lambda (refile buffer save)
                                   (tuatara.buffer:buffer-insert (funcall buffer "target.org") 0 (format nil "# mine~%"))
                                   (funcall save "target.org")
                                   (funcall refile "One")))))
-      (sb-int:unencapsulate 'tuatara.defaults::org-save-soon 'noted))
+      (sb-int:unencapsulate 'tuatara.defaults::save-buffer-with-care 'noted))
     (is = 1 (length order))
     (true (every #'identity order))))
 

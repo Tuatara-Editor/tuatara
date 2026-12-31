@@ -351,8 +351,9 @@ next day."
     define-cache-kind find-cache-entry make-cache-entry note-cache-entry remote-copy-origin
     forget-kept-files
     local-copies-later
-    ;; whether a file came from outside and is not trusted
-    untrusted-path-p read-here-p
+    ;; whether a file came from outside and is not trusted, copies of such files, and whether a path names one on
+    ;; another machine
+    untrusted-path-p read-here-p copy-files-untrusted remote-name-p
     ;; the file a buffer shows, a file written whole in place of another, and files kept in memory
     shown-file tuatara.io:replace-file tuatara.io:memory-file tuatara.io:call-with-memory-file
     ;; pictures turned into pixels in the sandbox, and their pixels read

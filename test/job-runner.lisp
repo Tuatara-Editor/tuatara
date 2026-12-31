@@ -499,7 +499,7 @@ when given, with the job. Returns the frontend, the editor and the job."
 
 (define-test (job-runner jobs-listed-by-their-buffer)
   ;; in *Jobs*, a job of a buffer killed and one of a new buffer of the same name have sections of their own;
-  ;; RET on a job of no buffer says so
+  ;; RET on a job of no buffer is refused
   (let* ((old (tuatara.buffer:make-buffer "*job-runner sections*"))
          (new (progn (tuatara.buffer:kill-buffer old) (tuatara.buffer:make-buffer "*job-runner sections*")))
          (jobs (list (make-runner-test-job) (make-runner-test-job) (make-runner-test-job))))
@@ -513,10 +513,9 @@ when given, with the job. Returns the frontend, the editor and the job."
            (let ((list (tuatara.defaults::buffer-in-mode "*Jobs*" 'tuatara.defaults::jobs-mode)))
              (unwind-protect
                   (is string= "This job has no buffer"
-                      (tuatara.command:editor-message
-                       (nth-value 1 (run-keys (list (lambda ()
-                                                      (let ((mode (tuatara.modes:buffer-major-mode list)))
-                                                        (tuatara.defaults::visit-entry mode list (third jobs) nil))))))))
+                      (handler-case (tuatara.defaults::visit-entry (tuatara.modes:buffer-major-mode list) list
+                                                                   (third jobs) nil)
+                        (tuatara.runtime:refusal (refusal) (princ-to-string refusal))))
                (tuatara.buffer:kill-buffer list))))
       (tuatara.buffer:kill-buffer new))))
 

@@ -775,7 +775,9 @@ end; what was said last."
            (unwind-protect
                 (with-fresh-state
                   (let ((copy (typed-command "server-copy-keys")))
-                    (true (search "No server is trusted" (keys-session copy)))
+                    (is string= (tuatara.command:substitute-command-keys
+                                 "No server is trusted: \\[server-trust] trusts one")
+                        (keys-session copy))
                     (trust-server "kea.example")
                     (trust-server "tui.example")
                     (is equal "No key on this line" (keys-session "M-<" copy))

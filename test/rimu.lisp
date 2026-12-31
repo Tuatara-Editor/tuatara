@@ -899,16 +899,94 @@ what a play of recorded keys waits for."
         (rimu-forget))
       (is eq t cancelled))))
 
+(define-modal-test (rimu quick-edit-saved-slowly)
+  ;; a quick edit ended while its save still runs: the buffer it opened goes once it is saved, but stays when the save
+  ;; fails, or when it was changed, is shown in a window or had its file visited meanwhile
+  (loop for (kind stays) in '((:saved nil) (:fails t) (:changed t) (:shown t) (:visited t))
+        do (with-test-directory (dir)
+             (put-file (merge-pathnames "a.txt" dir) "x")
+             (put-file (merge-pathnames "b.txt" dir) "y")
+             (let ((path (tuatara.io:expand-path (merge-pathnames "a.txt" dir))) (free nil) (left nil) (said nil)
+                   (tuatara.defaults::*save-wait* 0.05))
+               (flet ((visiting () (find path tuatara.buffer:*buffers* :key #'tuatara.buffer:buffer-file :test #'equal)))
+                 (sb-int:encapsulate 'tuatara.io::transformed-text 'held
+                                     (lambda (inner &rest arguments)
+                                       (loop repeat 1000 until free do (sleep 0.01))
+                                       (when (eq kind :fails) (error "no room"))
+                                       (apply inner arguments)))
+                 (unwind-protect
+                      (rimu-session
+                       dir (list "g f a . t x t RET o i X C-g C-c C-c y"
+                                 (lambda ()
+                                   (setf left (visiting)
+                                         said (session-message tuatara.command:*editor*)))
+                                 (ecase kind
+                                   ((:saved :fails) "j")
+                                   (:changed (lambda () (tuatara.buffer:buffer-insert left 0 "more")))
+                                   (:shown (lambda () (tuatara.command:show-buffer left)))
+                                   (:visited (lambda () (tuatara.defaults::visit-path path :show #'identity))))
+                                 (lambda () (setf free t))
+                                 (session-awaited
+                                  (lambda (f)
+                                    (declare (ignore f))
+                                    (let ((job (and (tuatara.defaults::live-buffer-p left) (tuatara.io:save-of left))))
+                                      (not (and job (eq :running (tuatara.io:save-job-status job))))))
+                                  :then (list :tick :tick "C-l")))
+                       :preview t :width 200)
+                   (setf free t)
+                   (sb-int:unencapsulate 'tuatara.io::transformed-text 'held))
+                 (true left "~(~a~)" kind)
+                 (false (search "not saved" said) "~(~a~): ~a" kind said)
+                 (is eq stays (and (visiting) t) "~(~a~)" kind)
+                 (is string= (if (eq kind :fails) "x" "Xx") (uiop:read-file-string path) "~(~a~)" kind))))))
+
+(define-modal-test (rimu quick-edit-save-put-off)
+  ;; a quick edit ended while its save waits, as for formatting: nothing is said to be left unsaved, and the buffer it
+  ;; opened goes once the save is made
+  (with-test-directory (dir)
+    (put-file (merge-pathnames "a.txt" dir) "x")
+    (put-file (merge-pathnames "b.txt" dir) "y")
+    (let* ((left nil) (said nil) (put-off nil)
+           (tuatara.defaults::*before-save-functions*
+             (list (lambda (buffer)
+                     (unless put-off
+                       (setf put-off t)
+                       (tuatara.defaults::put-off-save buffer)
+                       :later))))
+           (path (tuatara.io:expand-path (merge-pathnames "a.txt" dir))))
+      (flet ((visiting () (find path tuatara.buffer:*buffers* :key #'tuatara.buffer:buffer-file :test #'equal)))
+        (rimu-session
+         dir (list "g f a . t x t RET o i X C-g C-c C-c y"
+                   (lambda ()
+                     (setf left (visiting)
+                           said (session-message tuatara.command:*editor*))
+                     (when left
+                       (tuatara.defaults::make-waiting-saves left)))
+                   (session-awaited (lambda (f)
+                                      (declare (ignore f))
+                                      (not (and (visiting) (tuatara.io:saving-p (visiting)))))
+                                    :then (list :tick :tick "C-l"))
+                   "j")
+         :preview t :width 200)
+        (true put-off)
+        (false (search "not saved" said) "~a" said)
+        (false (visiting))
+        (is string= "Xx" (uiop:read-file-string path))))))
+
 (define-modal-test (rimu quick-edit)
   (with-rimu-tree (dir)
-    (let* ((path (tuatara.io:expand-path (merge-pathnames "text.txt" dir)))
+    ;; a save that goes on in the background has the buffer stay: each is waited for, however busy the machine
+    (let* ((tuatara.defaults::*save-wait* 30)
+           (path (tuatara.io:expand-path (merge-pathnames "text.txt" dir)))
            (name (rimu-list-name dir)))
       (flet ((visiting () (find path tuatara.buffer:*buffers* :key #'tuatara.buffer:buffer-file :test #'equal))
              (previews ()
                (remove-if-not (lambda (b) (search "(preview" (tuatara.buffer:buffer-name b))) tuatara.buffer:*buffers*))
              (windows (editor) (length (tuatara.command:editor-windows editor)))
              (file () (uiop:read-file-string path)))
-        (flet ((fresh () (let ((b (visiting))) (when b (tuatara.buffer:kill-buffer b)))))
+        (flet ((fresh () (let ((b (visiting))) (when b (tuatara.buffer:kill-buffer b))))
+               ;; the preview made again is read in the background
+               (preview-back () (session-awaited (lambda (f) (declare (ignore f)) (previews)))))
           ;; o: the preview becomes the file itself, editable, the cursor there
           (fresh)
           (multiple-value-bind (f editor) (rimu-session dir "g f t e x t . t x t RET o" :preview t :width 200)
@@ -921,7 +999,8 @@ what a play of recorded keys waits for."
             (true (tuatara.frontend.fake:fake-frame-showing f "Quick edit: q goes back to the preview")))
           ;; C-c C-c after a change asks; y saves, and the preview follows the list again
           (fresh)
-          (multiple-value-bind (f editor) (rimu-session dir "g f t e x t . t x t RET o i X C-g C-c C-c y" :preview t)
+          (multiple-value-bind (f editor)
+              (rimu-session dir (list "g f t e x t . t x t RET o i X C-g C-c C-c y" (preview-back)) :preview t)
             (is string= name (current-name editor))
             (is string= (format nil "Xhello~%") (file))
             (is eq nil (visiting))
@@ -964,7 +1043,8 @@ what a play of recorded keys waits for."
             (is eq nil (visiting)))
           ;; the cursor going back to the list goes back to the preview, asking about changes
           (fresh)
-          (multiple-value-bind (f editor) (rimu-session dir "g f t e x t . t x t RET o C-x o" :preview t)
+          (multiple-value-bind (f editor)
+              (rimu-session dir (list "g f t e x t . t x t RET o C-x o" (preview-back)) :preview t)
             (declare (ignore f))
             (is string= name (current-name editor))
             (is eq nil (visiting))
@@ -1473,10 +1553,10 @@ program writing as it goes makes them: each entry's sizes after its data."
     ;; not read by a terminal: removed when it is let go of
     (tuatara.frontend.tui::forget-shared-pictures)
     (false (probe-file (concatenate 'string "/dev/shm/" name))))
-  ;; how many cells it takes: no larger than it is, its proportions kept
+  ;; how many cells it takes, and at what scale: no larger than it is, its proportions kept
   (let ((image (tuatara.frontend:make-image 200 100 3 (make-array 60000 :element-type '(unsigned-byte 8)))))
-    (is equal '(20 5) (multiple-value-list (tuatara.frontend.tui::image-cells image 60 30 10 20)))
-    (is equal '(10 3) (multiple-value-list (tuatara.frontend.tui::image-cells image 10 30 10 20))))
+    (is equal '(20 5 1) (multiple-value-list (tuatara.frontend:image-cells image 60 30 10 20)))
+    (is equal '(10 3 1/2) (multiple-value-list (tuatara.frontend:image-cells image 10 30 10 20))))
   ;; a row of its cells: the first marked with its row and column 0
   (let ((text (tuatara.frontend.tui::image-row-text 2 3)))
     (is = 5 (length text))

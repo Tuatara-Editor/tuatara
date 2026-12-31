@@ -256,20 +256,6 @@ text, on a line of its code for a note's source blocks."
 
 ;;; Positions
 
-(defun rope-line-text (rope line &optional most)
-  "The text of the 0-based LINE of ROPE, without its line end; empty past its
-last line. With MOST, no more than its first MOST octets, cut before a
-character the limit falls in, so that a line of megabytes is never made
-whole."
-  (if (<= 0 line (tuatara.text:rope-lines rope))
-      (let* ((start (tuatara.text:line->byte rope line))
-             (end (tuatara.text:rope-line-end rope start)))
-        (tuatara.text:rope-string rope :start start
-                                       :end (if (and most (> (- end start) most))
-                                                (tuatara.text:rope-char-start rope (+ start most))
-                                                end)))
-      ""))
-
 (defun line-end-byte (rope line)
   "The byte offset where the 0-based LINE of ROPE ends, before its line end;
 its last line's end past it."

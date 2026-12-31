@@ -710,27 +710,6 @@ unchanged (UNCHANGED-BEFORE): an edit below the header reads it no more."
                                    (values (coerce names 'simple-vector) (1+ end)))))))
     (and (< index (length names)) (svref names index))))
 
-(defmethod filters-hide-lines-p ((mode csv-mode) buffer)
-  "A CSV's records, a line each under its header line."
-  (declare (ignore buffer))
-  t)
-
-(defmethod record-header-lines ((mode csv-mode) buffer)
-  "A CSV's first line, naming its columns, unless *CSV-HEADER* is NIL."
-  (declare (ignore buffer))
-  (if *csv-header* 1 0))
-
-(defmethod mode-record-fields ((mode csv-mode) buffer)
-  "A CSV's fields, apart by its separator, each value without its quotes (a
-doubled quote in it read as one); named by the header when the first line is
-one."
-  (make-record-fields
-   ;; the separator as it is when a record is tried, after csv-define-separator too
-   :each (lambda (text length field fn)
-           (multiple-value-bind (field-start field-end) (csv-field-bounds text 0 length (csv-delimiter buffer) field)
-             (when field-start
-               (multiple-value-call fn (csv-value-text text field-start field-end)))))))
-
 (defmethod mode-line-extra ((mode csv-mode) buffer)
   "What the mode line says of the column point is in (CSV-COLUMN-WORDS),
 worked out once for the text, point, separator, header setting and

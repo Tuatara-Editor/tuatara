@@ -49,7 +49,8 @@ hooks, the minibuffer core, the modal state slot.")
            #:editor-this-key #:editor-self-insert-command #:minibuffer-insert #:replace-minibuffer-text
            #:mark-minibuffer-deletion #:delete-marked-minibuffer-text #:drop-offered-text
            #:*minibuffer-question-keymap* #:editor-collecting-prefix #:universal-argument #:insert-pasted-text
-           #:editor-fallback-keymap #:*mode-line-functions* #:*mode-line-lead-functions* #:*mode-line-name-functions*
+           #:editor-fallback-keymap #:*mode-line-functions* #:*mode-line-window* #:*mode-line-lead-functions*
+           #:*mode-line-name-functions*
            #:host-startup-buffer #:*line-highlight-functions*
            #:resize #:run-command #:handle-key #:default-mode-line
            #:candidate #:make-candidate #:candidate-string #:candidate-annotation #:candidate-value #:candidate-result
@@ -71,8 +72,8 @@ hooks, the minibuffer core, the modal state slot.")
            #:*view-change-functions* #:look-at-views-again #:*key-hint-focus-functions*
            #:*job-highlight-functions*
            #:*syntax-highlight-functions* #:*text-highlight-functions* #:window-highlights-for #:window-syntax
-           #:read-key #:read-key-choice #:discard-typed-ahead #:read-event #:*tick-functions* #:*last-input-time*
-           #:seconds-idle
+           #:read-key #:read-key-choice #:discard-typed-ahead #:*typed-ahead-answers* #:read-event #:*tick-functions*
+           #:*last-input-time* #:seconds-idle
            #:*after-tick-functions*
            #:save-now-words
            #:*title-functions* #:*background-work* #:*tick-interval* #:run-tick-functions
@@ -94,7 +95,8 @@ hooks, the minibuffer core, the modal state slot.")
            #:*work-of-no-one* #:*ended-client-work-functions*
            #:keep-for-every-client #:buffer-for-every-client-p #:client-own-buffer-p
            #:*buffers-for-every-client* #:*client-end-functions* #:editor-idle-frontend #:idle-frame-p
-           #:keep-idle-frame #:client-group-words #:*client-variables* #:client-variable-p #:client-far-p
+           #:keep-idle-frame #:client-group-words #:*client-variables* #:*key-directory-variable*
+           #:editor-key-directories #:forget-gone-key-directories #:client-variable-p #:client-far-p
            #:*buffers-asked-about* #:buffer-held-by-question-p
            #:select-frame #:call-in-frame #:follow-settings #:*display-generation* #:editor-job-waker #:buffer-window
            #:buffer-windows #:editor-selections #:one-window-p #:fit-windows #:select-window #:split-window

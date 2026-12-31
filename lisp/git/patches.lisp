@@ -45,7 +45,7 @@ cover letter, or sign them off (those for applying are left out)."
   (let ((path (read-native-path prompt :kind :file)))
     (cond ((null path))
           ((eq (tuatara.io:path-kind path) :regular) (funcall then path))
-          (t (message "~a is not a file" (abbreviated-path path))))))
+          (t (refuse "~a is not a file" (abbreviated-path path))))))
 
 (define-command git-apply-patch (:cursors :once)
   "Apply a patch file asked for to the files, as git apply does; the patch
@@ -124,7 +124,8 @@ track, which is said."
                        (lambda (saved inner)
                          (message "~:[No changes to save~*~;Saved the changes as ~a~]~@[; left out, as repositories ~
                                    of their own: ~{~a~^, ~}~]"
-                                  saved (abbreviated-path path) (mapcar #'escape-controls inner))))))))
+                                  saved (abbreviated-path path) (mapcar #'escape-controls inner))
+                         (unless saved (note-command-failed))))))))
 
 (define-command git-bundle-create (:cursors :once)
   "Write the whole repository, every branch and tag, as a single bundle file

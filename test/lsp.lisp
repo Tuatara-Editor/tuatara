@@ -322,11 +322,16 @@ place, where the text as it is now has them: each (AT TEXT FACE)."
   ;; a save asked for while a save's formatting by a language server is awaited waits for it, as it does for a
   ;; formatter's, and starts no second formatting
   (with-test-buffer (buffer "*format waiting*" :text "x")
-    (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::formats-asked) 1
-          (tuatara.buffer:buffer-local buffer 'tuatara.lsp::waiting-saves) (list (list nil)))
+    (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::formats-asked) 1)
+    (tuatara.lsp::put-off-save buffer)
     (is eq :later (tuatara.lsp::format-before-save buffer))
     ;; one that asks for no more than the one waiting is that one
-    (is = 1 (length (tuatara.buffer:buffer-local buffer 'tuatara.lsp::waiting-saves)))))
+    (is = 1 (length (tuatara.buffer:buffer-local buffer 'tuatara.lsp::waiting-saves)))
+    ;; forgotten as the servers end: those waiting for it are told
+    (let* ((given-up '())
+           (tuatara.defaults::*save-given-up-functions* (list (lambda (buffer) (push buffer given-up)))))
+      (tuatara.lsp::forget-waiting-saves)
+      (is equal (list buffer) given-up))))
 
 (define-test (lsp format-refused)
   ;; an encrypted file's text is kept from other programs: never a formatter's
@@ -4011,7 +4016,7 @@ which offers CAPABILITY and never answers: the buffer and the server."
   (let ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "waits.py"))))
     (unwind-protect
          (progn
-           (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::waiting-saves) (list (list nil)))
+           (tuatara.lsp::put-off-save buffer)
            (sb-int:encapsulate 'tuatara.lsp::formatting-p 'going (lambda (function buffer)
                                                                    (declare (ignore function buffer))
                                                                    t))
@@ -4653,8 +4658,9 @@ language SHADOW when given, in a session of an editor, nothing untrusted; the bu
                     (lambda ()
                       (setf buffer (tuatara.command:current-buffer))
                       (tuatara.buffer:buffer-insert buffer 0 "tui ")
-                      (setf (tuatara.buffer:buffer-local buffer 'tuatara.lsp::waiting-saves)
-                            (list (cons nil (follow :own)) (cons other (follow :other))))
+                      (loop for (path name) in (list (list nil :own) (list other :other))
+                            do (let ((tuatara.lsp::*save-path* path) (tuatara.lsp::*save-then* (follow name)))
+                                 (tuatara.lsp::put-off-save buffer)))
                       (tuatara.lsp::make-waiting-saves buffer))
                     ;; the first is taken in, and what came of that has had its turn as a command
                     (list :until (lambda ()

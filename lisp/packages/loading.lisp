@@ -524,7 +524,7 @@ compiled apart (REFUSE-PACKAGE)."
                    (every (lambda (source)
                             (and (consp source) (stringp (car source)) (integerp (cdr source))
                                  (eql (ignoring-errors-reported ("reading the time of ~a" (car source))
-                                                                (file-write-date (native-pathname (car source))))
+                                        (file-write-date (native-pathname (car source))))
                                       (cdr source))
                                  (< (cdr source) kept-at)))
                           sources))

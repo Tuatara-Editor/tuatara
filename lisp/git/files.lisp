@@ -86,7 +86,7 @@ the blame kept selected."
   (declare (ignore list))
   (if (first row)
       (git-show-commit (git-here) (first row) :select (not other))
-      (message "Not committed yet")))
+      (refuse "Not committed yet")))
 
 (defmethod list-entry-noun ((mode git-blame-mode))
   "A blame's lines are of commits."
@@ -146,8 +146,8 @@ one); the rename is staged, and the buffers visiting the file follow it."
                                 :then (lambda (text)
                                         (declare (ignore text))
                                         (rename-path-following from there :on-disk nil))))
-              (error (e) (message "Not renamed: ~a" e))))
-          (message "Not a path within the repository: ~a" to)))))
+              (error (e) (refuse "Not renamed: ~a" e))))
+          (refuse "Not a path within the repository: ~a" to)))))
 
 (define-menu git-file-menu (:title "This file" :show git-menu-shows-p :note git-menu-note)
   "Open the menu of the file you are in (or the one on point's line of a

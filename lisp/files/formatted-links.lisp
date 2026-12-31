@@ -43,24 +43,24 @@ found in the background meanwhile (CALL-WITH-FORMATTED-FILES);
 selected, be it a regular expression or literal text with its special characters
 escaped; a regular expression that cannot be used says why in the prompt,
 waiting for it to be mended."
-  (let ((typed "") (regex t))
-    (call-with-formatted-files
-     (lambda (listed source)
-       (let ((*toggle-pattern-kind* (lambda () (setf regex (not regex))))
-             (*pattern-finish* (lambda ()
-                               (unless (pattern-problem (editor-minibuffer-text *editor*) regex)
-                                 (finish-minibuffer)))))
-         (completing-read (lambda ()
-                            (let ((text (editor-minibuffer-text *editor*)))
-                              (pattern-prompt regex words (pattern-problem text regex))))
+  (let* ((typed "")
+         (regex (nth-value
+                 1 (call-with-pattern-question
+                    words
+                    (lambda (prompt kind)
+                      (call-with-formatted-files
+                       (lambda (listed source)
+                         (completing-read
+                          (lambda () (funcall prompt (editor-minibuffer-text *editor*)))
                           (lambda (input)
                             (setf typed input)
-                            (mapcar #'third (funcall matching (pattern-regex input regex) (funcall listed))))
+                            (mapcar #'third (funcall matching (pattern-regex input (funcall kind))
+                                                     (funcall listed))))
                           :filter nil
                           :select (lambda (candidates input) (declare (ignore candidates input)) :input) :reselect t
                           :source source :keymap *pattern-answer-keymap*
                           :none (format nil "none in ~a"
-                                        (abbreviated-path (directory-name *formatted-file-directory*)))))))
+                                        (abbreviated-path (directory-name *formatted-file-directory*)))))))))))
     (keep-typed-pattern (make-pattern-entry typed regex))
     (pattern-regex typed regex)))
 

@@ -1327,7 +1327,15 @@ file of text; their native names, as two values."
                      (lines :piece piece) "~d" piece)
                  (is equal '("a?" . t) (first (second (lines :piece piece :replacement #\?))))
                  (is = 4 (length (second (lines :piece piece :longest 90))))
-                 (fail (lines :piece piece :longest 89) 'tuatara.io:file-system-error "~d" piece))
+                 (fail (lines :piece piece :longest 89) 'tuatara.io:file-system-error "~d" piece)
+                 ;; passed over, once, and read on
+                 (let* ((passed 0) (count (lambda () (incf passed))))
+                   (is equal '("" . t) (second (second (lines :piece piece :longest 89 :too-long count))))
+                   (is equal '("cut") (third (second (lines :piece piece :longest 89 :too-long #'list))) "~d" piece)
+                   (is = 1 passed "~d" piece)
+                   ;; the last line too, with no line end
+                   (is equal '(t (("" . t))) (lines :piece piece :longest 1 :too-long count) "~d" piece)
+                   (is = 4 passed "~d" piece)))
         (true (typep (car (third (second (lines :base t)))) 'simple-base-string))))))
 
 ;; a journal is read and written a piece at a time, never held whole as text: a line longer than a piece, one

@@ -34,6 +34,7 @@ chmod +x Tuatara-x86_64.AppImage        # or Tuatara-aarch64.AppImage
 
 ```sh
 sudo dnf install ./tuatara-@VERSION@-*.x86_64.rpm         # Fedora 44 and newer (aarch64.rpm on ARM)
+sudo zypper install --allow-unsigned-rpm ./tuatara-@VERSION@-*.x86_64.rpm   # openSUSE Tumbleweed, Leap 16.1
 sudo apt install ./tuatara_@VERSION@*_amd64.deb           # Ubuntu 26.04 and newer (_arm64.deb on ARM)
 sudo pacman -U tuatara-@VERSION@*-x86_64.pkg.tar.zst      # Arch, x86_64 only
 ```

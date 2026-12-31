@@ -757,9 +757,10 @@ struct S {
 (define-test (lists nothing-marked-for-deletion-in-plural)
   ;; with nothing marked for deletion the noun is put in the plural by the same rule as the questions
   (with-test-buffer (b "*nothing marked*")
-    (with-messages-said (said)
-      (tuatara.defaults::act-on-list b (lambda (list keys) (declare (ignore list keys))) "entry" :deletion t)
-      (true (search "No entries marked for deletion" (said)) "~a" (said))))
+    (is string= "No entries marked for deletion"
+        (handler-case
+            (tuatara.defaults::act-on-list b (lambda (list keys) (declare (ignore list keys))) "entry" :deletion t)
+          (tuatara.runtime:refusal (refusal) (princ-to-string refusal)))))
   (is equal '("entries" "buffers" "matches" "boxes" "days" "addresses")
       (mapcar #'tuatara.defaults::plural-noun '("entry" "buffer" "match" "box" "day" "address"))))
 

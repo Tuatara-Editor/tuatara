@@ -148,8 +148,34 @@ act on the list as it is, but played later they act in the place gone to.
 
 A play stops too at any key in a list that does nothing: ~>~ with no directory
 below, ~RET~ on a link that leads nowhere, ~R~ with a name already there, ~D~
-with nothing to delete. After ~R~, ~a~ with a new name and ~C-x C-q~ it waits
-until the list shows the new name, and goes on from there.
+with nothing to delete. So does such a key in the other lists, of buffers,
+bookmarks, jobs and the rest, and in the status of git (chapter 16), where a play
+also waits for the work of git and for the status read again after it.
+
+Work on files goes on in the background, and a play waits for it. After ~D~,
+~M~, ~C~, ~R~, ~a~, ~g w~, ~C-x C-q~ and the keys of GnuPG under ~:~ the next key
+comes once the work is done and the list shows it, however long that takes, so
+that =D y= played three times deletes the three files that you see there. ~C-g~
+stops the waiting and the play, while the work under way goes on. The play stops
+when the work fails or has something to ask you: no recorded key answers that. It
+stops too when the cursor would not be on the file it is to be on: when nothing is
+left below the last file deleted, or when a list is read again and the file under
+the cursor has gone by another program. A file that you asked to have wiped once
+encrypted, and that is not wiped, stops it as well. A play waits for the list it
+is in and for those of the directories its work touches, not for the others. Keys
+that you type yourself never wait. While you record, the echo area says that work
+has begun: the next keys act on the list as it is, so wait until it is done before
+you go on.
+
+While a play waits, the whole editor waits with it. With several windows or
+terminals on one Tuatara, what you type in another one is kept and done after the
+play, and ~C-g~ stops the waiting only in the one where the keys play.
+
+When the file under the cursor is deleted or moved away, the cursor goes to the
+next one below that is still there, or to the last one when nothing is below. A
+new file that stands where the old one stood comes first: after =report.pdf= is
+encrypted and wiped, the cursor is on =report.pdf.gpg=. So it does in every window
+that shows the list.
 
 ~h j k l~ only move in a list. The keys that move by word or select text do
 nothing here, and the echo area says so. Each line is one whole entry, so
@@ -596,7 +622,8 @@ master out of it.
 name, so you can edit it rather than type it all again. A name only: a slash is
 refused, because moving is ~M~'s job. A buffer that visits the file follows it
 to its new name, and so do the recent files, the bookmarks and other lists of
-the same directory. Renaming a directory takes all in it along.
+the same directory. In a list of files found, here or on another machine, it
+stays on its line under the new name. Renaming a directory takes all in it along.
 
 To rename many names at once, press ~C-x C-q~. The names of the directory's
 entries appear as text in a buffer of their own, one to a line. You can now
@@ -839,9 +866,9 @@ What to install for what:
 
 - tar archives: GNU tar, with gzip, bzip2, xz or zstd for the ending.
 - zip and plain 7z archives: 7-Zip, or bsdtar (=libarchive-tools= on Debian
-  and Ubuntu, =bsdtar= on Fedora, =libarchive= on Arch).
-- locked 7z archives, and rar ones: 7-Zip (=7zip= on Fedora, Debian, Ubuntu
-  and Arch).
+  and Ubuntu, =bsdtar= on Fedora and openSUSE, =libarchive= on Arch).
+- locked 7z archives, and rar ones: 7-Zip (=7zip= on Fedora, openSUSE,
+  Debian, Ubuntu and Arch).
 
 ~M-x self-check~ says which of them it found.
 

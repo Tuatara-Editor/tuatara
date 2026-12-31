@@ -795,6 +795,23 @@ values, or NIL."
   (let ((facts (remote-facts f)))
     (and (facts-cell-width facts) (values (facts-cell-width facts) (facts-cell-height facts)))))
 
+(defmethod frontend-picture-cells ((f remote-frontend))
+  "The most cells either way of a picture on the client's screen, a terminal;
+NIL when it is a window."
+  (and (not (facts-window (remote-facts f))) (length *kitty-marks*)))
+
+(defmethod frontend-picture-scale ((f remote-frontend) image columns rows)
+  "The scale the client draws IMAGE at in COLUMNS by ROWS cells, a terminal
+taken to fit it to the cells it takes."
+  (if (facts-window (remote-facts f))
+      (call-next-method)
+      (multiple-value-bind (width height) (frontend-cell-pixels f)
+        (and width (nth-value 2 (image-cells image columns rows width height))))))
+
+(defmethod frontend-pictures-written-p ((f remote-frontend))
+  "True when the client is on another machine."
+  (request-far (remote-request f)))
+
 (defmethod frontend-desktop-style ((f remote-frontend))
   "The desktop's light or dark style, and the words on how it is known, as the
 client last said them."

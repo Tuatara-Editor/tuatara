@@ -591,7 +591,7 @@ whose heading begins * About this; NIL when it has none."
   "Run shut in by OFFICE-METADATA (TUATARA:SANDBOX-CALL), never in the editor:
 what the Office or OpenDocument file, the first of INPUTS, of KIND (the :KIND
 of an entry of *OFFICE-FORMATS*), says of itself (OFFICE-ABOUT), read by its
-kind's reader. DIRECTORY is not written in."
+kind's reader. It writes nothing: DIRECTORY is NIL."
   (declare (ignore directory))
   (let ((path (first inputs))
         (office (find kind *office-formats* :key (lambda (f) (getf f :kind)))))
@@ -610,22 +610,18 @@ with SAFE or for any other, the section saying why."
          (read (getf office :read)))
     (when read
       (flet ((unread (why) (format nil "* About this file~%It could not be read: ~a~%" why)))
-        (let ((directory (new-private-directory (private-cache-directory "sandbox-copies/"))))
-          (list
-           (unwind-protect
-                (multiple-value-bind (about failure outcome)
-                    (tuatara.packages:sandbox-call 'office-about-shut-in (list fd) directory
-                                                   :arguments (list (getf office :kind))
-                                                   :label (format nil "The reader of the ~a" (getf office :words)))
-                  (cond ((eq outcome :done) (if (stringp about) about ""))
-                        ((and (eq outcome :unavailable) (not safe) (read-here-p path))
-                         (handling-errors-reported ("reading what ~a says of itself" path)
-                             (or (office-about (funcall read path
-                                                        :octets (fd-octets fd path size *office-largest-file*)))
-                                 "")
-                           (error (e) (unread e))))
-                        (t (unread failure))))
-             (delete-private-directory directory))))))))
+        (list
+         (multiple-value-bind (about failure outcome)
+             (tuatara.packages:sandbox-call 'office-about-shut-in (list fd) nil
+                                            :arguments (list (getf office :kind))
+                                            :label (format nil "The reader of the ~a" (getf office :words)))
+           (cond ((eq outcome :done) (if (stringp about) about ""))
+                 ((and (eq outcome :unavailable) (not safe) (read-here-p path))
+                  (handling-errors-reported ("reading what ~a says of itself" path)
+                      (or (office-about (funcall read path :octets (fd-octets fd path size *office-largest-file*)))
+                          "")
+                    (error (e) (unread e))))
+                 (t (unread failure)))))))))
 
 ;;; The note
 

@@ -167,12 +167,12 @@ that lays the text out, with the text as it stands (*WAITING-SAVE-FUNCTIONS*), a
 the editor ends with no one to ask: a file changed on disk is left alone, and a save
 that would ask something is not made. Then wait for every save running, and what
 follows it, as a file on its way to another machine, for SECONDS at most, and say in
-the log those cut short, those not made and those not sent (SAVED-NOT-SENT). Work
-that files as it ends how far it came is told to stop first, so that it does so
-meanwhile, and waited for after the saves, which lose no time to it (FINISH-JOBS): for
-what they left of SECONDS, or *FINISHING-SECONDS* when that is more. Nothing is held
-back meanwhile for a question that is open (ENDING-P). The auto-saved copies no longer
-needed are then gone."
+the log those cut short, those not made, among them those that still wait
+\(SAVE-PUT-OFF-P), and those not sent (SAVED-NOT-SENT). Work that files as it ends how
+far it came is told to stop first, so that it does so meanwhile, and waited for after
+the saves, which lose no time to it (FINISH-JOBS): for what they left of SECONDS, or
+*FINISHING-SECONDS* when that is more. Nothing is held back meanwhile for a question
+that is open (ENDING-P). The auto-saved copies no longer needed are then gone."
   (note-ending "waiting for the saves")
   (let ((*ending-under-way* t) (*saves-given-up* (list :buffers)) (deadline (tuatara.runtime:deadline-in seconds))
         (changed (remove-if-not #'text-only-here-p tuatara.buffer:*buffers*))
@@ -186,6 +186,8 @@ needed are then gone."
       (handler-case (return (wait-for-saving tuatara.runtime:*jobs*
                                              :seconds (max 0 (tuatara.runtime:seconds-left deadline))))
         (quit () nil)))
+    ;; what these wait for, an answer or a look at the disk, does not come any more
+    (mapc #'save-given-up (remove-if-not #'save-put-off-p tuatara.buffer:*buffers*))
     (let* ((running (saves-running-words)) (not-made (rest *saves-given-up*))
            (not-sent (saved-not-sent (set-difference changed not-made))))
       (when running

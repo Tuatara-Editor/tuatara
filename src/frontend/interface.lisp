@@ -671,17 +671,25 @@ read, waited for and woken from there."))
 
 ;;; Pictures
 
-(define-record (image (:constructor %make-image (width height channels pixels id)) (:copier nil))
+(define-record (image (:constructor %make-image (width height channels pixels id
+                                                 &optional (drawn-width width) (drawn-height height)))
+                      (:copier nil))
   "A picture to show: WIDTH by HEIGHT pixels, each CHANNELS octets (3, red,
 green and blue; 4, with alpha), row after row from the top left, in PIXELS;
 ID, a number no other picture of this session has, by which a frontend tells
-pictures apart."
+pictures apart. What lies right of DRAWN-WIDTH and below DRAWN-HEIGHT is
+nothing but transparent pixels put there to fill whole cells
+\(IMAGE-IN-WHOLE-CELLS)."
   (width 0 :type fixnum :read-only t :documentation "The picture's width in pixels.")
   (height 0 :type fixnum :read-only t :documentation "The picture's height in pixels.")
   (channels 4 :type fixnum :read-only t :documentation "The octets of each pixel of the picture: 3 (RGB) or 4 (RGBA).")
   (pixels nil :read-only t :documentation "The picture's pixels, row after row from the top left.")
   (id 0 :type fixnum :read-only t
-      :documentation "The number that tells the picture apart from every other of the session."))
+      :documentation "The number that tells the picture apart from every other of the session.")
+  (drawn-width 0 :type fixnum :read-only t
+                 :documentation "The width of the picture in pixels without those that fill its last column of cells.")
+  (drawn-height 0 :type fixnum :read-only t
+                  :documentation "The height of the picture in pixels without those that fill its last row of cells."))
 
 (defun image-fit-scale (image width height &optional (most 1))
   "The scale IMAGE is drawn at to fit in WIDTH by HEIGHT pixels, its
@@ -713,6 +721,46 @@ them, as those handing them to C do."
     (tuatara.runtime:refuse "A picture of ~a by ~a pixels came with too few octets for them: not shown" width height))
   (%make-image width height channels pixels (sb-ext:atomic-incf (car **image-count**))))
 
+(defun image-like (image pixels)
+  "A picture of the size of IMAGE, what fills its last cells the same, with
+PIXELS, octets as IMAGE has them, in place of its own."
+  (let ((made (make-image (image-width image) (image-height image) (image-channels image) pixels)))
+    (%make-image (image-width made) (image-height made) (image-channels made) pixels (image-id made)
+                 (image-drawn-width image) (image-drawn-height image))))
+
+(defun image-in-whole-cells (image cell-width cell-height)
+  "IMAGE as a picture whole cells of CELL-WIDTH by CELL-HEIGHT pixels wide and
+high, transparent pixels put right of it and below; IMAGE itself when it is so
+already. For a frontend that draws a picture in the cells it takes, no other
+size being shown pixel for pixel (FRONTEND-PICTURE-CELLS). It copies every
+pixel: not for the editor's thread."
+  (let* ((from-width (image-width image)) (from-height (image-height image))
+         (width (* cell-width (ceiling from-width cell-width)))
+         (height (* cell-height (ceiling from-height cell-height)))
+         (channels (image-channels image)))
+    (if (and (= width from-width) (= height from-height))
+        image
+        (let ((from (coerce (image-pixels image) 'tuatara.text:octets))
+              ;; all of them clear until filled in
+              (pixels (fill (tuatara.text:make-octets (* 4 width height)) 0)))
+          (declare (type tuatara.text:octets from pixels) (type (integer 3 4) channels)
+                   (type (unsigned-byte 31) width height from-width from-height) (optimize speed))
+          (dotimes (y from-height)
+            (let ((at (* y from-width channels)) (to (* 4 y width)))
+              (declare (type (unsigned-byte 60) at to))
+              (if (= channels 4)
+                  (replace pixels from :start1 to :start2 at :end2 (+ at (* 4 from-width)))
+                  (dotimes (x from-width)
+                    (setf (aref pixels to) (aref from at)
+                          (aref pixels (+ to 1)) (aref from (+ at 1))
+                          (aref pixels (+ to 2)) (aref from (+ at 2))
+                          (aref pixels (+ to 3)) 255)
+                    (incf at 3)
+                    (incf to 4)))))
+          (let ((made (make-image width height 4 pixels)))
+            (%make-image width height 4 pixels (image-id made)
+                         (image-drawn-width image) (image-drawn-height image)))))))
+
 (defgeneric frontend-images-p (frontend)
   (:documentation "True when FRONTEND can show pictures (FRONTEND-PUT-IMAGE). The
 default answers NIL: a window showing a picture then shows its buffer's text.")
@@ -727,6 +775,28 @@ best sent in the order it is stored. The default answers NIL.")
 (defgeneric frontend-cell-pixels (frontend)
   (:documentation "The width and height of one of FRONTEND's cells in pixels, as
 two values, for sizing pictures; NIL when it does not know. The default answers NIL.")
+  (:method (frontend) (declare (ignore frontend)) nil))
+
+(defgeneric frontend-picture-cells (frontend)
+  (:documentation "The most cells either way FRONTEND shows a picture in, when it
+draws pictures in the cells they take, as a terminal does: one shown at its own
+size is then to be made whole cells large (IMAGE-IN-WHOLE-CELLS). NIL when it
+draws them pixel for pixel wherever they are, as a window does, the default.")
+  (:method (frontend) (declare (ignore frontend)) nil))
+
+(defgeneric frontend-picture-scale (frontend image columns rows)
+  (:documentation "How many pixels of the screen, each way, a pixel of IMAGE takes
+when FRONTEND-PUT-IMAGE shows it with no offset in COLUMNS by ROWS cells of
+FRONTEND; NIL when it does not know. The default answers for one that draws it
+as large as fits, to the pixel.")
+  (:method (frontend image columns rows)
+    (multiple-value-bind (width height) (frontend-cell-pixels frontend)
+      (and width (image-fit-scale image (* columns width) (* rows height))))))
+
+(defgeneric frontend-pictures-written-p (frontend)
+  (:documentation "True when each picture FRONTEND shows is sent over a connection to
+another machine, so that one is best drawn no larger than what is looked at.
+The default answers NIL.")
   (:method (frontend) (declare (ignore frontend)) nil))
 
 (defgeneric frontend-put-image (frontend image row column columns rows &optional offset)
@@ -771,3 +841,14 @@ may be let go of. Only called when FRONTEND-IMAGES-P; the default does nothing."
 
 (defconstant +kitty-placeholder+ #x10EEEE
   "The code of the character of a cell of a picture, in kitty's pictures in text.")
+
+(defun image-cells (image columns rows width height &optional (most (length *kitty-marks*)))
+  "The columns and rows of cells IMAGE takes in a terminal, shown in COLUMNS by
+ROWS cells of WIDTH by HEIGHT pixels, as large as fits, its proportions kept,
+never larger than it is and never more than MOST cells either way; and, as a
+third value, the scale a terminal that fits it in those cells draws it at."
+  (let* ((w (max 1 (image-width image))) (h (max 1 (image-height image)))
+         (scale (image-fit-scale image (* columns width) (* rows height)))
+         (across (max 1 (min columns most (ceiling (* w scale) width))))
+         (down (max 1 (min rows most (ceiling (* h scale) height)))))
+    (values across down (min (/ (* across width) w) (/ (* down height) h)))))

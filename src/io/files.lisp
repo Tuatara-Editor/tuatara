@@ -697,7 +697,7 @@ however it came there (CALL-WITH-FILE)."
                          :replacement replacement))
                       :follow follow))))
 
-(defun map-file-lines (function path &key longest missing replacement base (piece (* 256 1024)))
+(defun map-file-lines (function path &key longest too-long missing replacement base (piece (* 256 1024)))
   "Call FUNCTION with each line of the file at PATH, in order: the line as a
 string, without its line end (a newline), and true when a line end follows it,
 which only the last may lack. An octet that is not UTF-8 is read as its raw
@@ -707,7 +707,9 @@ takes a quarter of the memory (OCTETS-STRING). The file is read PIECE octets at
 a time, its access time left alone where the system allows, so that a file of
 any size takes the memory of a piece and the line at hand: FUNCTION may keep
 what it needs of each line and let the rest go. With LONGEST, a line of more
-octets than that is an error before it is held whole. True once read; with
+octets than that is an error before it is held whole; or, with TOO-LONG, a
+function of no arguments, it is called for that line, which is passed over, and
+the reading goes on. True once read; with
 MISSING true, NIL and FUNCTION never called when there is no such file, else an
 error. Only what the file held when it was opened is read. Complexity: O(the
 file's size)."
@@ -722,20 +724,28 @@ file's size)."
        (lambda (fd name size)
          (setf opened t)
          (let ((piece (make-array piece :element-type '(unsigned-byte 8)))
-               (filled 0) (offset 0))
+               (filled 0) (offset 0)
+               ;; true while in a line passed over, what was read of it let go
+               (passing nil))
            (flet ((give (start end ended)
-                    (when (and longest (> (- end start) longest))
-                      (error 'file-system-error :operation "read" :path name
-                                                :reason (format nil "a line of it is longer than ~:d octets" longest)))
-                    (funcall function
-                             (tuatara.text:octets-string piece :start start :end end :replacement replacement
-                                                               :base base)
-                             ended)))
+                    (cond ((shiftf passing nil))
+                          ((not (and longest (> (- end start) longest)))
+                           (funcall function
+                                    (tuatara.text:octets-string piece :start start :end end :replacement replacement
+                                                                      :base base)
+                                    ended))
+                          (too-long (funcall too-long))
+                          (t (error 'file-system-error
+                                    :operation "read" :path name
+                                    :reason (format nil "a line of it is longer than ~:d octets" longest))))))
              (loop
                (when (= filled (length piece))
-                 (when (and longest (> filled longest)) (give 0 filled nil))
-                 ;; a line longer than a piece: room for it
-                 (setf piece (replace (make-array (* 2 (length piece)) :element-type '(unsigned-byte 8)) piece)))
+                 (cond ((or passing (and longest (> filled longest)))
+                        (unless passing (give 0 filled nil))
+                        (setf passing t filled 0))
+                       ;; a line longer than a piece: room for it
+                       (t (setf piece (replace (make-array (* 2 (length piece)) :element-type '(unsigned-byte 8))
+                                               piece)))))
                (let ((got (read-fd-at fd piece offset :start filled :path name
                                       :end (min (length piece) (+ filled (- size offset))))))
                  (incf offset got)
@@ -745,7 +755,7 @@ file's size)."
                          do (give start newline t)
                             (setf start (1+ newline) filled (1+ newline)))
                    (when (zerop got)
-                     (when (< start end) (give start end nil))
+                     (when (or passing (< start end)) (give start end nil))
                      (return t))
                    (replace piece piece :start2 start :end2 end)
                    (setf filled (- end start))))))))))))

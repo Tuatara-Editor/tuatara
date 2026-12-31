@@ -1382,8 +1382,7 @@ filters hide is refused outright, whole or not (REFUSE-HIDDEN-LINES)."
 (defun refuse-hidden-lines ()
   "Refuse a command that would change the lines search filters hide: they
 are never changed by an edit of the lines shown."
-  (refuse "~a" (substitute-command-keys
-               "That would change lines the search filters hide: \\[search-filter-remove-all] shows them")))
+  (refuse "That would change lines the search filters hide: \\[search-filter-remove-all] shows them"))
 
 (defun check-hidden-lines (buffer start end)
   "Refuse a command that would rewrite the text of BUFFER from START below

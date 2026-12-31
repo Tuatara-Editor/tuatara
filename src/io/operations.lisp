@@ -739,11 +739,39 @@ COPIED, a COPIED-ENTRY or NIL, is told what the entry was (STAMP-TO-COPY)."
          nil))))
 
 (defun unfinished-copy-name-p (name)
-  "True when NAME is one that COPY-PATH-TREE gives a copy until all of it is there, a
+  "True when NAME is one that CALL-MAKING-COPY gives a copy until all of it is there, a
 renaming in two steps a file between them, or another file or directory being made has
 till then (PART-NAME)."
   (or (uiop:string-prefix-p ".tuatara-copy-" name) (uiop:string-prefix-p ".tuatara-rename-" name)
       (part-name-p name)))
+
+(defun call-making-copy (from to function &key naming)
+  "Make the new file or directory TO, a copy of FROM, by FUNCTION, called with the
+hidden name beside TO to make it under, which it has until FUNCTION returns true;
+then it is given TO's name. So nothing is ever under TO with part of what it should
+hold: a copy given up (FUNCTION returning NIL), failed or stopped is taken away, and
+what a crash leaves is a hidden .tuatara-copy-... name. What another program puts at
+TO meanwhile is left as it is: a FILE-SYSTEM-ERROR. NAMING, a function, is called
+just before the copy takes its name, with the one it has until then and TO: what
+must be so of whatever is at TO is done by it. Nothing waits for the disk: after a
+power cut TO may be there empty or cut short, unless FUNCTION flushed what it wrote
+\(FLUSH-FD) or it was put on the disk since (SYNC-FILE-SYSTEM). True when TO was made."
+  (let ((scratch (scratch-name (parent-path to) "copy")) (named nil))
+    (unwind-protect
+         (when (funcall function scratch)
+           (check-writing to "copy" :follow nil)
+           (when naming (funcall naming scratch to))
+           (handler-case (rename-checked scratch to)
+             (file-system-error (e)
+               (unless (eql (file-system-error-errno e) sb-posix:eexist) (error e))
+               (error 'file-system-error
+                      :operation "copy" :path (native from) :errno sb-posix:eexist
+                      :reason (format nil "something else was put at ~a meanwhile, which is left as it is"
+                                      (native to)))))
+           (setf named t))
+      (unless named
+        (tuatara.runtime:ignoring-errors-reported ("taking away the unfinished copy ~a" scratch)
+          (when (path-kind scratch :follow nil) (delete-tree scratch :locked-too t)))))))
 
 (defun copy-path-tree (from to &key cancel progress skipped copied naming)
   "Copy FROM, a file, a symbolic link or a directory with all in it, to the new
@@ -755,42 +783,29 @@ of it was copied; NIL when it was stopped or something in it was not copied.
 Nothing in either tree is followed when it is a symbolic link, even one put
 there while the copy goes on: all that is read is in FROM, all that is made
 is in TO. The copy is made under a hidden name beside TO and given TO's name
-once done, so that nothing is ever under TO with part of what it should hold:
-a copy stopped, failed or cut short leaves nothing there, and what a crash
-leaves is a hidden .tuatara-copy-... name. What another program puts at TO
-meanwhile is left as it is: a FILE-SYSTEM-ERROR. Refused at once when FROM is a
-directory and TO would be in it, links followed (REALLY-WITHIN-P). COPIED, a
+once done, NAMING called just before; it is on the disk when the system puts it
+there, not when this returns (CALL-MAKING-COPY). Refused at once when
+FROM is a directory and TO would be in it, links followed (REALLY-WITHIN-P). COPIED, a
 COPIED-ENTRY, is for a copy whose FROM is deleted after (MOVE-PATH): it is told
 what each entry was, and the copy takes TO's name only when all of FROM is in
-it. NAMING, a function, is called just before the copy takes its name, with the
-one it has until then and TO: what must be so of whatever is at TO is done by it."
+it."
   (with-places-looked-at-once ()
     (when (and cancel (car cancel)) (return-from copy-path-tree nil))
     (when (and (eq :directory (path-kind from :follow nil)) (really-within-p (native to) (native from)))
       (error 'file-system-error :operation "copy" :path (native from) :reason "it cannot be copied into itself"))
-    (let ((scratch (scratch-name (parent-path to) "copy")) (named nil))
-      (unwind-protect
-           (let ((whole (call-with-parent from
-                          (lambda (from-dirfd from-name)
-                            (call-with-parent scratch
-                              (lambda (to-dirfd to-name)
-                                (copy-entry-at from-dirfd from-name to-dirfd to-name (native from) scratch
-                                               cancel progress skipped :copied copied))
-                              :writing "copy")))))
-             (unless (or (and cancel (car cancel)) (and copied (not whole)))
-               (check-writing to "copy" :follow nil)
-               (when naming (funcall naming scratch to))
-               (handler-case (rename-checked scratch to)
-                 (file-system-error (e)
-                   (unless (eql (file-system-error-errno e) sb-posix:eexist) (error e))
-                   (error 'file-system-error
-                          :operation "copy" :path (native from) :errno sb-posix:eexist
-                          :reason (format nil "something else was put at ~a meanwhile, which is left as it is"
-                                          (native to)))))
-               (setf named t))
-             (and named whole))
-        (unless named (tuatara.runtime:ignoring-errors-reported ("taking away the unfinished copy ~a" scratch)
-                        (delete-tree scratch)))))))
+    (let ((whole nil))
+      (and (call-making-copy from to
+                             (lambda (scratch)
+                               (setf whole (call-with-parent from
+                                             (lambda (from-dirfd from-name)
+                                               (call-with-parent scratch
+                                                 (lambda (to-dirfd to-name)
+                                                   (copy-entry-at from-dirfd from-name to-dirfd to-name (native from)
+                                                                  scratch cancel progress skipped :copied copied))
+                                                 :writing "copy"))))
+                               (not (or (and cancel (car cancel)) (and copied (not whole)))))
+                             :naming naming)
+           whole))))
 
 (defun fail-as-mounted (operation path)
   "Signal the FILE-SYSTEM-ERROR of OPERATION stopped at PATH, where something is
@@ -1199,27 +1214,34 @@ changed or made since: a FILE-SYSTEM-ERROR says how much of that there is. TIMES
                        meanwhile, ~:d in all, is left where it was~]"
                  to failure (and left (length left))))))
 
+(defun file-system-syncer ()
+  "A function of a path that puts on its disk all that was written to the file system
+of the directory the path is in (SYNC-FILE-SYSTEM), once for each file system however
+often it is called, and returns the FILE-SYSTEM-ERROR that kept it from that, or NIL."
+  (let ((synced (make-hash-table)))
+    (lambda (path)
+      (let* ((there (path-stamp (parent-path path) :failure nil)) (device (and there (stamp-dev there))))
+        (multiple-value-bind (known asked) (gethash device synced)
+          (if asked
+              known
+              (setf (gethash device synced)
+                    (handler-case (progn (sync-file-system path) nil)
+                      (file-system-error (e) e)))))))))
+
 (defun finish-moves (moves finished)
   "End MOVES, each a BEGUN-MOVE as MOVE-PATH gave it with BEGIN: the copies are put on
-their disks, by one call for each file system they are on (SYNC-FILE-SYSTEM), and
+their disks, by one call for each file system they are on (FILE-SYSTEM-SYNCER), and
 what was copied is deleted, as MOVE-PATH says. FINISHED is called for each with
 the move and the FILE-SYSTEM-ERROR that kept it from ending, or NIL. Where the
 copies cannot be put on the disk, nothing is deleted. A file with several names, moved
 by several of MOVES, is moved whole. Complexity: O(MOVES) besides."
-  (let ((synced (make-hash-table)) (times (make-hash-table :test 'equal)))
+  (let ((sync (file-system-syncer)) (times (make-hash-table :test 'equal)))
     (with-places-looked-at-once ()
       (dolist (move moves)
         (funcall finished move
                  (handler-case
                      (let* ((from (begun-move-from move)) (to (begun-move-to move))
-                            (there (path-stamp (parent-path to) :failure nil))
-                            (device (and there (stamp-dev there)))
-                            (failure (multiple-value-bind (known asked) (gethash device synced)
-                                       (if asked
-                                           known
-                                           (setf (gethash device synced)
-                                                 (handler-case (progn (sync-file-system to) nil)
-                                                   (file-system-error (e) e)))))))
+                            (failure (funcall sync to)))
                        (when failure
                          (fail-move from "it was copied to ~a, but whether all of that is on the disk is not known ~
                                           \(~a); it is left where it was as well"

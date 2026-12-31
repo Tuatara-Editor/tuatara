@@ -290,6 +290,10 @@ of its name, a later one in place of an earlier one."
                        (member (variable-setting-name setting) settings :key #'variable-setting-name :test #'string=))
                      (listed-environment (program-environment) (append *restricted-variables* names)))))
 
+(sb-ext:defglobal **program-started** (sb-thread:make-mutex :name "tuatara program started")
+  "Held by the thread starting a program. SBCL starts them one at a time: waited for here, a
+program is no start that threads wait for (STARTING-ALONE) before its own turn has come.")
+
 (defun start-program (command &key input output error if-error-exists directory (environment nil environment-p)
                                      preserve-fds pty session with-editor close-fds
                                      (external-format '(:utf-8 :replacement #\?)))
@@ -354,13 +358,15 @@ pipes."
                         (case session (:terminal '("-w" "-c")) (:wait '("-w"))))
                  (values (first command) (rest command)))
            (let ((process
-                   (apply #'sb-ext:run-program program arguments
-                          :wait nil :search nil :input input :output output :error error :pty pty
-                          :external-format external-format
-                          :environment (if environment-p environment (program-environment))
-                          (append (and if-error-exists (list :if-error-exists if-error-exists))
-                                  (and directory (list :directory directory))
-                                  (and preserve-fds (list :preserve-fds preserve-fds))))))
+                   (sb-thread:with-mutex (**program-started**)
+                     (tuatara.runtime:starting-alone
+                       (apply #'sb-ext:run-program program arguments
+                              :wait nil :search nil :input input :output output :error error :pty pty
+                              :external-format external-format
+                              :environment (if environment-p environment (program-environment))
+                              (append (and if-error-exists (list :if-error-exists if-error-exists))
+                                      (and directory (list :directory directory))
+                                      (and preserve-fds (list :preserve-fds preserve-fds))))))))
              ;; SBCL makes the editor's ends of the pipes and the terminal so that every program would hold them
              (dolist (end (list (sb-ext:process-input process) (sb-ext:process-output process)
                                 (sb-ext:process-error process) (sb-ext:process-pty process)))

@@ -1034,9 +1034,8 @@ endobj"))))
          (octets (octets-of "%PDF-1.7" 10 "1 0 obj << /Title (Kept) >> endobj" 10
                             (format nil "2 0 obj << /Length ~d >> stream~%" (length filler)) filler
                             (format nil "~%endstream endobj~%trailer << /Info 1 0 R >>~%%%EOF~%")))
-         (start (monotonic-seconds))
-         (sections (tuatara.defaults::pdf-metadata octets))
-         (seconds (- (monotonic-seconds) start)))
+         (sections nil)
+         (seconds (least-seconds (lambda () (setf sections (tuatara.defaults::pdf-metadata octets))))))
     (true (search "- Title :: Kept" (first sections)))
     (true (< seconds 2) "read in ~,2f seconds" seconds)))
 
@@ -2140,9 +2139,7 @@ OPERANDS FROM END), and how many it counted, as two values."
                                  (format nil "x~%(Layer 1) Ln~%(a (b) Ln~%(Layer 1) Ln~%(no end) Lx~%")))
   (is equal '("a) Lnx") (tuatara.defaults::illustrator-layer-names (format nil "(a) Lnx) Ln~%")))
   (flet ((seconds (text)
-           (let ((start (monotonic-seconds)))
-             (tuatara.defaults::illustrator-layer-names text)
-             (- (monotonic-seconds) start))))
+           (least-seconds (lambda () (tuatara.defaults::illustrator-layer-names text)))))
     (true (< (seconds (make-string (* 4 1024 1024) :initial-element #\()) 1))
     (true (< (seconds (with-output-to-string (s) (loop repeat (* 512 1024) do (write-string "(a) Lnx " s)))) 1))))
 

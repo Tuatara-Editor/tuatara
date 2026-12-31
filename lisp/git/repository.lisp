@@ -90,7 +90,7 @@ for (named after the address when nothing is typed), cloned there."
           (if (git-inside-path-p path)
               (git-over-network "Adding a submodule" top (list "submodule" "add" "--" address path)
                                 (format nil "Added the submodule ~a" path))
-              (message "Not a path within the repository: ~a" path)))))))
+              (refuse "Not a path within the repository: ~a" path)))))))
 
 (define-command git-submodule-update (:cursors :once)
   "Check every submodule out at the commit this repository records (cloning
@@ -212,7 +212,7 @@ read again once the file is written."
                    (git-write-ignore-pattern (if (functionp file) (funcall file job top) file) pattern))
                  (lambda (words written)
                    (message "~a" words)
-                   (when written (git-refresh-repository top)))))
+                   (if written (git-refresh-repository top) (note-command-failed)))))
 
 (defun git-ignore-in (where)
   "Ask for a pattern for git to ignore and add it WHERE: :SHARED the
@@ -224,8 +224,8 @@ committed."
                            (let ((path (git-file-here top)))
                              (if path (tuatara.io:parent-path (concatenate 'string top path)) top))))
            (pattern (string-left-trim '(#\Space) (read-string "Ignore: " :initial (git-ignore-pattern top directory)))))
-      (cond ((zerop (length (string-trim '(#\Space) pattern))) (message "No pattern given: nothing ignored"))
-            ((find #\Newline pattern) (message "A pattern is one line"))
+      (cond ((zerop (length (string-trim '(#\Space) pattern))) (refuse "No pattern given: nothing ignored"))
+            ((find #\Newline pattern) (refuse "A pattern is one line"))
             ((eq where :private)
              (git-add-ignore-pattern (lambda (job top)
                                        (git-output-line job top (list "rev-parse" "--path-format=absolute"
@@ -299,14 +299,14 @@ asked for, whatever is committed meanwhile."
                                  (lambda (hash &optional note)
                                    (if hash
                                        (git-note-show top revision hash note)
-                                       (message "No commit ~a" revision))))))))
+                                       (refuse "No commit ~a" revision))))))))
 
 (defun git-note-finish (buffer top revision note)
   "Write NOTE, the text of BUFFER above what it says of the note, as the note
 on REVISION of the repository at TOP, over the one there, and close BUFFER;
 an empty one is not written, and that is said."
   (if (zerop (length (string-trim '(#\Space #\Newline #\Tab) note)))
-      (message "~a" (substitute-command-keys "No note written: \\[git-notes-remove] takes one away"))
+      (refuse "No note written: \\[git-notes-remove] takes one away")
       (git-run "Writing a note" top (list "notes" "add" "-f" "-F" "-" revision)
                (format nil "Wrote a note on ~a" revision)
                :input note
@@ -344,7 +344,7 @@ that is not."
   (let ((prefix (string-trim '(#\Space #\/) (read-string prompt))))
     (if (git-inside-path-p prefix)
         prefix
-        (progn (message "Not a directory within the repository: ~a" prefix) nil))))
+        (progn (message "Not a directory within the repository: ~a" prefix) (note-command-failed) nil))))
 
 (defun git-subtree (verb doing done)
   "Run git subtree VERB (add, pull, push) over the network for a directory, a
@@ -412,11 +412,13 @@ said so, when one is not within it (GIT-INSIDE-PATH-P) or none is given."
   (multiple-value-bind (directories ok why) (tuatara.text:command-words (read-string prompt))
     (unless ok
       (message "~a" why)
+      (note-command-failed)
       (return-from git-read-directories nil))
-    (cond ((null directories) (message "No directory given") nil)
+    (cond ((null directories) (message "No directory given") (note-command-failed) nil)
           ((find-if-not #'git-inside-path-p directories)
            (message "Not a directory within the repository: ~a"
                     (find-if-not #'git-inside-path-p directories))
+           (note-command-failed)
            nil)
           (t directories))))
 

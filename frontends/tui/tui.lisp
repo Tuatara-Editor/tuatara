@@ -242,9 +242,13 @@ it the first time."
   "Have ncurses look for typed keys on FD while drawing, or never with -1."
   (fd :int))
 
-(defmacro c-variable (name type)
-  "The value of the C library's variable NAME, of the alien TYPE."
-  `(sb-alien:extern-alien ,name ,type))
+(defmacro c-variable (name type &optional (returned type))
+  "The value of the C library's variable NAME, of the alien TYPE. ncurses
+built as openSUSE builds it gives its variables only through functions, _nc_
+and the name: there, what that function gives, of the alien type RETURNED."
+  `(if (sb-sys:find-dynamic-foreign-symbol-address ,name)
+       (sb-alien:extern-alien ,name ,type)
+       (sb-alien:alien-funcall (sb-alien:extern-alien ,(format nil "_nc_~a" name) (function ,returned)))))
 
 (defconstant +a-reverse+ (ash 1 18) "The ncurses A_REVERSE attribute bit.")
 (defconstant +a-bold+ (ash 1 21) "The ncurses A_BOLD attribute bit.")
@@ -366,7 +370,7 @@ for none), or NIL when there is none installed."
 (defun key-capability-names ()
   "The names of the terminfo capabilities that are keys: those ncurses knows
 (khome, kf1 ...) and the modified cursor and editing keys (kHOM3, kUP5 ...)."
-  (append (loop with names = (sb-alien:extern-alien "strnames" (array sb-alien:c-string 1000))
+  (append (loop with names = (c-variable "strnames" (array sb-alien:c-string 1000) (* sb-alien:c-string))
                 for i from 0
                 for name = (sb-alien:deref names i)
                 while name
@@ -2146,6 +2150,7 @@ there, with the cursor's shape and colour when they changed."
     (redraw-unplaced f)
     (%wrefresh window)
     (place-pictures f)
+    (put-clear-picture f)
     (write-control "[?2026l")
     ;; DECSCUSR: 2 = steady block, 4 = underline, 6 = bar; sent again only when
     ;; it changes, since some terminals redraw the cursor on every one, a flicker
@@ -2199,6 +2204,19 @@ screen of 256 colours or more."
   (multiple-value-bind (rows columns width height) (tuatara.io:terminal-window-size 1)
     (when (and rows (plusp rows) (plusp columns) (plusp width) (plusp height))
       (values (max 1 (floor width columns)) (max 1 (floor height rows))))))
+
+(defmethod tuatara.frontend:frontend-picture-cells ((f tui-frontend))
+  (length tuatara.frontend:*kitty-marks*))
+
+(defmethod tuatara.frontend:frontend-picture-scale ((f tui-frontend) image columns rows)
+  (multiple-value-bind (width height) (tuatara.frontend:frontend-cell-pixels f)
+    (when width
+      (let ((scale (nth-value 2 (tuatara.frontend:image-cells image columns rows width height))))
+        ;; put where it is, not in text, it is made no larger than it is (PLACEMENT-SIZE)
+        (if (pictures-in-text-p) scale (min 1 scale))))))
+
+(defmethod tuatara.frontend:frontend-pictures-written-p ((f tui-frontend))
+  (not (terminal-answer :shared)))
 
 (defun kitty-command (control &optional (payload ""))
   "Send the terminal a graphics command: CONTROL, its keys and values, and PAYLOAD."
@@ -2265,20 +2283,6 @@ pieces of 4096 digits of base 64."
                             (tuatara.text:base64-string pixels :start start :end end)))
     (finish-output *standard-output*)))
 
-(defun picture-cells (count room)
-  "COUNT cells, the columns or rows a picture takes, kept to ROOM and to the
-most kitty's marks can number (TUATARA.FRONTEND:*KITTY-MARKS*), 1 at least."
-  (max 1 (min room (length tuatara.frontend:*kitty-marks*) count)))
-
-(defun image-cells (image columns rows width height)
-  "The columns and rows IMAGE takes shown in COLUMNS by ROWS cells of WIDTH by
-HEIGHT pixels: as large as fits, its proportions kept, never larger than it is."
-  (let* ((w (tuatara.frontend:image-width image))
-         (h (tuatara.frontend:image-height image))
-         (scale (tuatara.frontend:image-fit-scale image (* columns width) (* rows height))))
-    (values (picture-cells (ceiling (* w scale) width) columns)
-            (picture-cells (ceiling (* h scale) height) rows))))
-
 (defparameter *kitty-image-colours* 16
   "How many colours the cells of pictures are written in, each taking one of
 the terminal's colour pairs, of which the faces need the most.")
@@ -2312,9 +2316,8 @@ from its column FROM: the first marked with its row, its column and, when not
       (multiple-value-bind (across down)
           (if offset
               ;; at its own size: all its cells placed, the part from the offset on shown
-              (values (picture-cells (ceiling (tuatara.frontend:image-width image) width) most-positive-fixnum)
-                      (picture-cells (ceiling (tuatara.frontend:image-height image) height) most-positive-fixnum))
-              (image-cells image columns rows width height))
+              (tuatara.frontend:image-cells image most-positive-fixnum most-positive-fixnum width height)
+              (tuatara.frontend:image-cells image columns rows width height))
         (let* ((images (tui-images f))
                ;; a picture has a number for each size it is shown at: two windows of
                ;; different sizes showing one picture each place their own
@@ -2375,6 +2378,25 @@ from its column FROM: the first marked with its row, its column and, when not
                                     shown-rows)
                               (tui-placing f)))))))))))))
 
+(defun clear-picture-id ()
+  "The number the terminal knows the clear picture by (PUT-CLEAR-PICTURE):
+its lowest octet is one KITTY-IMAGE-ID gives no picture."
+  (1+ *kitty-image-colours*))
+
+(defun put-clear-picture (f)
+  "Put a clear picture of one pixel at the cursor when the frame F has just
+painted shows no picture, in a terminal that draws pictures in place of text
+\(PICTURES-IN-TEXT-P)."
+  ;; kitty (0.48.2, not its later source) decides whether a frame has pictures from the frame it drew before, so that
+  ;; the first picture after a frame with none stays undrawn until something else wakes it, a key or the mouse. With
+  ;; this one it never draws a frame with none. Sent whole with each such frame, as clearing the screen, which
+  ;; ncurses does of itself, takes it away
+  (when (and (tuatara.frontend:frontend-images-p f) (pictures-in-text-p)
+             (loop for entry being the hash-values of (tui-images f) never (fourth entry)))
+    ;; made once: most frames send it
+    (kitty-command (load-time-value (format nil "a=T,f=32,s=1,v=1,i=~d,p=1,C=1,q=2" (clear-picture-id)) t)
+                   "AAAAAA==")))
+
 (defun placement-size (image across down offset from-row from-column rows columns width height)
   "The keys of the kitty graphics protocol that size a picture put at its cells
 \(PLACE-PICTURES), IMAGE shown ACROSS by DOWN cells of WIDTH by HEIGHT pixels.
@@ -2428,6 +2450,9 @@ same: the terminal may keep a picture's part in a cell until it is written."
   "Have the terminal let go of the pictures F sent that the frame just
 painted did not show (with ALL, of every one), and start the next frame."
   (let ((images (tui-images f)) (forgot nil))
+    (when (and all (tuatara.frontend:frontend-images-p f))
+      (kitty-command (format nil "a=d,d=I,i=~d,q=2" (clear-picture-id)))
+      (setf forgot t))
     (loop for number being the hash-keys of images using (hash-value entry)
           do (if (and (fourth entry) (not all))
                  (setf (fourth entry) nil)

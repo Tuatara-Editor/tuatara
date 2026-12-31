@@ -220,8 +220,8 @@ a machine on the way (ProxyJump) writes on the error output."
 TUATARA.IO:*PROGRAM-SAID-LIMIT* octets at most; NIL when there is none or it
 cannot be read."
   (ignoring-errors-reported ("reading what ssh said")
-                            (and (tuatara.io:path-kind path :follow nil)
-                                 (tuatara.io:file-octets path :limit tuatara.io:*program-said-limit*))))
+    (and (tuatara.io:path-kind path :follow nil)
+         (tuatara.io:file-octets path :limit tuatara.io:*program-said-limit*))))
 
 (defun ssh-parts (directory)
   "The parts of what was written in DIRECTORY, a private directory of ssh's: NIL
@@ -572,8 +572,8 @@ thing then turned on there by itself."
                            :trim t
                            :details (format nil "The machine as tuatara --client= names it: build.example, ~
                                                  me@build.example, or an alias of ~~/.ssh/config."))))
-    (cond ((host-refusal host) (message "~a" (host-refusal host)))
-          ((state-list-find *trusted-servers* host) (message "~a is trusted already" host))
+    (cond ((host-refusal host) (refuse "~a" (host-refusal host)))
+          ((state-list-find *trusted-servers* host) (refuse "~a is trusted already" host))
           (t (state-list-put *trusted-servers*
                              (list (server-entry host nil '() nil nil nil (format-time "%F" (get-universal-time)))))
              (refill-open-list "*Servers*" 'servers-mode)
@@ -809,8 +809,8 @@ imported there over ssh, in the background. Nothing secret is sent; ssh
 logs in without asking, with a key of your agent."
   (let ((keys (gpg-keys-chosen))
         (hosts (mapcar #'first (state-list-entries *trusted-servers*))))
-    (cond ((null keys) (message "No key on this line"))
-          ((null hosts) (message "No server is trusted: \\[server-trust] trusts one"))
+    (cond ((null keys) (refuse "No key on this line"))
+          ((null hosts) (refuse "No server is trusted: \\[server-trust] trusts one"))
           (t (let ((host (completing-read (format nil "Copy ~d public key~:p to the server: " (length keys)) hosts
                                           :require-match t)))
                (when (member host hosts :test #'equal)

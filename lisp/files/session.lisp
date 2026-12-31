@@ -141,6 +141,9 @@ window showing a buffer the session keeps."
                 lines))
         sections))
 
+(defparameter *key-directory-line* "@key-directory "
+  "What a line of the session naming a directory of gpg's keys begins with.")
+
 (defun session-lines (editor &optional (now (get-universal-time)))
   "The lines of the session of EDITOR, as SESSION-PATH keeps them: the buffers
 no frame shows and no client has, then a section for each frame of the editor's
@@ -151,7 +154,9 @@ number, when it began and ended, NOW for one still running, its directory), the
 buffers of its own its frames do not show, and a frame section for each of its
 frames, or for those it had as it ended (*CLIENT-LAYOUTS*). The files opened
 safely that wait closed (*EVIDENCE-WAITING*) are kept with the buffers of their
-group."
+group. Last, where the clients it has had keep gpg's keys
+\(TUATARA.COMMAND:EDITOR-KEY-DIRECTORIES), a line each, but for those gone from a
+temporary directory."
   (let* ((lines (list "tuatara session 1"))
          ;; the buffers, the one used longest ago first (those never shown before them), so that they come
          ;; back in the same order
@@ -206,6 +211,9 @@ group."
         (let ((entry (session-entry buffer)))
           (when entry (out "wheel ~a" (session-entry-words entry)))))
       (dolist (line (nreverse client-wheels)) (push line lines))
+      (forget-gone-key-directories editor)
+      (dolist (directory (editor-key-directories editor))
+        (out "~a~a" *key-directory-line* (escape-path directory)))
       (out "end"))
     (nreverse lines)))
 
@@ -328,6 +336,48 @@ as a second value. Refused when they hold no layout."
     (let ((tree (node 0)))
       (values tree lines))))
 
+(defparameter *session-size-limit* (* 4 1024 1024)
+  "The most characters of a session read, the lines naming directories of keys apart.")
+
+(defun session-file-lines ()
+  "The lines of the session kept, but the first and those naming directories of gpg's
+keys, and as a second value those directories (SESSION-LINE-KEY-DIRECTORY). No lines
+when there is no session, when it is not one this editor wrote or when it holds more
+than *SESSION-SIZE-LIMIT*, in one line or in all; the directories have no part in
+that, and are given however the rest is. A name that is not UTF-8 is read as the octets it is."
+  (let ((lines '()) (directories '()) (size 0) (first t) (whole nil))
+    (ignoring-errors-reported ("reading the session")
+      (tuatara.io:map-file-lines
+       (lambda (line ended)
+         (declare (ignore ended))
+         (cond ((shiftf first nil)
+                (unless (string= line "tuatara session 1") (return-from session-file-lines nil)))
+               ((uiop:string-prefix-p *key-directory-line* line)
+                (let ((directory (session-line-key-directory line)))
+                  (when directory (push directory directories))))
+               ((<= (incf size (1+ (length line))) *session-size-limit*) (push line lines))))
+       (session-path) :longest *session-size-limit* :missing t
+       ;; read on past it, to the directories, which are last
+       :too-long (lambda ()
+                   (when first (return-from session-file-lines nil))
+                   (setf size (1+ *session-size-limit*))))
+      (setf whole (<= size *session-size-limit*)))
+    (values (and whole (nreverse lines)) (nreverse directories))))
+
+(defun session-line-key-directory (line)
+  "The directory of gpg's keys LINE of the session names, a full path; NIL when what it
+names can be none: it is not named from the root, or holds a null (NUL)."
+  (let ((directory (unescape-path (subseq line (length *key-directory-line*)))))
+    (and (uiop:string-prefix-p "/" directory) (not (find #\Nul directory)) directory)))
+
+(defun take-up-session-key-directories (editor)
+  "Keep the directories of gpg's keys the session kept names from programs shut in
+\(EDITOR-KEY-DIRECTORIES), each once, but for those gone from a temporary directory."
+  (setf (editor-key-directories editor)
+        (remove-duplicates (append (editor-key-directories editor) (nth-value 1 (session-file-lines)))
+                           :test #'equal :from-end t))
+  (forget-gone-key-directories editor))
+
 (defun read-session ()
   "The session kept, as seven values. The first is the buffers not shown, each
 \(KIND POINT TARGET). The second is the windows' layout of the frame worked
@@ -342,59 +392,56 @@ their order. The seventh is those on the wheels of the clients, each (NUMBER .
 ENTRIES), NUMBER that of the client's kept group. NIL
 when there is none or it is not one this editor wrote.
 Read as text: nothing in it is evaluated."
-  (let* ((text (ignoring-errors-reported ("reading the session")
-                 (tuatara.io:file-text (session-path) :limit (* 4 1024 1024))))
-         (lines (and text (uiop:split-string text :separator '(#\Newline)))))
-    (when (and lines (string= (first lines) "tuatara session 1"))
-      (let ((rest (rest lines)))
-        (labels ((entries ()
-                   (let ((found '()))
-                     (loop while (and rest (uiop:string-prefix-p "buffer " (first rest)))
-                           do (let ((entry (session-line-entry (rest (session-words (pop rest))))))
-                                (when entry (push entry found))))
-                     (nreverse found)))
-                 (sections ()
-                   ;; each frame section's layout, and its lines as written
-                   (loop while (equal (first rest) "frame")
-                         collect (let ((start (setf rest (rest rest))))
-                                   (multiple-value-bind (tree after) (session-layout start)
-                                     (setf rest after)
-                                     (cons tree (ldiff start after)))))))
-          (handling-errors-reported ("reading the session")
-              (let* ((buffers (entries))
-                     (frames (sections))
-                     (clients (loop while (and rest (uiop:string-prefix-p "client " (first rest)))
-                                    collect (destructuring-bind (number began ended &rest directory)
-                                                (rest (session-words (pop rest)))
-                                              (let ((number (parse-integer number :junk-allowed t))
-                                                    (began (parse-integer began :junk-allowed t))
-                                                    (ended (parse-integer ended :junk-allowed t))
-                                                    (directory (format nil "~{~a~^ ~}" directory)))
-                                                (unless (and number began ended (plusp number))
-                                                  (refuse "A client the session file cannot hold"))
-                                                (list :number number :began began :ended ended
-                                                      :directory (and (string/= directory "-")
-                                                                      (unescape-path directory))
-                                                      :entries (entries)
-                                                      :layouts (mapcar #'cdr (sections))))))))
-                (when (or frames clients)
-                  (values buffers (car (first frames)) (mapcar #'car (rest frames)) (mapcar #'cdr (rest frames))
-                          clients
-                          (loop while (and rest (uiop:string-prefix-p "wheel " (first rest)))
-                                for entry = (session-line-entry (rest (session-words (pop rest))))
-                                when entry collect entry)
-                          (let ((wheels '()))
-                            (loop while (and rest (uiop:string-prefix-p "client-wheel " (first rest)))
-                                  do (let* ((words (session-words (pop rest)))
-                                            (number (parse-integer (or (second words) "") :junk-allowed t))
-                                            (entry (and number (session-line-entry (cddr words)))))
-                                       (when entry
-                                         (let ((found (assoc number wheels)))
-                                           (if found
-                                               (setf (cdr found) (append (cdr found) (list entry)))
-                                               (setf wheels (append wheels (list (list number entry)))))))))
-                            wheels))))
-            (error () nil)))))))
+  (let ((rest (session-file-lines)))
+    (when rest
+      (labels ((entries ()
+                 (let ((found '()))
+                   (loop while (and rest (uiop:string-prefix-p "buffer " (first rest)))
+                         do (let ((entry (session-line-entry (rest (session-words (pop rest))))))
+                              (when entry (push entry found))))
+                   (nreverse found)))
+               (sections ()
+                 ;; each frame section's layout, and its lines as written
+                 (loop while (equal (first rest) "frame")
+                       collect (let ((start (setf rest (rest rest))))
+                                 (multiple-value-bind (tree after) (session-layout start)
+                                   (setf rest after)
+                                   (cons tree (ldiff start after)))))))
+        (handling-errors-reported ("reading the session")
+            (let* ((buffers (entries))
+                   (frames (sections))
+                   (clients (loop while (and rest (uiop:string-prefix-p "client " (first rest)))
+                                  collect (destructuring-bind (number began ended &rest directory)
+                                              (rest (session-words (pop rest)))
+                                            (let ((number (parse-integer number :junk-allowed t))
+                                                  (began (parse-integer began :junk-allowed t))
+                                                  (ended (parse-integer ended :junk-allowed t))
+                                                  (directory (format nil "~{~a~^ ~}" directory)))
+                                              (unless (and number began ended (plusp number))
+                                                (refuse "A client the session file cannot hold"))
+                                              (list :number number :began began :ended ended
+                                                    :directory (and (string/= directory "-")
+                                                                    (unescape-path directory))
+                                                    :entries (entries)
+                                                    :layouts (mapcar #'cdr (sections))))))))
+              (when (or frames clients)
+                (values buffers (car (first frames)) (mapcar #'car (rest frames)) (mapcar #'cdr (rest frames))
+                        clients
+                        (loop while (and rest (uiop:string-prefix-p "wheel " (first rest)))
+                              for entry = (session-line-entry (rest (session-words (pop rest))))
+                              when entry collect entry)
+                        (let ((wheels '()))
+                          (loop while (and rest (uiop:string-prefix-p "client-wheel " (first rest)))
+                                do (let* ((words (session-words (pop rest)))
+                                          (number (parse-integer (or (second words) "") :junk-allowed t))
+                                          (entry (and number (session-line-entry (cddr words)))))
+                                     (when entry
+                                       (let ((found (assoc number wheels)))
+                                         (if found
+                                             (setf (cdr found) (append (cdr found) (list entry)))
+                                             (setf wheels (append wheels (list (list number entry)))))))))
+                          wheels))))
+          (error () nil))))))
 
 (defun session-number (text)
   "TEXT, a number as the session file writes it (0.500000, 12), as a number,
@@ -506,9 +553,10 @@ The buffer the frame worked in shows, or NIL when there is no session."
   "Open again, behind the files the editor was started with, the files and
 directories of the session kept (*KEEP-SESSION*), every frame's, its windows
 left as they are; so that the session written as it stops still holds them,
-the other frames' sections as they were (*SESSION-SECTIONS-KEPT*)."
-  (declare (ignore editor))
+the other frames' sections as they were (*SESSION-SECTIONS-KEPT*). So are the
+directories of gpg's keys it names (TAKE-UP-SESSION-KEY-DIRECTORIES)."
   (setf *session-opened* t)
+  (take-up-session-key-directories editor)
   (multiple-value-bind (buffers tree others sections clients wheel) (read-session)
     (declare (ignore clients))
     ;; no frame opened for the other frames: their sections kept as they were
@@ -602,8 +650,10 @@ frames' layouts are kept (*CLIENT-LAYOUTS*) for a client that attaches with no
 files to take up (TAKE-UP-ENDED-GROUP). The files and directories opened safely
 \(evidence) are not opened: they wait closed in their group (*EVIDENCE-WAITING*),
 said by how many in *Messages* and the daemon's log. The clients are numbered
-from 1 again, in the order they began."
+from 1 again, in the order they began. The directories where the clients before
+kept gpg's keys are kept from programs shut in again, before any file is opened."
   (setf *session-opened* t)
+  (take-up-session-key-directories editor)
   (multiple-value-bind (buffers tree others sections clients wheel client-wheels) (read-session)
     (declare (ignore tree others sections wheel))
     (let ((missing 0) (groups 0) (waiting 0))

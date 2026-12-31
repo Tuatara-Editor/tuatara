@@ -296,6 +296,20 @@ could not be read."
             (when first (trash-point-on-thing list)))
           (message "~a" (tuatara.runtime:job-ending-words job))))))
 
+(defun rimu-await-trash (list)
+  "While recorded keys play, wait until LIST, when it is the list of the trash, shows
+what is being read of the trash (FINISH-IN-PLAY)."
+  (let ((job (and (live-buffer-p list) (tuatara.buffer:buffer-local list 'trash-read))))
+    (when (and job (member job tuatara.runtime:*jobs*))
+      (finish-in-play job)
+      (unless (eq (trash-read-status job) :done) (note-command-failed)))))
+
+(defmethod rimu-entry-file ((mode rimu-trash-mode) list entry)
+  "The thing's file, where it lies in the trash."
+  (declare (ignore list))
+  (let ((thing (entry-member entry)))
+    (and thing (trashed-files-path thing))))
+
 (keep-shown-current 'rimu-trash-mode
                     (lambda (list) (declare (ignore list)) *trash-changes*)
                     (lambda (list window) (declare (ignore window)) (rimu-trash-read list)))
@@ -408,9 +422,9 @@ the trash, and why said; LIST read again after."
                         when why collect (cons thing why)))
          (things (remove-if (lambda (thing) (assoc thing refused)) things)))
     (cond ((/= (length things) (length (trash-sound-things things)))
-           (message "Not put back: ~a" +trash-unsound-words+))
+           (refuse "Not put back: ~a" +trash-unsound-words+))
           ((null things)
-           (message "Not put back: ~{~a~^; ~}" (trash-refused-words refused)))
+           (refuse "Not put back: ~{~a~^; ~}" (trash-refused-words refused)))
           ((trash-ask-restore things refused)
            (let* ((infos (make-hash-table :test 'equal))
                   (pairs (loop for thing in things
@@ -422,7 +436,8 @@ the trash, and why said; LIST read again after."
                (rimu-start-operation :restore pairs list
                                      :left (trash-refused-words refused)
                                      :along (lambda (path) (gethash path infos))
-                                     :then (lambda ()
+                                     :then (lambda (operation)
+                                             (declare (ignore operation))
                                              (when (live-buffer-p list)
                                                (unmark-list list)
                                                (rimu-trash-read list))))))))))
@@ -436,7 +451,8 @@ taken away and the list read again once that is done."
       (setf (gethash (trashed-files-path thing) infos) (trashed-info-path thing)))
     (rimu-start-operation :delete (mapcar (lambda (thing) (list (trashed-files-path thing))) things) list
                           :along (lambda (path) (gethash path infos))
-                          :then (lambda ()
+                          :then (lambda (operation)
+                                  (declare (ignore operation))
                                   (when (live-buffer-p list)
                                     (unmark-list list)
                                     (rimu-trash-read list))))))
@@ -446,7 +462,7 @@ taken away and the list read again once that is done."
 background (TRASH-DELETE-THINGS); they cannot be put back."
   (let ((things (trash-things-of list keys)))
     (cond ((/= (length things) (length (trash-sound-things things)))
-           (message "Not deleted: ~a" +trash-unsound-words+))
+           (refuse "Not deleted: ~a" +trash-unsound-words+))
           ((ask-list-question (yes-or-no-p* :end " for good?")
              (list-question "Delete" "thing" things
                             :name-of #'trashed-shown-name
@@ -489,9 +505,9 @@ to have links in it, or not to be yours, stays, and that is said."
          (shown (tuatara.buffer:buffer-local list 'trash-things))
          (things (trash-sound-things shown))
          (left (- (length shown) (length things))))
-    (cond ((null (tuatara.buffer:buffer-local list 'trash-read-at)) (message "The trash is still being read"))
-          ((null shown) (message "The trash is empty"))
-          ((null things) (message "Not deleted: ~a" +trash-unsound-words+))
+    (cond ((null (tuatara.buffer:buffer-local list 'trash-read-at)) (refuse "The trash is still being read"))
+          ((null shown) (refuse "The trash is empty"))
+          ((null things) (refuse "Not deleted: ~a" +trash-unsound-words+))
           ((and (yes-or-no-p* (format nil "Empty the trash, ~d thing~:p, for good?" (length things))
                               :details (and (plusp left)
                                             (format nil "~d thing~:p left as ~:*~[~;it is~:;they are~]: ~a"

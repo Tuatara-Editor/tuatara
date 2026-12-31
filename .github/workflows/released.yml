@@ -1,5 +1,5 @@
-# Installs the newest release's packages in Fedora, Ubuntu and Arch as they are
-# today and runs Tuatara there, once a week (tools/distro-packages.sh
+# Installs the newest release's packages in Fedora, openSUSE, Ubuntu and Arch as
+# they are today and runs Tuatara there, once a week (tools/distro-packages.sh
 # --released): a program of the system's that changed since the release, such
 # as an ImageMagick Tuatara can no longer use, is found here first. Nothing is
 # built or published; a run that fails is told by GitHub's own mail. Run by

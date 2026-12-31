@@ -291,13 +291,10 @@ list opened as usual is not opened, and that is said."
                                     (:here #'show-buffer)
                                     (:display #'rimu-display-show))))
           ((and safe (not (tuatara.io:safe-visit-p buffer)))
-           (refuse (substitute-command-keys
-                    "~a does not open safely from here: open the directory safely, then \\[git-rewind]"
-                    :for-format t)
+           (refuse "~a does not open safely from here: open the directory safely, then \\[git-rewind]"
                    (escape-controls (tuatara.io:listed-name entry))))
           ((eq where :display)
-           (refuse (substitute-command-keys "~a is listed only in this list: \\<rimu-mode>\\[rimu-open] lists it"
-                                            :for-format t)
+           (refuse "~a is listed only in this list: \\<rimu-mode>\\[rimu-open] lists it"
                    (escape-controls (tuatara.io:listed-name entry))))
           (t (rimu-enter buffer (directory-name path :clean t))))))
 

@@ -184,7 +184,7 @@ what the list does then (LIST-ENTRY-STEPPED); say so when there is none."
          (entry (list-step-entry list direction :test (lambda (entry) (not (list-heading-p list entry))))))
     (if entry
         (list-entry-stepped (buffer-major-mode list) list entry)
-        (message (if (plusp direction) "No more below" "No more above")))))
+        (refuse "No more ~:[above~;below~]" (plusp direction)))))
 
 (define-command list-next-entry ()
   "Go to the next entry of the list, the start of its first line, passing

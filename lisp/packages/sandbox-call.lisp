@@ -6,8 +6,8 @@
 ;;;; (TUATARA.IO:SANDBOX-RUN) as any program decoding a file is. It sees its
 ;;;; own program, the package's files and what was compiled of them, and the
 ;;;; files it is given, all read only and where they are, and one directory
-;;;; it writes in; no home directory, no network, its time and memory limited.
-;;;; It loads the package from what was compiled when the editor loaded it,
+;;;; it writes in, or none; no home directory, no network, its time and memory
+;;;; limited. It loads the package from what was compiled when the editor loaded it,
 ;;;; compiling nothing, calls the function asked for, and says what that
 ;;;; returned as JSON, the only thing the editor reads of what it says. What
 ;;;; it wrote stays in the directory, for the package to read within limits,
@@ -237,16 +237,17 @@ its path; NIL when none changed."
   "Run FUNCTION, a symbol naming a function of the package calling, in a
 Tuatara of its own shut in by the sandbox, on INPUTS and DIRECTORY: there it
 is called as (apply FUNCTION INPUTS DIRECTORY ARGUMENTS), INPUTS the paths of
-files or directories it may read, DIRECTORY one it writes in. This is how a
-package takes a file from outside apart without parsing it in the editor,
-and Tuatara itself too: FUNCTION may be one of its own (in TUATARA.DEFAULTS),
-run with no package loaded. Each of INPUTS is a path or a descriptor open on
-a file or directory (as CALL-WITH-FILE gives one). A path is opened here,
-once; a descriptor is the file the caller checked and summed through it,
-whatever is put at its path meanwhile. Each is shown read only where it
-really is, and FUNCTION is given that path, a directory's ending in /. Its
-stamp is taken before FUNCTION runs and again once it has ended: an input
-changed meanwhile spoils what it gave (:CHANGED).
+files or directories it may read, DIRECTORY one it writes in, or NIL for a
+function that leaves nothing written: what it writes all the same is in the
+sandbox's memory, gone when it ends. This is how a package takes a file from
+outside apart without parsing it in the editor, and Tuatara itself too: FUNCTION
+may be one of its own (in TUATARA.DEFAULTS), run with no package loaded. Each of
+INPUTS is a path or a descriptor open on a file or directory (as CALL-WITH-FILE
+gives one). A path is opened here, once; a descriptor is the file the caller
+checked and summed through it, whatever is put at its path meanwhile. Each is
+shown read only where it really is, and FUNCTION is given that path, a
+directory's ending in /. Its stamp is taken before FUNCTION runs and again once
+it has ended: an input changed meanwhile spoils what it gave (:CHANGED).
 That Tuatara sees its own program, the files of the package and of those it is
 built on (PACKAGES-BUILT-ON), and what was compiled of them, and the directory
 of fetched packages, read only, INPUTS read only, their access times
@@ -281,9 +282,9 @@ it wrote were taken away. Refused when FUNCTION is no function of a package
 loaded nor of Tuatara's own; a FILE-SYSTEM-ERROR when an input is neither a
 file nor a directory."
   (let ((place (function-package-place function))
-        (directory (tuatara.io:slash-ended (tuatara.io:native directory)))
+        (directory (and directory (tuatara.io:slash-ended (tuatara.io:native directory))))
         (open-inputs '()) (opened '()))
-    (unless (eq (tuatara.io:path-kind directory) :directory)
+    (unless (or (null directory) (eq (tuatara.io:path-kind directory) :directory))
       (refuse "~a is not a directory" (abbreviated-path directory)))
     (unwind-protect
          (progn
@@ -292,7 +293,8 @@ file nor a directory."
                (when own (push fd opened))
                (push (list fd path) open-inputs)))
            ;; written by a program taking files from outside apart, whatever they are
-           (mark-from-outside directory (or (second (car (last open-inputs))) directory))
+           (when directory
+             (mark-from-outside directory (or (second (car (last open-inputs))) directory)))
            (sandbox-call-opened place function (reverse open-inputs) directory arguments seconds memory file-limit
                                 progress cancel label))
       (dolist (fd opened) (tuatara.runtime:close-fd-quietly fd "an input read shut in")))))
@@ -325,7 +327,7 @@ them: its four values."
                                             collect (tuatara.io:slash-ended package-directory)
                                             collect (compiled-directory-of package-directory))
                                       (loop for (fd path) in inputs collect (cons fd path)))
-                 :writable (list directory)
+                 :writable (and directory (list directory))
                  :files (list (cons *sandbox-call-request*
                                     (sandbox-call-request place function paths directory arguments)))
                  :environment (append (list (list *sandbox-call-variable* "1") (list "TUATARA_HEAP_DECIDED" "1"))
@@ -335,7 +337,9 @@ them: its four values."
                 (values nil :failed (princ-to-string condition))))
           (declare (ignore output))
           (multiple-value-bind (removed whole)
-              (tuatara.io:remove-special-entries directory :limit *sandbox-call-most-entries*)
+              (if directory
+                  (tuatara.io:remove-special-entries directory :limit *sandbox-call-most-entries*)
+                  (values 0 t))
             (let ((changed (sandbox-call-inputs-changed inputs before)))
               (multiple-value-bind (result reported) (funcall heard)
                 (cond (changed

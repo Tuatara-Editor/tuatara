@@ -71,24 +71,40 @@ O(RELATIVES)."
           for there in elsewhere
           collect (if there (pop entries) (rimu-found-entry directory relative)))))
 
+(defun rimu-entry-named (entry name)
+  "ENTRY, a TUATARA.IO:LISTED, under NAME, as it was known otherwise."
+  (tuatara.io:make-listed name (tuatara.text:string-octets name) (tuatara.io:listed-stamp entry)
+                          (tuatara.io:listed-used entry) (tuatara.io:listed-device entry)
+                          (tuatara.io:listed-target entry) (tuatara.io:listed-target-stamp entry)
+                          (tuatara.io:listed-label entry) (tuatara.io:listed-target-failure entry)
+                          (tuatara.io:listed-unread entry)))
+
 (defun rimu-found-renamed (buffer from to)
   "Have the list of files found BUFFER list the file at FROM, renamed TO, both
 native paths, where it stood under its new name, once it is read again; true
-when it lists that file. Only that file is looked at. O(entries)."
+when it lists that file, each time it does when it was given it more than once.
+Only that file is looked at, and one on another machine not until the list is read
+again: what was known of it is shown till then. O(entries)."
   (let* ((directory (rimu-list-directory buffer))
          (entries (rimu-listing-entries (rimu-list-listing buffer)))
          (spec (rimu-found-p buffer))
-         (at (position-if (lambda (entry) (string= from (rimu-path directory entry))) entries))
-         (entry (and at (rimu-found-entry directory (subseq to (length directory))))))
+         (listed (remove-if-not (lambda (entry) (string= from (rimu-path directory entry))) entries))
+         (entry (and (plusp (length listed))
+                     (if (remote-name-p to)
+                         (rimu-entry-named (aref listed 0) (subseq to (length directory)))
+                         (rimu-found-entry directory (subseq to (length directory))))))
+         (same (getf spec :same)))
     (when entry
-      (let ((given (assoc from (getf spec :paths) :test #'string=)) (same (getf spec :same)))
-        (when given
-          (setf (getf (tuatara.buffer:buffer-local buffer 'rimu-found) :paths)
-                (substitute (cons to (cdr given)) given (getf spec :paths) :test #'eq)))
-        (when same
-          (setf (gethash (tuatara.io:listed-name entry) same)
-                (gethash (tuatara.io:listed-name (aref entries at)) same))))
-      (setf (aref entries at) entry))))
+      (when (getf spec :paths)
+        (setf (getf (tuatara.buffer:buffer-local buffer 'rimu-found) :paths)
+              (loop for given in (getf spec :paths)
+                    collect (if (string= from (car given)) (cons to (cdr given)) given))))
+      (when same
+        (setf (gethash (tuatara.io:listed-name entry) same)
+              (gethash (tuatara.io:listed-name (aref listed 0)) same)))
+      (loop for old across listed
+            do (setf (aref entries (position old entries :test #'eq)) (copy-structure entry)))
+      t)))
 
 (defun rimu-entry-source (buffer entry)
   "Where the rimu list BUFFER reads ENTRY from: the list's own source

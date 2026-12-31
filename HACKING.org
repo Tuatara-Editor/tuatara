@@ -126,11 +126,12 @@ home directory or the account). Everything it carries is the last commit's; as
 the grammars and the terminal library are built from the working tree, it stops
 while =syntax/=, =lisp/terminal/= or =tools/= have changes not committed.
 =tools/appimage.sh= makes an AppImage of it (it takes its libraries from Ubuntu
-26.04, in a podman container), and =tools/distro-packages.sh= Fedora, Ubuntu and
-Arch packages (each made by its system's own tools in a podman container, made
-by =TUATARA_PACKAGER=, a name and address as "Name <address>", or else the
-project's name; =--check= installs each in a new container and runs it: Tuatara
-colours code only where its sandbox runs, and bwrap cannot mount a =/proc= of
+26.04, in a podman container), and =tools/distro-packages.sh= packages for
+Fedora and openSUSE (one rpm), Ubuntu and Arch (each made by its system's own
+tools in a podman container, made by =TUATARA_PACKAGER=, a name and address as
+"Name <address>", or else the project's name; =--check= installs each in a new
+container of each system it is for and runs it:
+Tuatara colours code only where its sandbox runs, and bwrap cannot mount a =/proc= of
 its own under podman's masks over =/proc= or its SELinux label, so the check's
 container is made without those, =/sys= still masked and seccomp kept). How a
 package is made and checked in its system's container is =tools/packaging.sh=,
@@ -183,12 +184,12 @@ record, =tuatara-VERSION.attestation.json= beside them, which =gh attestation
 verify= checks), and makes a draft release with =SHA256SUMS= and the notes of
 =.github/release-notes.md=; "What changed" is written there before it is
 published. Run by hand from the Actions tab, it builds the files of a branch
-without releasing them. The repositories dnf, apt and pacman update from are
-made by the repository tuatara-repositories from each published release's
+without releasing them. The repositories dnf, zypper, apt and pacman update
+from are made by the repository tuatara-repositories from each published release's
 packages; run its workflow /Publish/ after publishing, or it follows within six
 hours. Once a week =.github/workflows/released.yml= installs the newest
-release's packages in Fedora, Ubuntu and Arch as they are that day and runs them
-(=tools/distro-packages.sh --released=, which you can run here too), so that a
+release's packages in Fedora, openSUSE, Ubuntu and Arch as they are that day
+and runs them (=tools/distro-packages.sh --released=, which you can run here too), so that a
 program of the system's that Tuatara can no longer use is found between
 two releases; each check has M-x self-check draw a test picture with the
 system's own ImageMagick. The Lisp libraries are checked against
@@ -442,7 +443,7 @@ goes to the source of anything.
 C libraries (GTK, ncurses, tree-sitter, the terminal library) are called
 through SBCL's own foreign calls (=sb-alien=), loaded when first needed by
 =foreign-library-p=: a function by =define-c-function=
-(=src/runtime/resources.lisp=), text given to C by =with-c-string= and read
+(=src/runtime/c-functions.lisp=), text given to C by =with-c-string= and read
 back by =sap-string= (=src/io/posix.lisp=).
 Each function made by =define-c-function= is declared inline, so a call costs
 what the bare call does and makes no garbage, which matters for the system calls
@@ -639,7 +640,11 @@ package most often needs:
   ended. outlook's labels are kept so.
   =write-private-copy= makes a private copy of a file in the cache.
   =copy-file-checked= copies a file and checks the copy's SHA-256
-  against the original's.
+  against the original's before the copy has its name.
+  =copy-files-untrusted= copies many files from outside so, each copy
+  marked or remembered as come from outside, and tells of them once all
+  are on the disk. =remote-name-p= tells a path on another machine,
+  which neither copies.
 - Reports of sums :: Work that sums or verifies many files tells of them in one
   form, the one ~M-x sha256-sum~ uses in a list of files. =make-sums-report=
   takes the title and what may become of a file, the gravest first;
@@ -879,7 +884,7 @@ says what it is for.
   JPEG; ImageMagick's =jp2:reduce-factor= gives a crop of the reduced picture
   (7.1.2-32), so JPEG 2000 is decoded whole.
 - C is called through functions made with =define-c-function=
-  (=src/runtime/resources.lisp=), one for each C function, with the types
+  (=src/runtime/c-functions.lisp=), one for each C function, with the types
   =c-type= knows; text goes to C and comes back in UTF-8 without garbage. Not
   a bare =sb-alien:alien-funcall=. The library is loaded first with
   =foreign-library-p=.

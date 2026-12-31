@@ -250,6 +250,8 @@ when none is asked for (*ORG-NOTIFY-ALARMS*)."
                               (format nil "install one of ~{~a~^, ~}" *org-notify-sound-players*)
                               :how "apart from the editor")))
 
+(set-self-check-words :alarm 'org-notify-sound-self-check-words)
+
 (defun org-notify-alarm ()
   "Set off the alarms an agenda entry told brings, as *ORG-NOTIFY-ALARMS* asks:
 the mode lines alight, the bell of every screen, a sound. In debug mode the

@@ -361,7 +361,7 @@ files; at the end wait for the saves to end."
         do (tuatara.runtime:job-check-stop)
            (destructuring-bind (given . lines) (pop (write-back-job-files job))
              (let* ((path (or (ignoring-errors-reported ("following the links of ~a" given)
-                                     (tuatara.io:resolve-links given :writing "save"))
+                                (tuatara.io:resolve-links given :writing "save"))
                                    given))
                     (why (path-write-refusal job path)))
                (if why

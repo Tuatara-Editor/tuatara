@@ -232,6 +232,15 @@ this thread are given up (ASK-ON-EDITOR): bound while ssh run by another
 program may ask, which ends before they are answered when that program
 does.")
 
+(sb-ext:defglobal **questions-from-work** (list 0)
+  "A list whose car counts the questions work in the background waits to have
+answered (ASK-ON-EDITOR).")
+
+(defun question-from-work-p ()
+  "True while work in the background waits for the answer to a question it handed
+to the editor's thread (ASK-ON-EDITOR), put to you or still to be."
+  (plusp (car **questions-from-work**)))
+
 (defun ask-on-editor (ask)
   "What ASK, a function of no arguments that puts a question in the
 minibuffer, gives on the editor's thread: run at once on that thread, else as
@@ -243,9 +252,10 @@ as it is given up is wiped."
       (let ((awaited (make-awaited-answer))
             (given-up *questions-given-up*)
             (taken nil))
-        (defer-action (lambda () (ask-for-awaited awaited ask)))
+        (sb-ext:atomic-incf (car **questions-from-work**))
         (unwind-protect
-             (progn (tuatara.runtime:wait-until (lambda ()
+             (progn (defer-action (lambda () (ask-for-awaited awaited ask)))
+                    (tuatara.runtime:wait-until (lambda ()
                                                   (tuatara.runtime:job-check-stop)
                                                   (or (eq :answered (awaited-answer-state awaited))
                                                       (and given-up (car given-up))
@@ -257,6 +267,7 @@ as it is given up is wiped."
                         (if (and given-up (car given-up))
                             (progn (wipe-string (awaited-answer-answer awaited)) nil)
                             (awaited-answer-answer awaited)))))
+          (sb-ext:atomic-decf (car **questions-from-work**))
           (unless taken (abandon-awaited awaited))))
       (funcall ask)))
 

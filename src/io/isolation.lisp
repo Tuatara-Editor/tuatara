@@ -653,11 +653,12 @@ NIL, for a buffer without a file."
 
 (defun buffer-plaintext-p (buffer)
   "True when BUFFER holds text decrypted in it, all of it or a part, from the
-moment it was: the one question whatever would take a buffer's text out of it
-asks. Such text is kept from the disk and from other programs: auto-save, the
-session, scratch files, the git gutter, the clipboard, language servers,
-formulas drawn by LaTeX, word completion elsewhere, notifications, exports and
-code files leave it alone."
+moment it was, or text about to be encrypted for the first time, from the
+choice of keys until that save has ended: the one question whatever would take
+a buffer's text out of it asks. Such text is kept from the disk and from other
+programs: auto-save, the session, scratch files, the git gutter, the clipboard,
+language servers, formulas drawn by LaTeX, word completion elsewhere,
+notifications, exports and code files leave it alone."
   (tuatara.buffer:buffer-local buffer :plaintext))
 
 (defun (setf buffer-plaintext-p) (value buffer)

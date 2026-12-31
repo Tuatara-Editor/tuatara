@@ -427,55 +427,9 @@ and has changed since it last was."
   "True while a formatter or a language server lays out BUFFER's text or a part of it."
   (or (formatting-p buffer) (plusp (tuatara.buffer:buffer-local buffer 'formats-asked 0))))
 
-(defun put-off-save (buffer)
-  "Have the save of BUFFER being made wait until its text is laid out
-\(MAKE-WAITING-SAVES), after those that wait already: the file it writes and
-what is to follow it are kept. One that asks for no more than the last that
-waits is that one."
-  (let* ((waiting (tuatara.buffer:buffer-local buffer 'waiting-saves))
-         (last (first (last waiting))))
-    (unless (and last (null *save-then*) (equal *save-path* (car last)))
-      (setf (tuatara.buffer:buffer-local buffer 'waiting-saves)
-            (append waiting (list (cons *save-path* *save-then*)))))))
-
 (defun forget-waiting-saves ()
-  "Give up every save that waits for its text to be laid out (PUT-OFF-SAVE), saying nothing."
-  (dolist (buffer tuatara.buffer:*buffers*)
-    (setf (tuatara.buffer:buffer-local buffer 'waiting-saves) nil)))
-
-(defun make-waiting-saves (buffer)
-  "Make the saves of BUFFER that waited for its text to be laid out
-\(PUT-OFF-SAVE), one after another in the order they were asked for, each once
-the one before has ended, however it did. One that cannot be made says why, and
-the others are made still. What was to follow a save done follows once all are
-made, as it may kill the buffer, and in the order of the saves."
-  (let ((saves (shiftf (tuatara.buffer:buffer-local buffer 'waiting-saves) nil))
-        (made nil) (followed '()))
-    (labels ((follow ()
-               ;; each as a command of its own, as after any save in the background
-               (dolist (then (reverse (shiftf followed '())))
-                 (let ((then then)) (defer-action (lambda () (funcall then buffer))))))
-             (after (then)
-               ;; the last save's comes as MADE is set: behind those that wait already, not before them
-               (and then (lambda (b)
-                           (declare (ignore b))
-                           (push then followed)
-                           (when made (follow)))))
-             (next ()
-               (let ((running (find-if #'tuatara.io:save-job-p (tuatara.runtime:jobs-of buffer))))
-                 (cond (running (tuatara.runtime:when-job-taken-in running #'next))
-                       ((and saves (live-buffer-p buffer))
-                        (destructuring-bind (path . then) (pop saves)
-                          (handling-errors-reported ("saving ~a once formatted" (tuatara.buffer:buffer-name buffer))
-                              (save-buffer-with-care buffer :path path :then (after then))
-                            ;; its words say already what is not saved
-                            (tuatara.runtime:quit (e) (message "~a" (or (tuatara.runtime:quit-words e) "Quit")))
-                            (error (e) (message "~a is not saved: ~a" (tuatara.buffer:buffer-name buffer)
-                                                (failure-words e :said t)))))
-                        (next))
-                       (t (setf made t)
-                          (follow))))))
-      (when saves (next)))))
+  "Give up every save that waits for its text to be laid out (GIVE-UP-WAITING-SAVES)."
+  (mapc #'give-up-waiting-saves tuatara.buffer:*buffers*))
 
 (defun format-before-save (buffer)
   "Before BUFFER is saved, when it is to be formatted first (FORMAT-WANTED-P):
@@ -516,5 +470,4 @@ servers send until the one asked has answered; NIL when none is put off."
 (defun install-format ()
   "Have buffers of the languages in *FORMAT-ON-SAVE* formatted before they are saved."
   (pushnew 'format-save-to-come *saves-to-come*)
-  (pushnew 'make-waiting-saves *waiting-save-functions*)
   (pushnew 'format-before-save *before-save-functions*))

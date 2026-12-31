@@ -568,10 +568,9 @@ its arguments in."
             (t
              (let ((definition (assoc key (org-macro-definitions) :test #'string-equal)))
                (when (and (null definition) (org-hiding-kind key))
-                 (refuse (substitute-command-keys "{{{~a(...)}}} hides text only in the enhanced export ~
-                                                   (\\[org-export-latex-pdf-enhanced]), or with a #+macro: ~a ~
-                                                   line of your own"
-                                                  :for-format t)
+                 (refuse "{{{~a(...)}}} hides text only in the enhanced export ~
+                          (\\[org-export-latex-pdf-enhanced]), or with a #+macro: ~a ~
+                          line of your own"
                          key key))
                (when definition
                  (let ((body (cdr definition)))

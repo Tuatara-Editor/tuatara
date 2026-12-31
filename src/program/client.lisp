@@ -236,12 +236,15 @@ dropped on one (--client, --stop, --daemon-socket, --daemons, --receive-file)."
 
 (defun client-environment (&optional far)
   "This program's environment variables a daemon keeps for its client
-\(TUATARA.COMMAND:CLIENT-VARIABLE-P), FAR for a daemon on another machine,
-as (NAME . VALUE)."
+\(TUATARA.COMMAND:CLIENT-VARIABLE-P), and for one on this machine where gpg's keys
+are (TUATARA.COMMAND:*KEY-DIRECTORY-VARIABLE*); FAR for a daemon on another
+machine; as (NAME . VALUE)."
   (loop for setting in (sb-ext:posix-environ)
         for equals = (position #\= setting)
-        when (and equals (tuatara.command:client-variable-p (subseq setting 0 equals) far))
-          collect (cons (subseq setting 0 equals) (subseq setting (1+ equals)))))
+        for name = (and equals (subseq setting 0 equals))
+        when (and equals (or (tuatara.command:client-variable-p name far)
+                             (and (not far) (string= name tuatara.command:*key-directory-variable*))))
+          collect (cons name (subseq setting (1+ equals)))))
 
 (defun client-request (options terminal &key link)
   "What a client started with OPTIONS (READ-OPTIONS) asks of its daemon, a

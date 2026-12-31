@@ -508,3 +508,21 @@ new ones are, and keep the keys the old ones had.")
              (true (search "(M-x daemon-quit)" (tuatara.defaults::lost-changes-words (list lost)))))
         (tuatara.command:define-key global "C-x C-d" 'tuatara.defaults::daemon-quit)
         (tuatara.buffer:kill-buffer lost)))))
+
+(define-test (keys-in-text refusals-name-the-keys-bound)
+  ;; the keys a refusal's own words name are written in, as a message's are, wherever it is caught; what its
+  ;; arguments hold, a file's name or a program's words, is shown as it is
+  (flet ((said (control &rest arguments)
+           (handler-case (apply #'tuatara.runtime:refuse control arguments)
+             (tuatara.runtime:refusal (refusal) (princ-to-string refusal))))
+         (key (named) (tuatara.command:substitute-command-keys named)))
+    (is string= (format nil "No bookmarks (~a sets one)" (key "\\[bookmark-set]"))
+        (said "No bookmarks (\\[bookmark-set] sets one)"))
+    (is string= "kea: s stages it" (said "~a: \\<git-status-mode>\\[git-stage] stages it" "kea"))
+    (is string= "\\[find-file] \\<git-status-mode>~a is not C-x C-s"
+        (said "~a is not \\[save-buffer]" "\\[find-file] \\<git-status-mode>~a"))
+    ;; a key that FORMAT would read as its own
+    (is string= "kea: C-c ~" (said "~a: \\`C-c ~'" "kea"))
+    ;; with no command loop there are no keys to write
+    (let ((tuatara.runtime:*host* (make-instance 'tuatara.runtime:host)))
+      (is string= "kea" (said "~a" "kea")))))

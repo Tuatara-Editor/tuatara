@@ -432,9 +432,9 @@ nothing to choose."
   (let* ((list (current-buffer))
          (section (section-group (list-section-at list))))
     (cond ((not (and (client-p section) (not (client-ended section))))
-           (message "The cursor is not in the group of a running client"))
+           (refuse "The cursor is not in the group of a running client"))
           ((eq *client-kept-without-buffers* :all)
-           (message "Every client stays: *client-kept-without-buffers* is :all"))
+           (refuse "Every client stays: *client-kept-without-buffers* is :all"))
           (t (setf *client-chosen-to-keep* section)
              (buffers-render list)
              (message "Client ~d stays when its last buffer is closed" (client-number section))))))
@@ -451,12 +451,11 @@ none marked the buffer on the current line: taken off when every one of them
 is on the wheel, else put on. The W column of the list shows the place of
 each on the wheel."
   (let ((targets (wheel-targets)))
-    (when targets
-      (if (every (lambda (b) (member b (buffer-wheel))) targets)
-          (wheel-take-off targets)
-          (wheel-put-on targets))
-      (when (typep (buffer-major-mode (current-buffer)) 'buffers-mode)
-        (buffers-render (current-buffer) :keep)))))
+    (if (every (lambda (b) (member b (buffer-wheel))) targets)
+        (wheel-take-off targets)
+        (wheel-put-on targets))
+    (when (typep (buffer-major-mode (current-buffer)) 'buffers-mode)
+      (buffers-render (current-buffer) :keep))))
 
 (define-command buffers-save (:cursors :once)
   "Save the marked buffers (>) that have a file, or with none marked the
@@ -465,9 +464,9 @@ buffer on the current line."
                (lambda (list targets)
                  (let ((files (remove-if-not #'tuatara.buffer:buffer-file targets)))
                    (if (null files)
-                       (message "~:[~a has no file~;~*None of them has a file~]"
-                                (rest targets)
-                                (tuatara.buffer:buffer-name (first targets)))
+                       (refuse "~:[~a has no file~;~*None of them has a file~]"
+                               (rest targets)
+                               (tuatara.buffer:buffer-name (first targets)))
                        (progn (save-buffers-saying files (and (rest files) "Saved ~d buffers"))
                               (buffers-render list)))))
                "buffer"))
@@ -494,9 +493,9 @@ killed together: *Messages* and the scratch buffers are among them."
                        (remove except (if (or (client-p root) (consp root))
                                           (section-members sections root)
                                           (project-buffers root))))))
-    (cond (none (message "~a" (format-with-keys nil "The buffers in no project are not killed together: mark them ~
-                                                  (\\[list-mark-entry]), then \\[list-delete-marked]")))
-          ((null targets) (message "No buffer on this line"))
+    (cond (none (refuse "The buffers in no project are not killed together: mark them ~
+                         (\\<buffers-mode>\\[list-mark-entry]), then \\[list-delete-marked]"))
+          ((null targets) (refuse "No buffer on this line"))
           (t (multiple-value-bind (question details)
                  (list-question "Kill" "buffer" targets
                                 :name-of #'tuatara.buffer:buffer-name
@@ -511,7 +510,7 @@ the question (\"Kill 5 buffers of tuatara\") saying in its details how many
 are in each group of the buffer list (\"3 of client 2\")."
   (let ((targets (project-buffers root t)))
     (if (null targets)
-        (message "No buffer of ~a" (buffer-section-title root))
+        (refuse "No buffer of ~a" (buffer-section-title root))
         (multiple-value-bind (question details)
             (list-question "Kill" "buffer" targets
                            :the nil :name-of #'tuatara.buffer:buffer-name
@@ -554,14 +553,14 @@ each has."
                           ((consp section) (cdr section))
                           (t (let ((b (list-member-at buffer))) (and b (buffer-project b)))))))
           (cond ((and listed (null root) (not (list-member-at buffer)))
-                 (message "The cursor is in no section of the list"))
+                 (refuse "The cursor is in no section of the list"))
                 ((or (null root) (eq root :none))
-                 (message "~a is in no project"
-                          (tuatara.buffer:buffer-name (or (and listed (list-member-at buffer)) buffer))))
+                 (refuse "~a is in no project"
+                         (tuatara.buffer:buffer-name (or (and listed (list-member-at buffer)) buffer))))
                 (t (kill-project-buffers-of-every-client root))))
-        (cond ((and listed (null section)) (message "The cursor is in no section of the list"))
+        (cond ((and listed (null section)) (refuse "The cursor is in no section of the list"))
               ((and (not listed) (or (null section) (eq section :none)))
-               (message "~a is in no project" (tuatara.buffer:buffer-name buffer)))
+               (refuse "~a is in no project" (tuatara.buffer:buffer-name buffer)))
               (t (kill-project-buffers-asked section))))))
 
 (defun install-buffers ()

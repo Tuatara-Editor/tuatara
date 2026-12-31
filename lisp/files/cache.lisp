@@ -1004,7 +1004,7 @@ those in use are not deleted, and said."
   (let* ((items (cache-items-of list keys))
          (busy (remove-if-not (lambda (item) (getf item :in-use)) items))
          (free (set-difference items busy)))
-    (cond ((null free) (message "~:[Nothing to delete~;Not deleted: in use~]" busy))
+    (cond ((null free) (refuse "~:[Nothing to delete~;Not deleted: in use~]" busy))
           ((ask-list-question (yes-or-no-p*)
              (list-question "Delete" "entry" free :name-of (lambda (item) (getf item :name)) :after "from the cache"
                                                   :details (and busy (format nil "~d in use ~:*~[~;stays~:;stay~]."
@@ -1037,7 +1037,7 @@ already are unpinned. A pin keeps only a directory in the cache directory."
                                                 (cache-items-of list keys)))
                           (pin (notevery (lambda (item) (null (getf item :clears))) items)))
                      (if (null items)
-                         (message "Only directories are pinned")
+                         (refuse "Only directories are pinned")
                          (progn (dolist (item items) (pin-cache-directory (getf item :path) pin))
                                 (message "~:[Unpinned~;Pinned~] ~d entr~:@p" pin (length items))
                                 (refill-list list)))))

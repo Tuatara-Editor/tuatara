@@ -32,8 +32,7 @@ the drawers and notes of its tasks folded (*ORG-FOLD-METADATA*)."
   '(:line-scale-function :line-prefix-function :folds :inline-pictures-function :row-pictures-function
     :tall-lines-function :line-float-function :float-before-function :inline-pictures inline-picture-blocks
     org-indent org-links-literal org-state org-parts org-fresh-returns org-hidden org-hidden-anchors
-    org-src-colours org-colours org-laid-out-ranges org-formula-preamble org-global-view
-    org-save-again)
+    org-src-colours org-colours org-laid-out-ranges org-formula-preamble org-global-view)
   "The buffer-locals Org mode gives a buffer, each let go of as it leaves the
 mode: its view (indentation, signs, folds, large headlines, pictures), its
 parse and its parts, and what is kept from them.")

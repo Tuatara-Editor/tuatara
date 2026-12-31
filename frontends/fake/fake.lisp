@@ -105,6 +105,11 @@ terminal, whose font is not its own.")
    (cell-pixels :initarg :cell-pixels :initform nil :accessor fake-cell-pixels
                 :documentation "The width and height in pixels of a cell of the fake screen, as a
 list, when it shows pictures; NIL when it shows none.")
+   (picture-cells :initarg :picture-cells :initform nil :accessor fake-picture-cells
+                  :documentation "The most cells either way of a picture on the fake screen, as a terminal has them, or
+NIL for a window.")
+   (pictures-written :initarg :pictures-written :initform nil :accessor fake-pictures-written
+                     :documentation "True when the fake screen's pictures are taken to be sent to another machine.")
    (images :initform '() :accessor fake-images
            :documentation "The pictures put in the last frame, each (IMAGE ROW COLUMN COLUMNS ROWS
 OFFSET), in the order put.")
@@ -122,13 +127,16 @@ first; only for a fake window (FONT-STEPS set)."))
 (tuatara.runtime:document-accessors 'fake-frontend)
 
 (defun make-fake-frontend (&key (width 40) (height 8) (colours 256) font-steps fonts font-faces desktop-style
-                                desktop-style-words cell-pixels joining (keep-history t)
+                                desktop-style-words cell-pixels picture-cells pictures-written joining
+                                (keep-history t)
                                 (at-end (constantly nil)))
   "Return a fake frontend with a WIDTH by HEIGHT screen showing COLOURS colours.
 FONT-STEPS, a number, makes it a window whose font can be scaled. FONTS is the
 font families it offers, FONT-FACES what it lists of them with their variants,
 and DESKTOP-STYLE the desktop's style it reports. CELL-PIXELS, a list of a
-cell's width and height in pixels, makes it show pictures. JOINING, another
+cell's width and height in pixels, makes it show pictures; PICTURE-CELLS, the
+most cells of one, makes it show them in cells as a terminal does, and
+PICTURES-WRITTEN as one on another machine. JOINING, another
 fake frontend, makes it paint another frame of that one's editor: the two read
 their events from one queue. KEEP-HISTORY false keeps only the last frame
 painted, for a run of many keys whose memory is measured. AT-END, a function of
@@ -136,7 +144,8 @@ no arguments, is asked when no event is left whether the session goes on."
   (make-instance 'fake-frontend :width width :height height :colours colours :font-steps font-steps
                                 :fonts fonts :font-faces font-faces :desktop-style desktop-style
                                 :desktop-style-words desktop-style-words
-                                :cell-pixels cell-pixels :keep-history keep-history :at-end at-end
+                                :cell-pixels cell-pixels :picture-cells picture-cells
+                                :pictures-written pictures-written :keep-history keep-history :at-end at-end
                                 :source (if joining (fake-source joining) (cons '() nil))
                                 :wake (if joining
                                           (fake-wake joining)
@@ -148,7 +157,8 @@ no arguments, is asked when no event is left whether the session goes on."
     (make-fake-frontend :width (fake-width f) :height (fake-height f) :colours (fake-colours f) :font-steps 0
                         :fonts (fake-fonts f) :font-faces (fake-font-faces f) :desktop-style (fake-desktop-style f)
                         :desktop-style-words (fake-desktop-style-words f)
-                        :cell-pixels (fake-cell-pixels f) :joining f :keep-history (fake-keep-history f))))
+                        :cell-pixels (fake-cell-pixels f) :picture-cells (fake-picture-cells f)
+                        :pictures-written (fake-pictures-written f) :joining f :keep-history (fake-keep-history f))))
 
 (defun fake-events (frontend)
   "The events queued on FRONTEND and not yet delivered, in order."
@@ -159,6 +169,18 @@ no arguments, is asked when no event is left whether the session goes on."
 
 (defmethod tuatara.frontend:frontend-cell-pixels ((f fake-frontend))
   (values-list (fake-cell-pixels f)))
+
+(defmethod tuatara.frontend:frontend-picture-cells ((f fake-frontend))
+  (fake-picture-cells f))
+
+(defmethod tuatara.frontend:frontend-picture-scale ((f fake-frontend) image columns rows)
+  (if (fake-picture-cells f)
+      (destructuring-bind (width height) (fake-cell-pixels f)
+        (nth-value 2 (tuatara.frontend:image-cells image columns rows width height (fake-picture-cells f))))
+      (call-next-method)))
+
+(defmethod tuatara.frontend:frontend-pictures-written-p ((f fake-frontend))
+  (fake-pictures-written f))
 
 (defmethod tuatara.frontend:frontend-put-image ((f fake-frontend) image row column columns rows &optional offset)
   (push (list image row column columns rows offset) (painting-images (fake-painting f))))

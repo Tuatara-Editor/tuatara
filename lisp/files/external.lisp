@@ -123,8 +123,8 @@ before the name, and the program as given; NIL when it gives none."
         (let ((words (opener-words (cdr entry))))
           (unless words
             (refuse "*open-externally-programs*: the program for ~a is not a name, ~
-                    or a list of a name and its arguments"
-                   (car entry)))
+                     or a list of a name and its arguments"
+                    (car entry)))
           (values (tuatara.io:find-program (first words)) (rest words) (first words)))))))
 
 (defun external-opener (type)
@@ -508,6 +508,8 @@ answered e, the file itself, whatever its kind, which may run what it holds."
                                                                          (outside-program-install-words :open))
                                       :how "on asking for untrusted files (O in a list or a PDF)")
             (mapcar #'car *open-externally-programs*))))
+
+(set-self-check-words :external 'external-program-words)
 
 (defun install-open-externally ()
   "Bind \\`O' in lists of directories and PDFs' views to open the file in the

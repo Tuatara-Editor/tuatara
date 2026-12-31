@@ -112,14 +112,14 @@ PARSED and FLAGS), those it cannot be given left out."
 last changed.")
 
 (defvar *toggle-pattern-kind* nil
-  "While a question other than a search's asks for a pattern (READ-PATTERN,
-\\[search-in-files]): a function of no arguments that switches it between a
+  "While a question other than a search's asks for a pattern
+(CALL-WITH-PATTERN-QUESTION, \\[search-in-files]): a function of no arguments that switches it between a
 regular expression and literal text, for \\[search-toggle-regex].")
 (pushnew '*toggle-pattern-kind* *question-variables*)
 
 (defvar *pattern-finish* nil
-  "While READ-PATTERN asks: a function of no arguments that ends its question
-when what is typed can be used, and otherwise says why in the prompt.")
+  "While CALL-WITH-PATTERN-QUESTION asks: a function of no arguments that ends its
+question when what is typed can be used, and otherwise says why in the prompt.")
 (pushnew '*pattern-finish* *question-variables*)
 
 (defvar *pattern-keymap* (make-keymap :name "pattern")
@@ -168,6 +168,39 @@ REGEX is true, else literal text with every special character escaped
 \(SEARCH-QUOTE)."
   (if regex text (search-quote text t :parsed nil)))
 
+(defun pattern-problem-memo (problem)
+  "A function of a text and whether it is a regular expression giving what
+PROBLEM, a function of the same, says of them, worked out once while both stay
+as they were: a question's prompt asks at every redraw."
+  (let ((checked (list nil)))
+    (lambda (text regex)
+      (let ((key (cons text regex)))
+        (if (equal (car checked) key)
+            (cdr checked)
+            (cdr (setf checked (cons key (funcall problem text regex)))))))))
+
+(defun call-with-pattern-question (words ask &optional (problem #'pattern-problem))
+  "Ask a question whose answer is a pattern, for what WORDS says is done with
+it: call ASK, which reads it with *PATTERN-ANSWER-KEYMAP*, while
+\\<pattern>\\[search-toggle-regex] switches between a regular expression and
+literal text and \\<pattern-answer>\\[pattern-finish] takes what is typed only
+when it can be used. ASK is given two functions: one of what is typed giving
+the question's prompt (PATTERN-PROMPT, with why it cannot be used), and one of
+no arguments, true while a regular expression is asked for. PROBLEM, a
+function of the text and that, says why it cannot be used, or NIL. Returns
+what ASK returns, and as a second value whether a regular expression was asked
+for at the end."
+  (let* ((regex t)
+         (problem (pattern-problem-memo problem))
+         (*toggle-pattern-kind* (lambda () (setf regex (not regex))))
+         (*pattern-finish* (lambda ()
+                             (unless (funcall problem (editor-minibuffer-text *editor*) regex)
+                               (finish-minibuffer)))))
+    (values (funcall ask
+                     (lambda (text) (pattern-prompt regex words (funcall problem text regex)))
+                     (lambda () regex))
+            regex)))
+
 (defun read-pattern (words &key (initial "") count escapes)
   "Ask for a pattern for what WORDS says is done with it (\"keep lines\"), the
 prompt naming its kind first as a search's does (Regex keep lines: ).
@@ -185,31 +218,23 @@ and returns two values, as PATTERN-COUNT-UPDATE does: true while it counts,
 and what to show before the prompt. Returns what was typed, kept among the
 patterns typed before, and as a second value whether it is a regular
 expression."
-  (let* ((editor *editor*) (regex t)
-         ;; the last text and kind looked at, and why it cannot be used: worked out once
-         (checked (list nil)))
-    (labels ((typed () (editor-minibuffer-text editor))
-             (problem (text)
-               (let ((key (cons text regex)))
-                 (if (equal (car checked) key)
-                     (cdr checked)
-                     (cdr (setf checked (cons key (pattern-problem (if escapes
-                                                                       (typed-pattern text regex)
-                                                                       text)
-                                                                   regex)))))))
-             (prompt (text) (pattern-prompt regex words (problem text))))
-      (let ((text (let ((*toggle-pattern-kind* (lambda () (setf regex (not regex))))
-                        (*pattern-finish* (lambda () (unless (problem (typed)) (finish-minibuffer)))))
-                    (read-string (prompt initial)
-                                 :initial initial :keymap *pattern-answer-keymap*
-                                 :history (lambda () (patterns-as-asked :regex regex :escapes escapes))
-                                 :changed (lambda (text)
-                                            (declare (ignore text))
-                                            (setf *last-typed* (get-internal-real-time)))
-                                 :update (lambda ()
-                                           (multiple-value-bind (going shown)
-                                               (if count (funcall count (typed) regex) (values nil nil))
-                                             (values going (prompt (typed)) shown)))))))
-        ;; kept as it was meant, as the question's caller reads it
-        (keep-typed-pattern (make-pattern-entry (if escapes (typed-pattern text regex) text) regex))
-        (values text regex)))))
+  (multiple-value-bind (text regex)
+      (call-with-pattern-question
+       words
+       (lambda (prompt kind)
+         (flet ((typed () (editor-minibuffer-text *editor*)))
+           (read-string (funcall prompt initial)
+                        :initial initial :keymap *pattern-answer-keymap*
+                        :history (lambda () (patterns-as-asked :regex (funcall kind) :escapes escapes))
+                        :changed (lambda (text)
+                                   (declare (ignore text))
+                                   (setf *last-typed* (get-internal-real-time)))
+                        :update (lambda ()
+                                  (multiple-value-bind (going shown)
+                                      (if count (funcall count (typed) (funcall kind)) (values nil nil))
+                                    (values going (funcall prompt (typed)) shown))))))
+       (lambda (text regex)
+         (pattern-problem (if escapes (typed-pattern text regex) text) regex)))
+    ;; kept as it was meant, as the question's caller reads it
+    (keep-typed-pattern (make-pattern-entry (if escapes (typed-pattern text regex) text) regex))
+    (values text regex)))

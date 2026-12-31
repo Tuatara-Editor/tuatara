@@ -434,7 +434,7 @@ were evaluated from in this session."
                           (or (macro-function symbol) (typep (fdefinition symbol) 'generic-function)))
                      (and (eq type :function) (init-file-definition symbol)))
           do (loop for (source . description) in (ignoring-errors-reported ("finding where ~s is defined" symbol)
-                                                    (definition-sources symbol type))
+                                                   (definition-sources symbol type))
                    do (let* ((path (sb-introspect:definition-source-pathname source))
                              (offset (sb-introspect:definition-source-character-offset source))
                              (form-path (sb-introspect:definition-source-form-path source))

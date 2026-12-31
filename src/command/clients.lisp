@@ -44,6 +44,84 @@ for those naming what is on that machine (*MACHINE-VARIABLES*)."
   (and (tuatara.io:variable-listed-p name *client-variables*)
        (not (and far (member name *machine-variables* :test #'string=)))))
 
+(defparameter *key-directory-variable* "GNUPGHOME"
+  "The environment variable naming where gpg's keys are kept. A client passes it
+on beside its *CLIENT-VARIABLES*, only so that the directory is shown to no
+program shut in (HOST-KEY-DIRECTORIES): gpg runs with the editor's own.")
+
+(defmethod tuatara.io:host-key-directories ((host editor-host))
+  "The key directories of the clients the editor running has had (EDITOR-KEY-DIRECTORIES)."
+  (let ((editor (or *editor* (running-editor))))
+    (and editor (editor-key-directories editor))))
+
+(defun temporary-places ()
+  "The directories whose contents go by themselves: /tmp, /var/tmp and those TMPDIR
+and XDG_RUNTIME_DIR name, each as named and where it really is, no / at the end. One
+that is not there is left out, as a drive not mounted takes what is in it along, and
+so is one of the variables' that is or holds your home directory."
+  (flet ((holds-home-p (real)
+           (some (lambda (home) (tuatara.io:path-within-p (tuatara.io:real-path-so-far home) real))
+                 (tuatara.io:home-directory-names))))
+    (loop for (place . named) in `(("/tmp") ("/var/tmp") (,(tuatara.runtime:own-variable "TMPDIR") . t)
+                                   (,(tuatara.runtime:own-variable "XDG_RUNTIME_DIR") . t))
+          for real = (and place (uiop:string-prefix-p "/" place) (tuatara.io:real-path place))
+          when (and real (not (and named (holds-home-p real))))
+            append (list (tuatara.io:clean-path place) real))))
+
+(defun nothing-there-p (path)
+  "True when nothing is at PATH; NIL too when that cannot be told."
+  (handler-case (null (tuatara.io:path-stamp path))
+    (tuatara.io:file-system-error () nil)))
+
+(defun forget-gone-key-directories (editor)
+  "Drop those of EDITOR's KEY-DIRECTORIES that are gone and lay in a temporary
+directory (TEMPORARY-PLACES), as a script makes one for its keys and deletes it. Any
+other is kept, there or not: one on a drive not mounted looks gone too, and one held
+\(EDITOR-KEY-DIRECTORIES-HELD) may be made yet. Only names in a temporary directory are
+asked about, so that no other drive is waited for."
+  (when (editor-key-directories editor)
+    (let ((places (temporary-places)))
+      (labels ((temporary-p (directory)
+                 (some (lambda (place) (tuatara.io:path-within-p directory place)) places))
+               (gone-p (directory)
+                 (and (temporary-p directory)
+                      (nothing-there-p directory)
+                      ;; through a link in it to a drive not mounted, it lies there
+                      (temporary-p (tuatara.io:real-path-so-far directory)))))
+        (let* ((gone (remove-if-not #'gone-p (editor-key-directories editor)))
+               (held (remove-if (lambda (entry)
+                                  (and (null (car entry)) (not (member (cdr entry) gone :test #'string=))))
+                                (editor-key-directories-held editor))))
+          (setf (editor-key-directories-held editor) held
+                (editor-key-directories editor)
+                (remove-if (lambda (directory)
+                             (and (member directory gone :test #'string=)
+                                  (not (member directory held :key #'cdr :test #'string=))))
+                           (editor-key-directories editor))))))))
+
+(defun note-key-directory (editor client directory)
+  "Keep DIRECTORY, a full path where CLIENT of EDITOR has gpg's keys, from programs shut
+in from now on (EDITOR-KEY-DIRECTORIES), both by this name and by where it leads now, as
+either may go or lead elsewhere without the other. Both are held while CLIENT is there.
+Those gone are dropped (FORGET-GONE-KEY-DIRECTORIES)."
+  (dolist (name (list (tuatara.io:clean-path directory)
+                      (tuatara.io:clean-path (tuatara.io:real-path-so-far directory))))
+    (setf (editor-key-directories editor) (adjoin name (editor-key-directories editor) :test #'string=)
+          (editor-key-directories-held editor) (adjoin (cons client name) (editor-key-directories-held editor)
+                                                       :test #'equal)))
+  (forget-gone-key-directories editor))
+
+(defun let-go-of-key-directories (editor client)
+  "Hold the directories of keys CLIENT of EDITOR, now ending, named no longer, but for
+those not there: what was started where it was may make them yet, and they are held
+until they are seen there (EDITOR-KEY-DIRECTORIES-HELD)."
+  (when (find client (editor-key-directories-held editor) :key #'car)
+    (setf (editor-key-directories-held editor)
+          (remove-duplicates (mapcar (lambda (entry) (if (eq client (car entry)) (cons nil (cdr entry)) entry))
+                                     (editor-key-directories-held editor))
+                             :test #'equal))
+    (forget-gone-key-directories editor)))
+
 (defun client-far-p (client)
   "True when CLIENT shows the editor from another machine, its connection
 carried by ssh (TUATARA.FRONTEND:REQUEST-FAR)."
@@ -166,12 +244,14 @@ CLIENT's, or no one's, or CLIENT sees all (CLIENT-SEES-ALL-P)."
   "The frames of EDITOR CLIENT works in, in the order they were opened."
   (remove-if-not (lambda (frame) (eq (frame-client frame) client)) (editor-frames editor)))
 
-(defun add-client (editor frontend &key directory environment (buffer (constantly nil)) start)
+(defun add-client (editor frontend &key directory environment key-directory (buffer (constantly nil)) start)
   "Make a client of EDITOR on FRONTEND, a remote frontend, started in
-DIRECTORY with ENVIRONMENT (CLIENT), numbered from 1 after the others. It has
-a frame on FRONTEND showing what BUFFER, a function of the client, gives (by
-default the buffer used last). The frame EDITOR keeps with no screen gives way
-to it (KEEP-IDLE-FRAME), and what waited to be done there is done in it.
+DIRECTORY with ENVIRONMENT (CLIENT), numbered from 1 after the others.
+KEY-DIRECTORY, where it keeps gpg's keys, or NIL, is kept from programs shut in
+from now on (NOTE-KEY-DIRECTORY). It has a frame on FRONTEND showing what
+BUFFER, a function of the client, gives (by default the buffer used last). The
+frame EDITOR keeps with no screen gives way to it (KEEP-IDLE-FRAME), and what
+waited to be done there is done in it.
 START, a function of none, is done in that frame as soon as the editor is
 free. Returns the client."
   (let* ((client (make-client :frontend frontend :directory directory :environment environment
@@ -179,7 +259,8 @@ free. Returns the client."
                                                   :key (lambda (other)
                                                          (if (client-remote other) (client-number other) 0))
                                                   :initial-value 0))))
-         (shown (progn (setf (editor-clients editor) (append (editor-clients editor) (list client)))
+         (shown (progn (when key-directory (note-key-directory editor client key-directory))
+                       (setf (editor-clients editor) (append (editor-clients editor) (list client)))
                        (funcall buffer client)))
          (frame (if shown (add-frame editor frontend shown) (add-frame editor frontend)))
          (idle (find-if (lambda (frame) (idle-frame-p editor frame)) (editor-frames editor))))
@@ -225,6 +306,7 @@ files let go."
     (dolist (ending (reverse (client-endings client)))
       (call-guarded ending ending client))
     (tuatara.runtime:run-hook *client-end-functions* client)
+    (let-go-of-key-directories editor client)
     (let ((frontend (client-frontend client))
           (frames (client-frames editor client)))
       ;; each of its screens told, its windows each a connection of their own

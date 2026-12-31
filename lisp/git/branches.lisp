@@ -90,7 +90,7 @@ nothing is done."
                                                                   (format nil "refs/heads/~a" current)))))))
              (lambda (current base was)
                (if (null current)
-                   (message "HEAD is detached: no branch to spin off from")
+                   (refuse "HEAD is detached: no branch to spin off from")
                    (let ((name (git-read-name (format nil "Spin off from ~a as: " current) '())))
                      (when name
                        (start-git-job "Spinning off"
@@ -156,7 +156,8 @@ another branch was checked out meanwhile, nothing is done."
   "Run git with ARGUMENTS for the repository at TOP as a job doing DOING; when
 git refuses, saying REFUSAL, ask QUESTION, DETAILS shown beside it, and, with
 yes, run it with FORCED instead; DONE is said once one has run, KEPT when the
-answer is no, what git said when it failed otherwise (GIT-FAILURE-WORDS).
+answer is no, what git said when it failed otherwise (GIT-FAILURE-WORDS). No
+recorded key answers QUESTION (ASK-UNRECORDED), as it comes only when git refuses.
 The status is read again."
   (start-git-job doing
                  (lambda (job)
@@ -166,9 +167,13 @@ The status is read again."
                      (values ok (search refusal said) (git-failure-words (first arguments) said))))
                  (lambda (ok refused failed)
                    (cond (ok (message "~a" done))
-                         ((and refused (yes-or-no-p* question :details details)) (git-run doing top forced done))
-                         (refused (message "~a" kept))
-                         (t (message "~a" failed))))
+                         (refused
+                          (ask-unrecorded (format nil "~a: git asks first" kept)
+                                          (lambda ()
+                                            (if (yes-or-no-p* question :details details)
+                                                (git-run doing top forced done)
+                                                (message "~a" kept)))))
+                         (t (refuse "~a" failed))))
                  :refresh top))
 
 (define-command git-branch-delete (:cursors :once)
@@ -178,7 +183,7 @@ only in git's reflog then."
   (with-git-repository (top)
     (git-ask-branch "Delete branch: " top
                     (lambda (branch current)
-                      (cond ((equal branch current) (message "~a is checked out: check out another first" branch))
+                      (cond ((equal branch current) (refuse "~a is checked out: check out another first" branch))
                             ((yes-or-no-p* (format nil "Delete the branch ~a?" branch))
                              (git-delete-asking-again "Deleting a branch" top (list "branch" "-d" branch)
                                                       "not fully merged" (list "branch" "-D" branch)

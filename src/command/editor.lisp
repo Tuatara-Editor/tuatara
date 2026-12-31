@@ -19,13 +19,13 @@ program that attached to show it (REMOTE true), painting what the remote
 frontend FRONTEND sends, let go of once it ends.
 NUMBER tells it apart from the others; DIRECTORY is the directory it was
 started in, and ENVIRONMENT its variables laid over the editor's for the
-programs started from its frames, each (NAME . VALUE); BEGAN, when it
-began, and ENDED, when it ended or NIL, in universal time. STARTUP-BUFFERS
+programs started from its frames, each (NAME . VALUE); BEGAN, when it began,
+and ENDED, when it ended or NIL, in universal time. STARTUP-BUFFERS
 are the buffers of the files it was started with, in order: those a program
 running it as its editor waits on. EXIT-CODE and EXIT-WORDS are the code it
 ends with and what it says then; ENDINGS, functions of it called as it ends,
-before those are given. HEIR is the client that took up its group. An
-ended client keeps only what names its directory: its number, directory and times."
+before those are given. HEIR is the client that took up its group. An ended
+client keeps only what names its directory, its number, directory and times."
   (frontend nil
             :documentation "The remote frontend CLIENT paints, or NIL for the
 editor's own screen or once CLIENT has ended.")
@@ -165,13 +165,23 @@ before the others (the modal layer's). OTHERS-PAINTED is when the frames not
 worked in were last painted (PAINT-OTHER-FRAMES), in internal time, and
 SETTINGS-WATCH what the settings held when they were last looked at for its
 frontends (FOLLOW-SETTINGS). CLIENTS are those who work with it (CLIENT),
-the one who started it first, a list replaced and never changed in place.
-IDLE-FRONTEND is, in an editor running in the background, the frontend with
-no screen its frame shows on while no client shows it, else NIL. RUNNING is
-false once the editor should exit."
+the one who started it first, and KEY-DIRECTORIES where the clients it has had
+keep gpg's keys, lists replaced and never changed in place. IDLE-FRONTEND is,
+in an editor running in the background, the frontend with no screen its frame
+shows on while no client shows it, else NIL. RUNNING is false once the editor
+should exit."
   (frames '() :type list :documentation "The frames of EDITOR, its screens.")
   (frame nil :type frame :documentation "The current frame of EDITOR, the screen being worked in.")
   (clients '() :type list :documentation "Those who work with EDITOR (CLIENT), the one who started it first.")
+  (key-directories '() :type list
+                       :documentation "The directories the GNUPGHOME of each client EDITOR has had names, full
+paths, as named and where they led, each once: shown to no program shut in for as long as EDITOR runs, whether that
+client has ended or its group was taken up, but for those gone from a temporary directory
+\(FORGET-GONE-KEY-DIRECTORIES). Not given to gpg, which runs with the editor's own.")
+  (key-directories-held '() :type list
+                            :documentation "Those of EDITOR's KEY-DIRECTORIES kept also when they are gone, each
+\(CLIENT . NAME) for a client still there that named it, or (NIL . NAME) for one that ended with nothing there, until
+something is.")
   (idle-frontend nil
                  :documentation "The frontend with no screen EDITOR's frame shows on while no client shows it, or NIL.")
   (selections 0 :type fixnum :documentation "How many times a window of EDITOR has been
@@ -939,6 +949,10 @@ is a kind of object (not a text, number, symbol, character, pathname or list)
 whose printed form may hold one."
   (let ((text (note-marked-text (keys-formatted control arguments))))
     (if destination (format destination "~a" text) text)))
+
+(defmethod tuatara.runtime:host-write-keys ((host editor-host) control)
+  "CONTROL with the keys it names written in (SUBSTITUTE-COMMAND-KEYS), for FORMAT."
+  (substitute-command-keys control :for-format t))
 
 (defun echo-area-text (control arguments)
   "CONTROL formatted with ARGUMENTS (FORMAT-WITH-KEYS) as the echo area shows

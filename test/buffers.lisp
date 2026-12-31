@@ -824,6 +824,30 @@ list starts on its first line, on a screen WIDTH by HEIGHT."
         (true (car (tuatara.runtime:job-cancel old-job)) "the dropped fill's job asked to stop")
         (tuatara.buffer:kill-buffer list)))))
 
+(define-test (buffers list-table-cells-made-when-asked-for)
+  ;; a list's cells given by a function: asked for an entry once, its first cell looked at; NIL for one with none,
+  ;; asked for once too
+  (let ((list (tuatara.buffer:make-buffer "cells later")) (asked '()))
+    (tuatara.defaults::keep-list-table list #("Name" "Size")
+                                       (lambda (entry)
+                                         (push entry asked)
+                                         (and (stringp entry) (vector entry (princ-to-string (length entry)))))
+                                       #("first" "5"))
+    (is equal '(("Name" 0 "first") ("Size" 1 "5")) (tuatara.defaults::list-table-columns list))
+    (is equal '() asked)
+    (let ((entry "second"))
+      (is equal "6" (tuatara.defaults::list-table-cell list entry 1))
+      (is equal "second" (tuatara.defaults::list-table-cell list entry 0))
+      (is equal nil (tuatara.defaults::list-table-cell list entry 2))
+      (is equal (list entry) asked)
+      (is equal nil (tuatara.defaults::list-table-cell list :heading 0))
+      (is equal nil (tuatara.defaults::list-table-cell list :heading 1))
+      (is equal (list :heading entry) asked))
+    (tuatara.defaults::keep-list-table list nil nil nil)
+    (is equal nil (tuatara.defaults::list-table-columns list))
+    (is equal nil (tuatara.defaults::list-table-cell list "second" 0))
+    (tuatara.buffer:kill-buffer list)))
+
 ;; a list redrawn row by row reads, and shows its faces, as it would drawn whole
 (define-test (buffers table-rows-redrawn-in-place)
   (let ((labels (make-hash-table :test 'equal)) (made 0)
@@ -1495,3 +1519,23 @@ at the top shows it, without its line end."
                     minimize (let ((before (bytes-consed)))
                                (dotimes (n 100) (tuatara.defaults::client-kept editor))
                                (- (bytes-consed) before)))))))
+
+(define-test (buffers recorded-keys-stop-where-a-list-does-nothing)
+  ;; a command of a list that finds nothing to act on stops the play, however many times it was to be played
+  (loop for (keys words) in '(("x" "No buffers marked for deletion")
+                              ("M-> M-x l i s t - n e x t - e n t r y RET" "No more below"))
+        do (let ((said (session-message
+                        (nth-value 1 (run-keys
+                                      (list "C-x C-b"
+                                            (lambda ()
+                                              (tuatara-user:define-recorded-keys 'tuatara-user::test-recorded-list keys))
+                                            (format nil "C-u 9 M-x ~a RET" (rimu-typed "test-recorded-list")))
+                                      :width 120 :height 16)))))
+             (true (search "topped" said) "~a: ~a" keys said)
+             (true (search words said) "~a: ~a" keys said))))
+
+(define-test (buffers those-of-no-project-refused-with-the-keys)
+  ;; the refusal names the keys that mark and kill, as they are typed
+  (let ((said (handler-case (progn (tuatara.defaults::kill-project-buffers-asked :none) nil)
+                (tuatara.runtime:refusal (refusal) (tuatara.runtime:failure-words refusal :said t)))))
+    (is string= "The buffers in no project are not killed together: mark them (m), then D" said)))

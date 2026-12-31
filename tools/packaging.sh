@@ -10,17 +10,19 @@
 # variables the script sets:
 #   out      the directory the packages are written to
 #   stage    the directory holding the files as they are installed, from /
-#   systems  the systems to make packages for: fedora, ubuntu, arch
+#   systems  the systems to make packages for: fedora, ubuntu, arch, and
+#            opensuse, which takes Fedora's package
 #   rpm_file, deb_file, arch_file  the name of each system's package file
 #   packager the one who made the packages, "Name <address>"
 # and packaging_machine sets processor (x86_64 or aarch64) and
 # deb_processor (amd64 or arm64), the processor as Ubuntu names it.
 #
 # packaging_machine SCRIPT  sets processor and deb_processor for this
-# machine, and systems to all three when the script was given none (Fedora
-# and Ubuntu on aarch64, for which Arch has no system of its own, Arch Linux
-# ARM being another project); it stops, naming SCRIPT, on another processor
-# or when Arch is asked for on aarch64.
+# machine, and systems to all four when the script was given none (Fedora and
+# Ubuntu on aarch64: Arch has no system of its own for it, Arch Linux ARM
+# being another project, and on openSUSE it is not tried yet, so it is taken
+# only when named); it stops, naming SCRIPT, on another processor or when Arch
+# is asked for on aarch64.
 #
 # package_file SYSTEM  says the name of SYSTEM's package file.
 #
@@ -49,11 +51,11 @@
 # Each of package_rpm, package_deb and package_arch returns 1 at the first
 # step that fails, podman not asked anything more.
 #
-# packaging_run CHECK  calls the script's function of each system's name
-# (fedora, ubuntu, arch), which makes its package, stopping the script when
-# one fails, removes the staged files,
-# then, when CHECK is not empty, calls the script's check_packages, and
-# says the path of each package made.
+# packaging_run CHECK  calls the script's function for each package the
+# systems take (fedora, also for opensuse, ubuntu, arch) once, which makes
+# it, stopping the script when one fails, removes the staged files, then,
+# when CHECK is not empty, calls the script's check_packages, and says the
+# path of each package made.
 . "$(dirname "${BASH_SOURCE[0]}")/containers.sh"
 
 packaging_machine() {
@@ -66,15 +68,23 @@ packaging_machine() {
   esac
   if [ ${#systems[@]} -eq 0 ]; then
     systems=(fedora ubuntu)
-    [ "$processor" = aarch64 ] || systems+=(arch)
+    [ "$processor" = aarch64 ] || systems+=(opensuse arch)
   elif [ "$processor" = aarch64 ] && [[ " ${systems[*]} " = *" arch "* ]]; then
     echo "$script: Arch has no aarch64 system to make a package for" >&2
     exit 1
   fi
 }
 
-package_file() {
+# $1 a system: the one whose package it takes, itself but for openSUSE, which installs Fedora's
+package_maker() {
   case "$1" in
+    opensuse) echo fedora ;;
+    *) echo "$1" ;;
+  esac
+}
+
+package_file() {
+  case "$(package_maker "$1")" in
     fedora) echo "$rpm_file" ;;
     ubuntu) echo "$deb_file" ;;
     arch) echo "$arch_file" ;;
@@ -161,13 +171,16 @@ check_package() {
 }
 
 packaging_run() {
-  local system
+  local system maker made=()
   for system in "${systems[@]}"; do
-    "$system" || { echo "$system: no package was made" >&2; exit 1; }
+    maker="$(package_maker "$system")"
+    [[ " ${made[*]} " != *" $maker "* ]] || continue
+    "$maker" || { echo "$maker: no package was made" >&2; exit 1; }
+    made+=("$maker")
   done
   rm -rf "$stage"
   [ -z "$1" ] || check_packages
-  for system in "${systems[@]}"; do
+  for system in "${made[@]}"; do
     echo "$out/$(package_file "$system")"
   done
 }

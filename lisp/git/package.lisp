@@ -11,13 +11,14 @@
                 #:ignoring-errors-reported #:refusal #:refuse
                 #:define-setting #:user-count-number)
   (:import-from #:tuatara.defaults
-                #:*after-save-functions* #:ask-project-trust #:buffer-in-mode #:buffer-remote
+                #:*after-save-functions* #:ask-project-trust #:ask-unrecorded #:buffer-in-mode #:buffer-remote
                 #:call-answering-ssh #:check-not-saving #:column-text #:*command-refusal-functions* #:commands-for-mode
                 #:conflict-look-through #:declare-list-kind #:delete-private-directory #:diff-files #:diff-mode
                 #:directories-followed-changed #:directory-holds-evidence-p #:drop-selection #:entry-lines
-                #:entry-list-keys #:entry-member #:*file-changing-commands* #:follow-directories-for
+                #:entry-list-keys #:entry-member #:*file-changing-commands* #:finish-in-play #:follow-directories-for
                 #:forget-abandoned-directories #:fresh-made-buffer #:git-commit-mode #:git-rebase-mode #:*global-keymap*
-                #:goto-shown #:kill-text #:killed-job-buffer-p #:list-entry-at #:list-entry-noun #:list-folded
+                #:goto-shown #:kill-text #:killed-job-buffer-p #:list-entries #:list-entry-at #:list-entry-noun
+                #:list-folded
                 #:list-section-at #:list-step-entry #:list-toggle-all-folds #:list-toggle-fold #:list-toggle-section
                 #:list-visit #:*made-text-keymap* #:make-owned-directory #:make-rimu-listing #:marked-directory
                 #:mode-for-shown-text #:names-shown #:new-private-directory #:open-externally #:paths-changed

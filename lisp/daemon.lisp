@@ -493,6 +493,16 @@ keeps for it (TUATARA.COMMAND:CLIENT-VARIABLE-P), FAR for a client on
 another machine."
   (remove-if-not (lambda (entry) (client-variable-p (car entry) far)) environment))
 
+(defun request-key-directory (request)
+  "Where the client of REQUEST keeps gpg's keys, as its variables say
+\(TUATARA.COMMAND:*KEY-DIRECTORY-VARIABLE*), a full path: one not named from the
+root taken from where the client was started, ~/ in it from your home directory.
+NIL when it says nothing, or is on another machine."
+  (let ((named (cdr (assoc *key-directory-variable* (tuatara.frontend:request-environment request) :test #'string=))))
+    (and named (plusp (length named)) (not (tuatara.frontend:request-far request))
+         (tuatara.io:native (tuatara.io:expand-path
+                             named :directory (tuatara.io:slash-ended (tuatara.frontend:request-directory request)))))))
+
 (defun far-client-agent (request)
   "The variable giving the programs of the frames of the client of REQUEST
 the agent its ssh connection brings to this machine, as (NAME . VALUE) in a
@@ -535,7 +545,8 @@ standard input closed unread. The terminal it names is kept only when it
 may be lent (CHECKED-TERMINAL). A client on another machine is given the
 agent its ssh connection brings, for the programs of its frames alone
 \(FAR-CLIENT-AGENT), and what its connection said is shown in its frame,
-as is what went wrong with the init file (INIT-FILE-TROUBLE-ECHOED)."
+as is what went wrong with the init file (INIT-FILE-TROUBLE-ECHOED). Where one
+on this machine keeps gpg's keys is noted (REQUEST-KEY-DIRECTORY)."
   (let* ((request (tuatara.frontend:remote-request remote))
          (named (tuatara.frontend:request-terminal request))
          (client nil))
@@ -548,6 +559,7 @@ as is what went wrong with the init file (INIT-FILE-TROUBLE-ECHOED)."
                                                   (kept-client-environment
                                                    (tuatara.frontend:request-environment request)
                                                    (tuatara.frontend:request-far request)))
+                             :key-directory (request-key-directory request)
                              :buffer #'client-scratch
                              :start (lambda () (unless (client-ended client) (start-client editor client request)))))
     (push (lambda (client) (declare (ignore client)) (close-standard-input request)) (client-endings client))

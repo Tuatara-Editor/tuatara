@@ -222,7 +222,7 @@ to them (fast-forward), unless the pull menu says to rebase (-r) or merge
              (lambda (branch)
                (if branch
                    (git-over-network "Pulling" top (list* "pull" (git-pull-arguments switches)) "Pulled")
-                   (message "HEAD is detached: no branch to pull into"))))))
+                   (refuse "HEAD is detached: no branch to pull into"))))))
 
 (defun git-remote-branches (job top remote)
   "On JOB's thread (with JOB NIL, the thread calling it): the branches of
@@ -289,7 +289,7 @@ in the push menu makes that its upstream."
     (git-ask "Reading the branch" top #'git-current-branch
              (lambda (branch)
                (if (null branch)
-                   (message "HEAD is detached: no branch to push")
+                   (refuse "HEAD is detached: no branch to push")
                    (git-ask-remote (format nil "Push ~a to: " branch) top
                                    (lambda (remote)
                                      (when (git-push-allowed-p switches)
@@ -396,14 +396,14 @@ named, only git's own commands, with no setting given on the line
       (flet ((run (&optional (own nil own-given))
                (let ((refusal (if own-given (git-command-refusal words :own own) (git-command-refusal words))))
                  (if refusal
-                     (message "Nothing run: ~a" refusal)
+                     (refuse "Nothing run: ~a" refusal)
                      (git-show-output (format nil "Running git ~a" (first words)) top words "*git output*"
                                       :mode 'special-mode :empty (format nil "git ~a printed nothing" (first words))
                                       :environment (append (and (git-reaches-server-p words) (list :network))
                                                            (git-no-editor-environment words))
                                       :after (lambda () (git-refresh-repository top)))))))
-        (cond ((not ok) (message "A quote is left open: nothing run"))
-              ((null words) (message "Nothing to run"))
+        (cond ((not ok) (refuse "A quote is left open: nothing run"))
+              ((null words) (refuse "Nothing to run"))
               ((or *git-built-in-commands* (not (tuatara.io:writing-refused-anywhere-p))) (run))
               ;; git's own commands are asked of it once, in the background
               (t (start-git-job "Reading git's own commands"

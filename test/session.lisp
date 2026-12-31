@@ -515,3 +515,147 @@ a wheel each, and one wheel of an editor of its own."
         (is equal (list (format nil "wheel file 0 ~a" one) (format nil "client-wheel 2 file 0 ~a" one) "end")
             (subseq lines first-wheel))
         (true (< (position-if (lambda (line) (uiop:string-prefix-p "client 2" line)) lines) first-wheel))))))
+
+(define-test (session key-directories-kept-and-come-back)
+  ;; where the clients of an editor running in the background keep gpg's keys is written last, past all an older reader
+  ;; reads, and kept from programs shut in once the session is opened again, before its files are, even when the rest of
+  ;; it cannot be read; a directory not named from the root is none
+  (with-test-directory (dir)
+    (let* ((one (namestring (put-file (merge-pathnames "one.txt" dir) "one")))
+           (keys (namestring (ensure-directories-exist (merge-pathnames "project/keys/" dir))))
+           (line (format nil "@key-directory ~a" keys))
+           (tuatara-user:*keep-session* t)
+           (tuatara.defaults::*client-layouts* '())
+           (tuatara.defaults::*evidence-waiting* '()))
+      (flet ((opened-again (text)
+               ;; what the session TEXT is read to, and whether the keys were shown as its file was opened and after
+               (alexandria:write-string-into-file text (tuatara.defaults::session-path) :if-exists :supersede)
+               (forget-session-buffers)
+               (let ((shown '()) (lines nil))
+                 (flet ((look (&rest ignored)
+                          (declare (ignore ignored))
+                          (push (and (tuatara.io:shown-place-p keys) t) shown)))
+                   (let ((tuatara.buffer:*find-file-functions* (cons #'look tuatara.buffer:*find-file-functions*)))
+                     (run-keys (list (lambda ()
+                                       (tuatara.defaults::open-ended-groups tuatara.command:*editor*)
+                                       (look)
+                                       (setf lines (tuatara.defaults::session-lines tuatara.command:*editor*))))
+                               :text "" :width 60)))
+                 (values (reverse shown) lines))))
+        (let ((group (format nil "tuatara session 1~%client 1 100 200 -~%buffer file 0 ~a~%wheel file 0 ~a~%" one one)))
+          (multiple-value-bind (shown lines)
+              (opened-again (format nil "~a~a~%@key-directory keys/~%@later line~%end~%" group line))
+            (is equal '(nil nil) shown)
+            (is equal (list line "end") (last lines 2))
+            (is = 1 (count-if (lambda (line) (uiop:string-prefix-p "@key-directory" line)) lines)))
+          (is equal '(t t) (opened-again (format nil "~aend~%" group))))
+        (is equal '(nil) (opened-again (format nil "tuatara session 1~%client x~%~a~%end~%" line)))
+        (is equal '(t) (opened-again (format nil "another program's file~%~a~%" line)))
+        ;; a name with a line's end in it stays one line
+        (let ((odd (format nil "/tmp/a b~%@key-directory /c\\d/")))
+          (alexandria:write-string-into-file
+           (format nil "tuatara session 1~%@key-directory ~a~%end~%" (tuatara.defaults::escape-path odd))
+           (tuatara.defaults::session-path) :if-exists :supersede)
+          (is equal (list odd) (nth-value 1 (tuatara.defaults::session-file-lines))))))))
+
+(defun key-directories-taken-up (text)
+  "The directories of keys the editor holds once it has opened again TEXT, a session of an editor running in the
+background, and the lines it then writes."
+  (alexandria:write-string-into-file text (tuatara.defaults::session-path) :if-exists :supersede)
+  (forget-session-buffers)
+  (let ((held '()) (lines '()) (tuatara.defaults::*client-layouts* '()) (tuatara.defaults::*evidence-waiting* '())
+        ;; the test's own editor neither opens nor writes it
+        (tuatara-user:*keep-session* nil))
+    (run-keys (list (lambda ()
+                      (let ((editor tuatara.command:*editor*))
+                        (tuatara.defaults::open-ended-groups editor)
+                        (setf held (tuatara.command:editor-key-directories editor)
+                              lines (tuatara.defaults::session-lines editor)))))
+              :text "" :width 60)
+    (values held lines)))
+
+(define-test (session key-directories-gone-from-temporary-ones-dropped)
+  ;; one gone from a temporary directory is dropped, any other kept, there or not, each once; a temporary directory not
+  ;; there itself drops nothing, nor does one leading by a link to a drive not mounted
+  (with-test-directory (dir)
+    (let* ((own (namestring (ensure-directories-exist (merge-pathnames "own/" dir))))
+           (there (concatenate 'string own "there")) (link (concatenate 'string own "link"))
+           (away "/run/media/nobody/no-such-drive/keys") (elsewhere "/no-such-place/keys"))
+      (ensure-directories-exist (concatenate 'string there "/"))
+      (sb-posix:symlink "/run/media/nobody/no-such-drive" link)
+      (flet ((held (&rest directories)
+               (multiple-value-bind (held lines)
+                   (key-directories-taken-up (format nil "tuatara session 1~%~{@key-directory ~a~%~}end~%" directories))
+                 (is equal held (loop for line in lines
+                                      when (uiop:string-prefix-p "@key-directory " line)
+                                        collect (subseq line (length "@key-directory "))))
+                 held)))
+        (is equal (list there away elsewhere (concatenate 'string link "/keys"))
+            (held there "/tmp/no-such-keys" away "/var/tmp/no-such/keys" there elsewhere
+                  (concatenate 'string link "/keys")))
+        (with-environment-variable ("XDG_RUNTIME_DIR" own)
+          (is equal (list there) (held (concatenate 'string own "gone") there)))
+        (with-environment-variable ("TMPDIR" "/no-such-place")
+          (is equal (list elsewhere) (held elsewhere)))
+        (with-environment-variable ("TMPDIR" "/")
+          (is equal (list elsewhere) (held elsewhere)))))))
+
+(define-test (session key-directories-read-as-they-were-named)
+  ;; a name that is not UTF-8 comes back as its octets, its keys shown to no program; a line with a null (NUL) in it is
+  ;; passed over, other places looked at as ever, and not written back
+  (with-test-directory (dir)
+    (let* ((tuatara-user:*keep-session* nil)
+           (odd (concatenate 'string (tuatara.io:native dir) "project/" (string (code-char #xDCFF)) "keys"))
+           (nul (format nil "/a~ab" (code-char 0))))
+      (tuatara.io:ensure-directories (concatenate 'string odd "/"))
+      (forget-session-buffers)
+      (let ((shown :not-looked) (other :not-looked) (held '()))
+        (funcall (tuatara.defaults::session-writer (list "tuatara session 1" (format nil "@key-directory ~a" nul)
+                                                         (format nil "@key-directory ~a" odd) "end")))
+        (run-keys (list (lambda ()
+                          (tuatara.defaults::open-ended-groups tuatara.command:*editor*)
+                          (setf held (tuatara.command:editor-key-directories tuatara.command:*editor*)
+                                shown (ignore-errors (tuatara.io:shown-place-p odd))
+                                other (ignore-errors (tuatara.io:shown-place-p "/usr/share")))))
+                  :text "" :width 60)
+        ;; the tests' own cleaning up reads no such name
+        (sb-posix:rmdir odd)
+        (is equal (list odd) held)
+        (is eq nil shown)
+        (is eq t other)))))
+
+(define-test (session key-directories-never-cost-the-session)
+  ;; more of them than a session may be long: the files are opened again all the same, and all the directories held
+  (with-test-directory (dir)
+    (let* ((one (namestring (put-file (merge-pathnames "one.txt" dir) "one")))
+           (name (make-string 200 :initial-element #\k))
+           (long (format nil "~{/~a~}" (loop repeat 15 collect name)))
+           (group (format nil "client 1 100 200 -~%buffer file 0 ~a" one)))
+      (multiple-value-bind (held lines)
+          (key-directories-taken-up (format nil "tuatara session 1~%~a~%~{@key-directory ~a~%~}end~%" group
+                                            (loop for i below 1500 collect (format nil "/no-such-place/~d~a" i long))))
+        (true (> (length (file-text (tuatara.defaults::session-path))) (* 4 1024 1024)))
+        (is = 1500 (length held))
+        (true (member (format nil "buffer file 0 ~a" one) lines :test #'string=))))))
+
+;; Regression: a line longer than a session may be ended the reading, and the directories after it were lost.
+(define-test (session key-directories-read-past-a-long-line)
+  (let ((keys "/no-such-place/keys") (long (make-string (* 5 1024 1024) :initial-element #\k)))
+    (is equal (list keys)
+        (key-directories-taken-up (format nil "tuatara session 1~%buffer file 0 /~a~%@key-directory ~a~%end~%"
+                                          long keys)))
+    (is eq nil (tuatara.defaults::read-session))
+    (is equal '() (key-directories-taken-up (format nil "~a~%@key-directory ~a~%end~%" long keys)))))
+
+(define-test (session key-directories-kept-by-an-editor-started-with-files)
+  ;; the session's files opened behind those named: the directories of keys are taken up and written again
+  (with-test-directory (dir)
+    (let ((tuatara-user:*keep-session* t) (keys "/no-such-place/keys")
+          (one (namestring (put-file (merge-pathnames "one.txt" dir) "one"))))
+      (alexandria:write-string-into-file (format nil "tuatara session 1~%@key-directory ~a~%end~%" keys)
+                                         (tuatara.defaults::session-path) :if-exists :supersede)
+      (forget-session-buffers)
+      (let ((editor (tuatara.command:run-editor (tuatara.frontend.fake:make-fake-frontend :width 80 :height 20)
+                                                :setup #'tuatara.defaults:install-defaults :files (list one))))
+        (is equal (list keys) (tuatara.command:editor-key-directories editor))
+        (true (search (format nil "~%@key-directory ~a~%" keys) (file-text (tuatara.defaults::session-path))))))))

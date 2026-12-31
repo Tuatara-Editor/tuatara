@@ -968,6 +968,12 @@ that gpg does not yet count as valid is common on a second machine, after the
 key was brought over: the message names =gpg --check-trustdb=, which counts the
 trust again, and =gpg --edit-key KEY trust=, which sets it.
 
+The first save of a plain file under a =.gpg= name works the same way. From the
+moment you choose the keys its text is no longer auto-saved, and once the file
+is written the buffer is an encrypted file's. If the save fails, or you stop it,
+the buffer shows the plain file as before, and the keys are asked for again the
+next time.
+
 *** The passphrase prompt
 
 Who asks for the passphrase is the setting =*gpg-passphrase-from*=. As it comes
@@ -1023,11 +1029,16 @@ another in the background. It asks whom to encrypt to in the minibuffer: your
 keys, or a passphrase, with commas between several. gpg lists the keys in the
 background first, so the question can come after a short wait, and the editor
 answers your keys meanwhile. Saving a new =.gpg= file asks the same way and
-saves once you have chosen. Encrypting also offers, once, to wipe the originals.
-Say no if you are not sure, since a wiped file cannot be recovered and a solid
-state disk may keep old copies anyway. An original that could not be read to its
-end, or that changed since, is never wiped. ~M-x wipe-file~ does that wipe by
-itself.
+saves once you have chosen. When the keys cannot be listed, or you kill the
+buffer first, the file is not written, and the echo area says so.
+
+Encrypting also offers, once, to wipe the originals. Say no if you are not sure,
+since a wiped file cannot be recovered and a solid state disk may keep old
+copies anyway. An original that could not be read to its end, or that changed
+since, is never wiped. ~M-x wipe-file~ does that wipe by itself.
+
+What is made of an untrusted file (chapter 13) is untrusted too: the encrypted
+file, and what it is decrypted to later, open safely as the file itself does.
 
 The new file takes its place in one step, when gpg is done and everything was
 checked. Stop the work before that, with ~M-x stop-job~, and a file already
@@ -1086,7 +1097,9 @@ and clipboard managers, can read it and keep it.
 
 ~M-x gpg-sign-file~ signs a file with your key. It asks which kind: a detached
 signature, =FILE.sig=, which leaves the file as it is; clear-signed text,
-=FILE.asc=; or a signed file, =FILE.gpg=. ~M-x gpg-sign-region~ clear-signs the
+=FILE.asc=; or a signed file, =FILE.gpg=. The last two hold the text itself, so
+those of an untrusted file (chapter 13) are untrusted too. A detached signature
+holds none of it and is not marked. ~M-x gpg-sign-region~ clear-signs the
 selected text in place. Anyone who has your public key can check a detached
 signature with =gpg --verify FILE.sig FILE=. The time in a signature is what the
 clock of your computer said, so it does not prove when the file was signed.

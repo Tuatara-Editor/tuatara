@@ -644,7 +644,9 @@ and the questions asked, each (OURS THEIRS FREE)."
                (forget)
                (multiple-value-bind (f editor) (typed "C-x m d")
                  (declare (ignore editor))
-                 (true (tuatara.frontend.fake:fake-frame-showing f "No bookmarks")))
+                 (true (tuatara.frontend.fake:fake-frame-showing
+                        f (tuatara.command:substitute-command-keys "No bookmarks (\\[bookmark-set] sets one)"))
+                       "the key named as it is typed"))
                (tuatara.defaults::state-list-put tuatara.defaults::*bookmarks*
                                                  (mapcar (lambda (name) (bookmark-of name path))
                                                          '("kea" "tui two" "weka 中")))

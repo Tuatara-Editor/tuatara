@@ -1,25 +1,28 @@
 #!/usr/bin/env bash
-# tools/distro-packages.sh --- Make Tuatara into Fedora, Ubuntu and Arch packages.
+# tools/distro-packages.sh --- Make Tuatara into Fedora, openSUSE, Ubuntu and Arch packages.
 # Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
-# Make build/packages/: a Fedora package (.rpm), an Ubuntu package (.deb) and an
-# Arch package (.pkg.tar.zst), each installed with the system's own package
+# Make build/packages/: an rpm for Fedora and openSUSE, an Ubuntu package (.deb)
+# and an Arch package (.pkg.tar.zst), each installed with the system's own package
 # manager, which also fetches the libraries Tuatara needs (GTK 4, ncurses,
 # OpenSSL's crypto, zstd, the C++ runtime) and offers the programs some of its
 # features run, recommended (enchant for spelling, bubblewrap, ImageMagick,
 # poppler's tools, git, man-db with groff, libnotify, bsdtar, 7-Zip) or
 # suggested (GnuPG, xdg-utils, LibreOffice, TeX Live): the packages
 # *outside-programs* names (lisp/files/outside-programs.lisp), which a test
-# holds the lists here to. All three hold Tuatara as tools/release.sh lays it
-# out, in /usr/lib/tuatara/, with the command tuatara in /usr/bin, the desktop
-# entries (Tuatara, and Tuatara (client), which opens files in a window of the
-# daemon), written by the program itself, and the icons; each is made by its
-# system's own tools (rpmbuild, dpkg-deb, makepkg) in a container of the
+# holds the lists here to. The rpm names the libraries by their files, which
+# both systems' packages provide, and a program by either system's name of its
+# package where the two differ. All three hold Tuatara as tools/release.sh lays
+# it out, in /usr/lib/tuatara/, with the command tuatara in /usr/bin, the
+# desktop entries (Tuatara, and Tuatara (client), which opens files in a window
+# of the daemon), written by the program itself, and the icons; each is made by
+# its system's own tools (rpmbuild, dpkg-deb, makepkg) in a container of the
 # system's image pinned in tools/containers.sh, kept between runs, by the
-# functions of tools/packaging.sh. They are for
-# Fedora 44, Ubuntu 26.04 and later, and Arch as it is, each for this
-# machine's processor (x86_64 or aarch64). Arch has no aarch64 system of its
-# own (Arch Linux ARM is another project), so on aarch64 there is no Arch
-# package and Fedora and Ubuntu are made when none is named.
+# functions of tools/packaging.sh. They are for Fedora 44 and Ubuntu 26.04 and
+# later, openSUSE (Tumbleweed, which --check takes, and Leap 16.1) and Arch as
+# they are, each for this machine's processor (x86_64 or aarch64). Arch has no
+# aarch64 system of its own (Arch Linux ARM is another project), and the rpm is
+# not tried on openSUSE's yet, so on aarch64 Fedora and Ubuntu are taken when
+# none is named.
 #
 # The version is Tuatara's (tuatara.asd) with the day and commit it is made
 # from, as each system writes a snapshot's; the packager is TUATARA_PACKAGER
@@ -27,18 +30,19 @@
 #
 # --check installs each package made in a new container of its system, with
 # nothing else installed first, checks that every library Tuatara loads came
-# with it, and that both desktop entries are in place, the client's starting
-# a client, and runs tuatara --version there and then Tuatara itself in a
-# terminal on a Rust file, which must show the file's mode line and colour
-# its code, and M-x self-check, which must say that a test picture was drawn
-# by the system's own ImageMagick; the container is removed after.
+# with it, and on Fedora and openSUSE every recommended program, and that
+# both desktop entries are in place, the client's starting a client, and runs
+# tuatara --version there and then Tuatara itself in a terminal on a Rust
+# file, which must show the file's mode line and colour its code, and M-x
+# self-check, which must say that a test picture was drawn by the system's
+# own ImageMagick; the container is removed after.
 #
 # --released makes nothing: it fetches the packages of the newest release on
 # GitHub into build/released/, each checked against that release's SHA256SUMS,
 # and checks them as --check does, so that a system's new ImageMagick, say,
 # that Tuatara cannot use is found between two releases.
-# Usage: tools/distro-packages.sh [--check | --released] [fedora] [ubuntu] [arch]
-# (all three when none is named, Fedora and Ubuntu on aarch64)
+# Usage: tools/distro-packages.sh [--check | --released] [fedora] [opensuse] [ubuntu] [arch]
+# (all four when none is named, Fedora and Ubuntu on aarch64)
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -52,8 +56,9 @@ for argument in "$@"; do
   case "$argument" in
     --check) check=t ;;
     --released) released=t ;;
-    fedora|ubuntu|arch) systems+=("$argument") ;;
-    *) echo "Usage: tools/distro-packages.sh [--check | --released] [fedora] [ubuntu] [arch]" >&2; exit 2 ;;
+    fedora|opensuse|ubuntu|arch) systems+=("$argument") ;;
+    *) echo "Usage: tools/distro-packages.sh [--check | --released] [fedora] [opensuse] [ubuntu] [arch]" >&2
+       exit 2 ;;
   esac
 done
 packaging_machine tools/distro-packages.sh
@@ -89,13 +94,27 @@ package_check='
     grep -aq "a test picture was drawn" report ||
       { echo "Tuatara drew no picture:" >&2; grep -ao "a test picture[^[:cntrl:]]*" report >&2; exit 1; }'
 
-# each system's package installed and run; Arch's suggests the programs it runs and installs none
+# the programs the rpm recommends, which dnf and zypper install with it
+recommended_check='
+    for program in bwrap magick pdftotext pdftoppm git man groff notify-send bsdtar; do
+      command -v $program >/dev/null || { echo "$program did not come with Tuatara" >&2; exit 1; }
+    done
+    command -v 7zz >/dev/null || command -v 7z >/dev/null || { echo "7-Zip did not come with Tuatara" >&2; exit 1; }
+    ldconfig -p | grep -q "^\s*libenchant-2.so.2 " || { echo "Enchant did not come with Tuatara" >&2; exit 1; }'
+
+# each system's package installed and run; Arch's suggests the programs it runs and installs none.
+# openSUSE's container image turns recommended packages off, as an installed system does not, and the
+# package built here is not signed
 check_packages() {
   local system
   for system in "${systems[@]}"; do
     case "$system" in
       fedora) check_package tuatara fedora "$fedora_image" \
-                "dnf -y -q install /tmp/package/$rpm_file util-linux-script" "$package_check" ;;
+                "dnf -y -q install /tmp/package/$rpm_file util-linux-script" \
+                "$package_check$recommended_check" ;;
+      opensuse) check_package tuatara opensuse "$opensuse_image" \
+                "zypper -n -q install --recommends --allow-unsigned-rpm /tmp/package/$rpm_file util-linux" \
+                "$package_check$recommended_check" ;;
       ubuntu) check_package tuatara ubuntu "$ubuntu_image" "apt-get update -qq &&
                 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /tmp/package/$deb_file" "$package_check" ;;
       arch) check_package tuatara arch "$arch_image" "pacman -Syu --noconfirm -q bubblewrap imagemagick &&
@@ -122,7 +141,7 @@ except Exception:
   mkdir -p "$out"
   for system in "${systems[@]}"; do
     case "$system" in
-      fedora) file=".*\.$processor\.rpm" ;;
+      fedora|opensuse) file=".*\.$processor\.rpm" ;;
       ubuntu) file=".*_$deb_processor\.deb" ;;
       arch) file=".*-$processor\.pkg\.tar\.zst" ;;
     esac
@@ -130,7 +149,7 @@ except Exception:
       { echo "Tuatara $tag has no package for $system" >&2; exit 1; }
     [[ "$file" =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "Tuatara $tag names a package oddly" >&2; exit 1; }
     checked_download "$url/$file" "$out/$file" "$hash" || exit 1
-    case "$system" in fedora) rpm_file="$file" ;; ubuntu) deb_file="$file" ;; arch) arch_file="$file" ;; esac
+    case "$system" in fedora|opensuse) rpm_file="$file" ;; ubuntu) deb_file="$file" ;; arch) arch_file="$file" ;; esac
   done
   echo "Tuatara $tag, as released"
 }
@@ -215,9 +234,12 @@ License: $licences
 Packager: $packager
 ExclusiveArch: $processor
 AutoProv: no
-Requires: gtk4 ncurses-libs openssl-libs libzstd libstdc++
-Recommends: enchant2 bubblewrap ImageMagick poppler-utils git-core >= 2.41 man-db groff-base libnotify bsdtar 7zip
-Suggests: gnupg2 xdg-utils libreoffice-writer libreoffice-calc libreoffice-impress texlive-xetex texlive-luatex
+Requires: libgtk-4.so.1()(64bit) libcairo.so.2()(64bit) libncursesw.so.6()(64bit) libzstd.so.1()(64bit)
+Requires: (libcrypto.so.3()(64bit) or libcrypto.so.4()(64bit)) libstdc++.so.6()(64bit)
+Recommends: (enchant2 or libenchant-2-2) bubblewrap ImageMagick (poppler-utils or poppler-tools) git-core >= 2.41
+Recommends: (man-db or man >= 2) (groff-base or groff) (libnotify or libnotify-tools) bsdtar 7zip
+Suggests: (gnupg2 or gpg2) xdg-utils libreoffice-writer libreoffice-calc libreoffice-impress
+Suggests: texlive-xetex texlive-luatex
 
 %description
 $description

@@ -122,6 +122,25 @@ is killed or the editor left.")
                      (message "~a" (tuatara.runtime:job-ending-words job)))))
     (when (git-job-after job) (funcall (git-job-after job)))))
 
+(defvar *git-acting-on* '()
+  "While a command changes files named beforehand and git's work for it is waited for
+\(GIT-FINISH-IN-PLAY), their paths from the top of the repository: the status read
+again then differs by those alone (GIT-CHECK-STATUS-IN-PLAY).")
+
+(defvar *git-acting-lines* '()
+  "While a command changes some lines of the files in *GIT-ACTING-ON*, the lines it takes
+of the changes shown (GIT-LINES-CHOSEN), and then, once the status is read again, each
+file with none: what else was changed in them is to be as it was.")
+
+(defun git-finish-in-play (before)
+  "While recorded keys play, wait for the work of git begun since the jobs were BEFORE,
+and for what it begins in turn, the status read again among it (FINISH-IN-PLAY). The
+play stops when some of it failed or was stopped."
+  (loop for job = (find-if (lambda (job) (and (typep job 'git-job) (not (member job before)))) tuatara.runtime:*jobs*)
+        while job
+        do (finish-in-play job)
+           (unless (eq (tuatara.runtime:job-status job) :done) (note-command-failed))))
+
 (defun start-git-job (doing work then &key after refresh quiet (buffer (current-buffer)))
   "Run WORK, a function of the job, on a thread of its own as a job of BUFFER
 doing DOING (GIT-JOB), listed by \\[jobs-manager] and stopped by \\[stop-job];
@@ -130,31 +149,36 @@ did all of it, AFTER, a function of no arguments, however it ended, and then,
 with REFRESH, the top of a repository, that repository's state read again
 \(GIT-REFRESH-REPOSITORY), even when AFTER failed. QUIET for work that only
 reads; before any other, what must be asked is asked
-\(TUATARA.IO:ASK-BEFORE-WRITING)."
+\(TUATARA.IO:ASK-BEFORE-WRITING). While recorded keys play, it and what it begins
+in turn are waited for (GIT-FINISH-IN-PLAY)."
   (unless quiet
     (let ((place (or refresh (tuatara.io:native (tuatara.io:default-directory)))))
       (unless (remote-name-p place) (tuatara.io:ask-before-writing place "run git in"))))
-  (tuatara.runtime:start-job-thread
-   (make-git-job buffer doing then
-                 (if refresh
-                     (lambda ()
-                       (unwind-protect (when after (funcall after))
-                         (git-refresh-repository refresh)))
-                     after)
-                 quiet)
-   (lambda (job)
-     (let* ((result '())
-            (said (catch 'git-failed
-                    (handler-case (setf result (multiple-value-list (funcall work job)))
-                      ;; refused for evidence: said as it is, in one sentence
-                      (git-refused (e) (throw 'git-failed (princ-to-string e))))
-                    nil)))
-       (if said
-           (setf (git-job-said job) said
-                 (tuatara.runtime:job-error job) said
-                 (tuatara.runtime:job-status job) :failed)
-           (setf (git-job-result job) result))))
-   :name "tuatara git"))
+  (let ((before (copy-list tuatara.runtime:*jobs*)))
+    (prog1 (tuatara.runtime:start-job-thread
+            (make-git-job buffer doing then
+                          (if refresh
+                              (lambda ()
+                                (unwind-protect (when after (funcall after))
+                                  (git-refresh-repository refresh)))
+                              after)
+                          quiet)
+            (lambda (job)
+              (let* ((result '())
+                     (said (catch 'git-failed
+                             (handler-case (setf result (multiple-value-list (funcall work job)))
+                               ;; refused for evidence: said as it is, in one sentence
+                               (git-refused (e) (throw 'git-failed (princ-to-string e))))
+                             nil)))
+                (if said
+                    (setf (git-job-said job) said
+                          (tuatara.runtime:job-error job) said
+                          (tuatara.runtime:job-status job) :failed)
+                    (setf (git-job-result job) result))))
+            :name "tuatara git")
+      ;; begun as other work is taken in, it is waited for by the command waiting for that
+      (when (and (keys-playing-p) (null tuatara.runtime:*job-taken-in*))
+        (git-finish-in-play before)))))
 
 (defvar *git-ssh-directory* nil
   "The private directory the ssh git runs now keeps its log and error output
@@ -285,6 +309,7 @@ when it is to be looked at only and the command running changes a repository
           ((nil) nil)
           (:look-only (cond ((git-changing-command-p command)
                              (message "~a" (git-look-only-words command top (project-look-only-reason top)))
+                             (note-command-failed)
                              nil)
                             (t top)))
           (t top)))))
@@ -293,7 +318,7 @@ when it is to be looked at only and the command running changes a repository
   "The top of the repository BUFFER's file or directory is in (GIT-TOP); NIL,
 said so, when it is in none."
   (or (git-top buffer)
-      (progn (message "~a is in no git repository" (tuatara.buffer:buffer-name buffer)) nil)))
+      (progn (message "~a is in no git repository" (tuatara.buffer:buffer-name buffer)) (note-command-failed) nil)))
 
 (defmacro with-git-repository ((top &optional switches) &body body)
   "Run BODY with TOP bound to the repository to act on (GIT-REPOSITORY), and
@@ -325,9 +350,9 @@ there is none."
 
 (defun call-with-git-file (top missing function)
   "Call FUNCTION with the file of the repository at TOP to act on
-\(GIT-FILE-HERE), relative to TOP; say MISSING when there is none."
+\(GIT-FILE-HERE), relative to TOP; refused, MISSING said, when there is none."
   (let ((path (git-file-here top)))
-    (if path (funcall function path) (message "~a" missing))))
+    (if path (funcall function path) (refuse "~a" missing))))
 
 (defmacro with-git-file ((top path &key switches (missing "No file here")) &body body)
   "Run BODY with TOP bound to the repository to act on (WITH-GIT-REPOSITORY,
@@ -447,7 +472,7 @@ no default calls nothing."
   (git-ask doing top reader
            (lambda (things)
              (if (null things)
-                 (message "~a" none)
+                 (refuse "~a" none)
                  (let ((name (completing-read prompt (if candidates (funcall candidates things) things)
                                               :require-match t :keep-order t
                                               :default (and default (funcall default things)))))
@@ -486,7 +511,9 @@ when nothing is typed; NIL, said so, when the name could not be given to git
     (if (git-name-p name)
         name
         (progn (message "~:[No name given~;Not a name git takes: ~:*~a~]"
-                        (and (plusp (length name)) name)) nil))))
+                        (and (plusp (length name)) name))
+               (note-command-failed)
+               nil))))
 
 ;;; Menus, slim and full
 
@@ -1372,23 +1399,109 @@ an earlier one end after it."
                                   (wake-editor *editor*))))
                      :quiet t :buffer buffer))))
 
+(defun git-files-besides (state acting)
+  "The files of STATE, a repository's as read, but those ACTING, paths, holds, is in or
+is, as a table whose keys are (SECTION . PATH). Complexity: O(files), times ACTING for
+each directory git tracks nothing of."
+  (let ((besides (make-hash-table :test 'equal)) (acted (make-hash-table :test 'equal)))
+    (flet ((directory-p (path) (uiop:string-suffix-p path "/"))
+           (keep (section path) (setf (gethash (cons section path) besides) t)))
+      (dolist (path acting) (setf (gethash path acted) t))
+      (let ((directories (remove-if-not #'directory-p acting)))
+        (dolist (section '(:unmerged :untracked :unstaged :staged) besides)
+          (loop for (path) in (git-section-files state section)
+                unless (or (gethash path acted)
+                           (some (lambda (directory) (uiop:string-prefix-p directory path)) directories)
+                           (and (directory-p path)
+                                (some (lambda (acted) (uiop:string-prefix-p path acted)) acting)))
+                  do (keep section path)))))))
+
+(defun git-changed-line-p (line)
+  "True when LINE, one of a hunk below its @@ line, is of a line added or taken away."
+  (and (plusp (length line)) (find (char line 0) "+-") t))
+
+(defun git-lines-chosen (chosen section shown)
+  "The lines added or taken away that CHOSEN (GIT-HUNKS-CHOSEN) of SECTION takes of the
+changes SHOWN in a status, for each file ((SECTION . PATH) . LINES). O(lines)."
+  (loop for (path . hunks) in chosen
+        for key = (cons section path)
+        for all = (coerce (rest (gethash key shown)) 'vector)
+        collect (cons key (loop for (h . numbers) in hunks
+                                for hunk = (coerce (aref all h) 'vector)
+                                append (loop for i in (or numbers (alexandria:iota (1- (length hunk)) :start 1))
+                                             for line = (aref hunk i)
+                                             when (git-changed-line-p line) collect line)))))
+
+(defun git-changes-left-p (old new &optional taken)
+  "True when NEW, the changes of a file (GIT-PARSE-DIFF), or NIL for none, adds and
+takes away just the lines that OLD, its changes before, did but for the lines TAKEN,
+each as often. The lines round the changes and the places of the hunks are not compared:
+some of the changes staged alter those of the rest. Complexity: O(lines)."
+  (or (and (null taken) (equal old new))
+      (let ((counts (make-hash-table :test 'equal)))
+        (flet ((count-lines (lines by)
+                 (dolist (line lines)
+                   (when (git-changed-line-p line) (incf (gethash line counts 0) by)))))
+          (dolist (hunk (rest old)) (count-lines (rest hunk) 1))
+          (dolist (hunk (rest new)) (count-lines (rest hunk) -1))
+          (count-lines taken -1))
+        (loop for count being the hash-values of counts always (zerop count)))))
+
+(defun git-check-status-in-play (buffer before entry shown)
+  "While recorded keys play, stop the play when the status BUFFER, just read again and
+shown, may have the cursor elsewhere than when they were recorded, SHOWN being the
+changes it showed before, each ((SECTION . PATH) . DIFF). After a command that acts on
+files (*GIT-ACTING-ON*) that is when anything else differs from its state BEFORE: the
+other files, their changes shown, or what the command left of those it took some lines
+of (*GIT-ACTING-LINES*). After another it is when ENTRY, on point's line before, is
+gone, or is of a hunk and the changes of its file are others."
+  (let ((after (tuatara.buffer:buffer-local buffer 'git-state))
+        (now (tuatara.buffer:buffer-local buffer 'git-shown)))
+    (when (and
+           ;; one no window shows has point at its start when it is shown again (GIT-SHOW-STATUS)
+           (or (eq buffer (current-buffer)) (buffer-windows buffer))
+           (if *git-acting-on*
+               (let ((old (git-files-besides before *git-acting-on*))
+                     (new (git-files-besides after *git-acting-on*)))
+                 (or (/= (hash-table-count old) (hash-table-count new))
+                     (loop for file being the hash-keys of old thereis (not (gethash file new)))
+                     (loop for (key . diff) in shown
+                           for taken = (assoc key *git-acting-lines* :test #'equal)
+                           thereis (and (or taken (not (member (cdr key) *git-acting-on* :test #'string=)))
+                                        (not (git-changes-left-p diff (gethash key now) (cdr taken)))))))
+               (or (and (member (first entry) '(:file :hunk :more :submodule :stash :commit))
+                        (not (find entry (tuatara.buffer:buffer-local buffer 'list-entries) :test #'equal)))
+                   (and (eq (first entry) :hunk)
+                        (let ((key (cons (second entry) (third entry))))
+                          (not (git-changes-left-p (cdr (assoc key shown :test #'equal)) (gethash key now))))))))
+      (message "~a changed otherwise than by the recorded keys: the cursor may be on another line"
+               (tuatara.buffer:buffer-name buffer))
+      (note-command-failed))
+    ;; taken once: read again for the same command, the status is to be as it is now
+    (setf *git-acting-lines* (mapcar (lambda (acted) (list (first acted))) *git-acting-lines*))))
+
 (defun git-show-read-status (buffer state diffs directory stamps watched elsewhere look-only)
   "Show in BUFFER, a status, its repository as GIT-REFRESH-STATUS read it:
 STATE, the DIFFS of the files shown, git's own DIRECTORY, the STAMPS of its
 files and the directories WATCHED, the notes of a repository ELSEWHERE, and
-why it is LOOK-ONLY."
-  (let ((shown (tuatara.buffer:buffer-local buffer 'git-shown)))
+why it is LOOK-ONLY. A play of recorded keys goes on only when the cursor is where
+they are to act (GIT-CHECK-STATUS-IN-PLAY)."
+  (let* ((shown (tuatara.buffer:buffer-local buffer 'git-shown))
+         (before (and (keys-playing-p) (tuatara.buffer:buffer-local buffer 'git-state)))
+         (entry (and before (list-entry-at buffer)))
+         (shown-before (and before (alexandria:hash-table-alist shown))))
     (loop for (key . diff) in diffs
-          do (if (rest diff) (setf (gethash key shown) diff) (remhash key shown))))
-  (unless (equal watched (tuatara.buffer:buffer-local buffer 'git-watched))
-    (directories-followed-changed))
-  (setf (tuatara.buffer:buffer-local buffer 'git-look-only) look-only
-        (tuatara.buffer:buffer-local buffer 'git-state) state
-        (tuatara.buffer:buffer-local buffer 'git-directory) directory
-        (tuatara.buffer:buffer-local buffer 'git-stamps-read) stamps
-        (tuatara.buffer:buffer-local buffer 'git-watched) watched
-        (tuatara.buffer:buffer-local buffer 'git-elsewhere) elsewhere)
-  (git-status-render buffer))
+          do (if (rest diff) (setf (gethash key shown) diff) (remhash key shown)))
+    (unless (equal watched (tuatara.buffer:buffer-local buffer 'git-watched))
+      (directories-followed-changed))
+    (setf (tuatara.buffer:buffer-local buffer 'git-look-only) look-only
+          (tuatara.buffer:buffer-local buffer 'git-state) state
+          (tuatara.buffer:buffer-local buffer 'git-directory) directory
+          (tuatara.buffer:buffer-local buffer 'git-stamps-read) stamps
+          (tuatara.buffer:buffer-local buffer 'git-watched) watched
+          (tuatara.buffer:buffer-local buffer 'git-elsewhere) elsewhere)
+    (git-status-render buffer)
+    (when before (git-check-status-in-play buffer before entry shown-before))))
 
 (defun git-read-ignored-when-open (buffer)
   "Read BUFFER's repository again (GIT-REFRESH-STATUS) when its section of files
@@ -1536,8 +1649,10 @@ first, the deepest of them; else the repository is looked for only while a
 status is open, and then as GIT-LOOK-ONLY-HERE keeps it, so that a save waits
 on the file system at most once for it. Complexity: O(statuses open) without
 waiting on the file system, but that once."
-  (let ((file (tuatara.buffer:buffer-file buffer))
-        (statuses (remove-if-not (lambda (b) (typep (buffer-major-mode b) 'git-status-mode)) tuatara.buffer:*buffers*)))
+  (let* ((file (tuatara.buffer:buffer-file buffer))
+         (file (and file (tuatara.io:native file)))
+         (statuses (remove-if-not (lambda (b) (typep (buffer-major-mode b) 'git-status-mode))
+                                  tuatara.buffer:*buffers*)))
     (when (and file statuses)
       (let ((top (or (loop with deepest = nil
                            for status in statuses
@@ -1627,16 +1742,16 @@ NIL when no hunk is chosen."
           (unless whole (push i (rest hunk))))))
     (values (nreverse chosen) section)))
 
-(defun git-say-hunks-refused (chosen section)
-  "Say, and return true, when the hunks CHOSEN (GIT-HUNKS-CHOSEN) of SECTION
-of the current status cannot be staged, unstaged or reversed by themselves:
+(defun git-refuse-hunks (chosen section)
+  "Refuse, saying why, when the hunks CHOSEN (GIT-HUNKS-CHOSEN) of SECTION of
+the current status cannot be staged, unstaged or reversed by themselves:
 those of a file in conflict, or of one that became a link or stopped being
 one, which is changed whole."
   (let* ((shown (tuatara.buffer:buffer-local (current-buffer) 'git-shown))
          (two (find-if (lambda (path) (git-diff-of-two-types-p (gethash (cons section path) shown)))
                        chosen :key #'first)))
-    (cond ((eq section :unmerged) (git-say-in-conflict (first (first chosen))) t)
-          (two (message "~a" (git-whole-only-words (first two))) t))))
+    (cond ((eq section :unmerged) (git-refuse-in-conflict (first (first chosen))))
+          (two (refuse "~a" (git-whole-only-words (first two)))))))
 
 (defun hunk-changes-among (hunk numbers)
   "How many of the lines of HUNK, a list of its lines, at NUMBERS (from 0) are
@@ -1677,31 +1792,33 @@ when it makes none."
                         when made collect (git-patch (first diff) made :reverse reverse))))
     (and patches (format nil "~{~a~}" patches))))
 
-(defun git-say-in-conflict (path)
-  "Say that the file PATH is in conflict, to be put right and then staged whole
-before its changes can be reversed or staged in parts."
-  (message "~a is in conflict: put it right, then ~
-            \\<git-status-mode>\\[git-stage] on its line stages it whole"
-           path))
+(defun git-refuse-in-conflict (path)
+  "Refuse to go on, as the file PATH is in conflict, to be put right and then staged
+whole before its changes can be reversed or staged in parts."
+  (refuse "~a is in conflict: put it right, then ~
+           \\<git-status-mode>\\[git-stage] on its line stages it whole"
+          path))
 
 (defun git-apply-hunks (chosen section how doing done)
   "Apply the changes CHOSEN (GIT-HUNKS-CHOSEN) of SECTION of the current
 status HOW (GIT-APPLY-ARGUMENTS) as a job doing DOING, then say DONE, a
 format given what they are called (GIT-HUNKS-WORDS); the selection ends.
-Those of a file changed only whole are refused (GIT-SAY-HUNKS-REFUSED)."
-  (unless (git-say-hunks-refused chosen section)
-    (let ((patch (git-hunks-patch chosen section (not (eq how :stage)))))
-      (cond ((null patch) (message "No change among the lines selected"))
-            (t (when (git-lines-selected-p (current-buffer)) (drop-selection))
-               (git-run doing
-                        (git-here)
-                        (git-apply-arguments how)
-                        (format nil done (git-hunks-words chosen section))
-                        :input patch))))))
+Those of a file changed only whole are refused (GIT-REFUSE-HUNKS)."
+  (git-refuse-hunks chosen section)
+  (let ((patch (git-hunks-patch chosen section (not (eq how :stage))))
+        (*git-acting-on* (mapcar #'first chosen))
+        (*git-acting-lines* (and (keys-playing-p)
+                                 (git-lines-chosen chosen section
+                                                   (tuatara.buffer:buffer-local (current-buffer) 'git-shown)))))
+    (unless patch (refuse "No change among the lines selected"))
+    (when (git-lines-selected-p (current-buffer)) (drop-selection))
+    (git-run doing (git-here) (git-apply-arguments how) (format nil done (git-hunks-words chosen section))
+             :input patch)))
 
 (defun git-stage-paths (top paths done)
   "Stage PATHS, files of the repository at TOP, in the background; say DONE once done."
-  (git-run "Staging" top (list* "add" *git-paths-from-input*) done :input (git-paths-input paths)))
+  (let ((*git-acting-on* paths))
+    (git-run "Staging" top (list* "add" *git-paths-from-input*) done :input (git-paths-input paths))))
 
 (define-command git-stage (:cursors :once)
   "Stage the file on the line of the status, or on a section's title all of
@@ -1709,12 +1826,12 @@ its files; on a hunk, the hunk; with lines selected in hunks, those lines."
   (multiple-value-bind (chosen section) (git-hunks-chosen)
     (if chosen
         (if (eq section :staged)
-            (message "Staged already")
+            (refuse "Staged already")
             (git-apply-hunks chosen section :stage "Staging" "Staged ~a"))
         (multiple-value-bind (files section) (git-files (list-entry-at))
-          (cond ((null files) (message "No file on this line"))
-                ((eq section :staged) (message "Staged already"))
-                ((eq section :ignored) (message "Ignored by git: it stages none of these"))
+          (cond ((null files) (refuse "No file on this line"))
+                ((eq section :staged) (refuse "Staged already"))
+                ((eq section :ignored) (refuse "Ignored by git: it stages none of these"))
                 (t (git-stage-paths (git-here) (mapcan #'git-entry-paths files)
                                     (format nil "Staged ~d file~:p" (length files)))))))))
 
@@ -1734,14 +1851,15 @@ too."
   "Take PATHS, files of the repository at TOP, out of what is staged, in the
 background: back to HEAD, or out of the index altogether in a repository
 with no commit yet; say DONE once done."
-  (start-git-job "Unstaging"
-                 (lambda (job)
-                   (if (git-unborn-p job top)
-                       (git-forget-paths job top paths)
-                       (git-job-output job top (list* "restore" "--staged" *git-paths-from-input*)
-                                       :input (git-paths-input paths))))
-                 (lambda (text) (declare (ignore text)) (message "~a" done))
-                 :refresh top))
+  (let ((*git-acting-on* paths))
+    (start-git-job "Unstaging"
+                   (lambda (job)
+                     (if (git-unborn-p job top)
+                         (git-forget-paths job top paths)
+                         (git-job-output job top (list* "restore" "--staged" *git-paths-from-input*)
+                                         :input (git-paths-input paths))))
+                   (lambda (text) (declare (ignore text)) (message "~a" done))
+                   :refresh top)))
 
 (define-command git-unstage (:cursors :once)
   "Unstage the file on the line of the status, or on a section's title all of
@@ -1751,10 +1869,10 @@ selected in hunks, those lines."
     (if chosen
         (if (eq section :staged)
             (git-apply-hunks chosen section :unstage "Unstaging" "Unstaged ~a")
-            (message "Not staged"))
+            (refuse "Not staged"))
         (multiple-value-bind (files section) (git-files (list-entry-at))
-          (cond ((null files) (message "No file on this line"))
-                ((not (eq section :staged)) (message "Not staged"))
+          (cond ((null files) (refuse "No file on this line"))
+                ((not (eq section :staged)) (refuse "Not staged"))
                 (t (git-unstage-paths (git-here)
                                       (mapcan #'git-entry-paths files)
                                       (format nil "Unstaged ~d file~:p" (length files)))))))))
@@ -1897,20 +2015,22 @@ lines."
                (and (not (git-lines-selected-p (current-buffer)))
                     (git-new-file-p (first (git-files (list-entry-at))) section (git-unborn-here-p))))
            (git-reverse-files))
-          ((git-say-hunks-refused chosen section))
-          ((yes-or-no-p* (format nil "Reverse ~a~:[~;, staged and in the file~]?"
-                                 (git-hunks-words chosen section)
-                                 (eq section :staged))
-                         :details +no-copy-kept+)
-           (git-apply-hunks chosen section (if (eq section :staged) :reverse-staged :reverse)
-                            "Reversing changes" "Reversed ~a")))))
+          (t
+           ;; before anything is asked
+           (git-refuse-hunks chosen section)
+           (when (yes-or-no-p* (format nil "Reverse ~a~:[~;, staged and in the file~]?"
+                                       (git-hunks-words chosen section)
+                                       (eq section :staged))
+                               :details +no-copy-kept+)
+             (git-apply-hunks chosen section (if (eq section :staged) :reverse-staged :reverse)
+                              "Reversing changes" "Reversed ~a"))))))
 
 (defun git-reverse-files ()
   "Reverse the changes of the file on the line of the status, or of all the
 files of the section whose title it is, after asking, as \\[git-reverse] does."
   (multiple-value-bind (files section) (git-files (list-entry-at))
-    (cond ((null files) (message "No file on this line"))
-          ((eq section :unmerged) (git-say-in-conflict (first (first files))))
+    (cond ((null files) (refuse "No file on this line"))
+          ((eq section :unmerged) (git-refuse-in-conflict (first (first files))))
           ((let* ((unborn (git-unborn-here-p))
                   (new (count-if (lambda (file) (git-new-file-p file section unborn)) files))
                   (trash (= new (length files))))
@@ -1925,11 +2045,13 @@ files of the section whose title it is, after asking, as \\[git-reverse] does."
                                                            new)
                                                    '("The rest cannot be undone: git kept no copy of them."
                                                      . :warning))))))
-           (let ((top (git-here)))
+           (let ((top (git-here))
+                 (*git-acting-on* (mapcan #'git-entry-paths files)))
              (start-git-job "Reversing changes" (git-reverse-work top files section (git-unborn-here-p))
                             (lambda (changed moved left)
                               (when moved (trash-changed))
-                              (message "~a" (git-reverse-words changed moved left)))
+                              (message "~a" (git-reverse-words changed moved left))
+                              (when left (note-command-failed)))
                             :refresh top))))))
 
 (define-command git-toggle-diff (:cursors :once)
@@ -1953,9 +2075,9 @@ folded at first, and read once opened."
            (let ((section (list-section-at status)))
              (if section
                  (list-toggle-section status section)
-                 (message "No file on this line"))))
+                 (refuse "No file on this line"))))
           ((gethash key shown) (remhash key shown) (remhash key limits) (git-status-render status))
-          ((eq (second entry) :untracked) (message "Not tracked: no changes to show"))
+          ((eq (second entry) :untracked) (refuse "Not tracked: no changes to show"))
           (t (let ((paths (git-shown-paths status key)))
                (start-git-job "Reading the changes" (lambda (job) (git-read-diff job top (car key) paths))
                               (lambda (diff)
@@ -1963,8 +2085,9 @@ folded at first, and read once opened."
                                   (cond ((rest diff) (setf (gethash key shown) diff) (git-status-render status))
                                         ((git-diff-binary-p diff)
                                          (message "~a is binary: its changes are not shown as lines"
-                                                  (cdr key)))
-                                        (t (message "No changes to show")))))
+                                                  (cdr key))
+                                         (note-command-failed))
+                                        (t (refuse "No changes to show")))))
                               :quiet t))))))
 
 (define-command git-next-section (:cursors :once)
@@ -1980,7 +2103,7 @@ folded at first, and read once opened."
 \(-1), that begins something: a section's title, a file, a hunk or a commit."
   (unless (list-step-entry (current-buffer) direction
                            :test (lambda (entry) (or (not (eq (first entry) :hunk)) (zerop (fifth entry)))))
-    (message (if (plusp direction) "No more below" "No more above"))))
+    (refuse "No more ~:[above~;below~]" (plusp direction))))
 
 (define-command git-visit (:cursors :once)
   "Visit the file on the line of the status, at the line of the hunk's line
@@ -1997,7 +2120,7 @@ fold or unfold the section, as in every list in sections."
                         (nth (fourth entry)
                              (rest (gethash (cons (second entry) (third entry))
                                             (tuatara.buffer:buffer-local (current-buffer) 'git-shown)))))))
-         (cond ((not (tuatara.io:path-kind path :follow nil)) (message "~a is deleted" (third entry)))
+         (cond ((not (tuatara.io:path-kind path :follow nil)) (refuse "~a is deleted" (third entry)))
                ((eq (second entry) :unmerged)
                 ;; its conflicts shown, and point at the first
                 (let ((buffer (visit-path path)))
@@ -2009,7 +2132,7 @@ fold or unfold the section, as in every list in sections."
       (:stash (git-show-commit top (third entry) :stash (second entry)))
       (:submodule (git-show-status (concatenate 'string top (string-right-trim "/" (second entry)) "/")))
       (:section (list-toggle-section (current-buffer) (second entry)))
-      (t (message "No file or commit on this line")))))
+      (t (refuse "No file or commit on this line")))))
 
 (defun git-counted-text (buffer)
   "BUFFER's text, its lines counted. Refused while the lines of a large file
@@ -2041,12 +2164,13 @@ line is first found in what is staged, past the changes not staged above it
   (let* ((buffer (current-buffer))
          (file (tuatara.buffer:buffer-file buffer))
          (top nil))
-    (cond ((null file) (message "No file here"))
+    (cond ((null file) (refuse "No file here"))
           ((null (git-top-said buffer)))
           ((tuatara.buffer:buffer-modified-p buffer)
-           (message "Save it first: git takes the hunk from the file on disk"))
+           (refuse "Save it first: git takes the hunk from the file on disk"))
           ((setf top (git-repository))
-           (let ((line (git-line-of buffer (tuatara.buffer:buffer-point buffer))))
+           (let ((line (git-line-of buffer (tuatara.buffer:buffer-point buffer)))
+                 (*git-acting-on* (remove nil (list (git-file-here top)))))
              (start-git-job (if (eq how :stage) "Staging" "Unstaging")
                             (lambda (job)
                               (let* ((directory (tuatara.io:parent-path file))
@@ -2074,6 +2198,7 @@ line is first found in what is staged, past the changes not staged above it
                                                "No change at line ~d left to stage"
                                                "No change staged at line ~d"))
                                        (user-count-number (1- line) :line))
+                              (unless done (note-command-failed))
                               (git-refresh-repository top))
                             :buffer buffer))))))
 
@@ -2300,7 +2425,7 @@ each status shown reads its repository again."
                     ((stringp (first entry)) (first entry)))))
     (if hash
         (git-show-commit (git-here) hash :select (not other))
-        (message "No commit on this line"))))
+        (refuse "No commit on this line"))))
 
 (defmethod list-entry-noun ((mode git-log-mode))
   "A log's entries are commits."

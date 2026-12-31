@@ -247,7 +247,7 @@ agenda keeps them (ORG-AGENDA-FILES-KEPT), never opened for it."
           (dolist (headline (org-headlines (org-parse-tree parse)))
             (dolist (tag (org-property headline :tags)) (pushnew tag tags :test #'string=))))))
     (dolist (kept (org-agenda-files-kept (ignoring-errors-reported ("listing the agenda files")
-                                            (org-agenda-file-paths))))
+                                           (org-agenda-file-paths))))
       (dolist (entry (second kept))
         (dolist (tag (agenda-entry-tags entry)) (pushnew tag tags :test #'string=))))
     (nreverse tags)))

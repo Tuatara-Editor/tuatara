@@ -424,50 +424,168 @@ into, is made when not given."
       (unwind-protect (fd-sha256 fd path :cancel cancel :done done :buffer buffer)
         (ignoring-errors-reported ("closing ~a" path) (sb-posix:close fd))))))
 
+(defun call-markable (path function)
+  "Call FUNCTION while the file at PATH, one just made and yours alone, can be written
+by its owner, as a mark can be put on no other; the permissions it had are given back
+after. Where they cannot be changed FUNCTION is called all the same."
+  (let ((mode (logand #o777 (tuatara.io:stamp-mode (tuatara.io:path-stamp path :follow nil)))))
+    (if (and (not (logtest #o200 mode))
+             (ignoring-errors-reported ("making ~a markable" path)
+               (tuatara.io:set-path-mode path (logior #o200 mode))))
+        (unwind-protect (funcall function) (tuatara.io:set-path-mode path mode))
+        (funcall function))))
+
+(defun summed-still (path stamp sum &key (cancel (list nil)) buffer)
+  "The stamp of the file at PATH when it is still the one whose SHA-256 was SUM and
+stamp STAMP, or holds the same; else NIL. It is summed again where the stamp seems
+another's, as some drives number a file anew when it is renamed; NIL too when
+CANCEL's car turns true first."
+  (let ((now (tuatara.io:path-stamp path :follow nil :failure nil)))
+    (and now (eq :regular (tuatara.io:stamp-kind now))
+         (or (tuatara.io:same-content-p stamp now) (equal sum (file-sha256 path :cancel cancel :buffer buffer)))
+         now)))
+
+(defun make-checked-copy (source target &key sum (cancel (list nil)) check outside flush)
+  "The work of COPY-FILE-CHECKED, which has SUM, CANCEL and CHECK, and of
+COPY-FILES-UNTRUSTED. Returns the SHA-256 of the copy and of the original, the
+stamp of the copy at TARGET and what CHECK returned; NIL when stopped.
+With OUTSIDE the copy is marked as come from outside, or remembered so, before
+it has TARGET's name (CALL-KEEPING-UNTRUSTED), and SOURCE, evidence perhaps, is
+not read where that would change its access time (OPEN-FOR-READING). With FLUSH
+the copy is on the disk before it has that name."
+  (let ((in (tuatara.io:open-for-reading source (if outside :keep-times t) :accept '(:regular) :operation "copy")))
+    (unwind-protect
+         (let* ((checked (and check (funcall check (tuatara.io:fd-real-path in))))
+                (before (tuatara.io:fd-stamp in source))
+                (buffer (file-piece (tuatara.io:stamp-size before)))
+                (original sum) (copy nil) (summed nil))
+           (labels ((stopped ()
+                      (tuatara.runtime:job-check-stop)
+                      (return-from make-checked-copy nil))
+                    (copy-to (made)
+                      (unless original
+                        (setf original (fd-sha256 in source :cancel cancel :buffer buffer)))
+                      (unless original
+                        (when (car cancel) (stopped))
+                        (refuse "~a could not be summed: nothing copied" source))
+                      (unless (tuatara.io:copy-open-file-to in source made :cancel cancel) (stopped))
+                      (unless (tuatara.io:same-content-p before (tuatara.io:fd-stamp in source))
+                        (refuse "~a changed while it was copied: the copy at ~a taken away" source target))
+                      (tuatara.io:call-with-file
+                       made (lambda (fd path size)
+                              (declare (ignore size))
+                              (when flush (tuatara.io:flush-fd fd target))
+                              (setf summed (tuatara.io:fd-stamp fd path)
+                                    copy (fd-sha256 fd path :cancel cancel :buffer buffer)))
+                       :follow nil)
+                      (unless (equal original copy)
+                        (when (car cancel) (stopped))
+                        (refuse "the copy at ~a does not have its original's SHA-256: taken away" target))
+                      t)
+                    (make (&optional naming)
+                      (tuatara.io:call-making-copy source target #'copy-to :naming naming)))
+             (when (tuatara.io:path-kind target :follow nil)
+               (error 'tuatara.io:file-system-error :operation "copy" :path target :errno sb-posix:eexist
+                                                    :reason "a file is there already, which is left as it is"))
+             (if outside
+                 (call-keeping-untrusted source target
+                                         (lambda (naming)
+                                           (make (lambda (made name)
+                                                   (call-markable made (lambda () (funcall naming made name))))))
+                                         :origin source)
+                 (make))
+             (unless (setf summed (summed-still target summed copy :cancel cancel :buffer buffer))
+               ;; what was marked may not be what stands there
+               (when outside (mark-from-outside target source))
+               (when (car cancel) (stopped))
+               (refuse "the file at ~a is not the copy that was summed: another program changed it meanwhile, and it ~
+                        is left there" target))
+             (values copy original summed checked)))
+      (sb-posix:close in))))
+
 (defun copy-file-checked (source target &key sum (cancel (list nil)) check)
   "Copy the file SOURCE (where it leads, when it is a link) to TARGET, a new
 file, as TUATARA.IO:COPY-REGULAR-FILE copies (never over anything there,
-never in a place nothing may be written in, its mode and times kept), then
-check the copy's SHA-256 against the original's. The original is summed,
-when SUM is not given, and copied through the one descriptor opened on it,
-and found the same afterwards (its size and time of change), so that its
+never in a place nothing may be written in, its mode and times kept), and
+check the copy's SHA-256 against the original's before it has its name: until
+then it has a hidden one beside TARGET. It is on the disk before that too, so
+that no power cut leaves it empty or cut short under TARGET. The original is
+summed, when SUM is not given, and copied through the one descriptor opened on
+it, and found the same afterwards (its size and time of change), so that its
 sum is that of the octets copied. Returns the copy's sum and, as a second
 value, the original's; an error naming TARGET when the two differ (the copy
-taken away), or SOURCE when it cannot be summed or changed meanwhile. Stopped
-when CANCEL's car turns true: what was copied taken away, a job's work ended
+taken away) or another program changed the copy since (what is there left), or
+SOURCE when it cannot be summed or changed meanwhile. Stopped
+when CANCEL's car turns true: what was copied taken away, but for a copy that has
+its name already and had to be summed again, a job's work ended
 there (TUATARA.RUNTIME:JOB-CHECK-STOP), else NIL returned. Both are summed
 in one piece of memory, the file's size or *HASH-PIECE* octets when that is
 less. CHECK, when given, is called with where the file opened really is
 \(TUATARA.IO:FD-REAL-PATH of the descriptor, NIL when the system does not
-say) before anything is summed or copied; an error it signals stops the copy."
-  (let ((in (tuatara.io:open-for-reading source t :accept '(:regular) :operation "copy")))
+say) before anything is summed or copied; an error it signals stops the copy.
+Files from outside, whose copies are to stay untrusted, are copied by
+COPY-FILES-UNTRUSTED."
+  (multiple-value-bind (copy original)
+      (make-checked-copy source target :sum sum :cancel cancel :check check :flush t)
+    (and copy (values copy original))))
+
+(defun copy-files-untrusted (pairs copied &key (cancel (list nil)) check left-out)
+  "Copy each of PAIRS, (FROM . TO), native names, a file from outside and the new file
+to make of it, as COPY-FILE-CHECKED does, one after another on the thread
+calling. Each copy stays untrusted wherever it goes: it is marked as come from
+outside, or remembered so where the drive keeps no marks, before it has its name.
+Nothing of a FROM is changed, its access time neither: one another account owns
+is refused where reading it would change that, and so is one a link in evidence
+leads to (LINK-IN-EVIDENCE). CHECK, when given, is called with FROM and where the
+file opened really is, or NIL when the system does not say, before anything of it
+is read; an error it signals ends the copying. Once the copying is over, by an
+error or a stop too, those made are put on the disk, all by one call, and looked
+at again. COPIED is called for each that is as it was made, in their order, with
+FROM, TO, its size in octets, the SHA-256 it and its original have, and what CHECK
+returned. One that is gone or changed by then, or that may not be on the disk, is
+left as it is; LEFT-OUT, when given, is called for it with FROM, TO and why, in
+words, and at the end an error names the first of them. Stopped when CANCEL's car
+turns true, the file under way taken away."
+  (let ((made '()))
     (unwind-protect
-         (let* ((before (progn (when check (funcall check (tuatara.io:fd-real-path in)))
-                               (tuatara.io:fd-stamp in source)))
-                (buffer (file-piece (tuatara.io:stamp-size before))))
-           (flet ((stopped ()
-                    (tuatara.runtime:job-check-stop)
-                    (return-from copy-file-checked nil))
-                  (wrong (control &rest arguments)
-                    (ignoring-errors-reported ("taking away ~a" target) (tuatara.io:remove-file target))
-                    (apply #'refuse control arguments)))
-             (let ((original (or sum (fd-sha256 in source :cancel cancel :buffer buffer))))
-               (unless original
-                 (when (car cancel) (stopped))
-                 (refuse "~a could not be summed: nothing copied" source))
-               (unless (tuatara.io:copy-open-file-to in source target :cancel cancel)
-                 (ignoring-errors-reported ("taking away ~a" target) (tuatara.io:remove-file target))
-                 (stopped))
-               (unless (tuatara.io:same-content-p before (tuatara.io:fd-stamp in source))
-                 (wrong "~a changed while it was copied: the copy at ~a taken away" source target))
-               (let ((copy (file-sha256 target :cancel cancel :buffer buffer)))
-                 (unless (equal original copy)
-                   (when (car cancel)
-                     (ignoring-errors-reported ("taking away ~a" target) (tuatara.io:remove-file target))
-                     (stopped))
-                   (wrong "the copy at ~a does not have its original's SHA-256: taken away" target))
-                 (values copy original)))))
-      (sb-posix:close in))))
+         (call-with-outside-names
+          pairs
+          (lambda ()
+            (loop for (from . to) in pairs
+                  until (car cancel)
+                  do (check-no-link-in-evidence from)
+                     (multiple-value-bind (sum original stamp checked)
+                         (let ((from from))
+                           (make-checked-copy from to :cancel cancel :outside t
+                                                      :check (and check (lambda (real) (funcall check from real)))))
+                       (declare (ignore original))
+                       (when sum (push (list from to stamp sum checked) made))))))
+      (tell-of-copies (reverse made) copied left-out cancel))))
+
+(defun tell-of-copies (made copied left-out cancel)
+  "The end of COPY-FILES-UNTRUSTED, which has COPIED, LEFT-OUT and CANCEL: put MADE,
+the copies, each (FROM TO STAMP SUM CHECKED), on the disk, look at each again and
+tell of it, then refuse when any was left out."
+  (let ((sync (tuatara.io:file-system-syncer)) (left '()))
+    (loop for (from to stamp sum checked) in made
+          for failure = (funcall sync to)
+          for why = (cond (failure (format nil "whether all of it is on the disk is not known (~a)"
+                                           (tuatara.runtime:failure-words failure :said t)))
+                          ((summed-still to stamp sum :cancel cancel) nil)
+                          ((null (tuatara.io:path-kind to :follow nil)) "it is gone since it was copied")
+                          (t
+                           ;; what stands there may be another file, with no mark
+                           (mark-from-outside to from)
+                           (if (car cancel)
+                               "the copying was stopped before it was summed again"
+                               "it was changed since it was copied")))
+          do (cond ((null why) (funcall copied from to (tuatara.io:stamp-size stamp) sum checked))
+                   (t (push (cons to why) left)
+                      (when left-out (funcall left-out from to why)))))
+    (when left
+      (destructuring-bind (to . why) (first (last left))
+        (refuse "the copy at ~a is not vouched for: ~a~@[; nor ~[~;is one more~:;are ~:*~:d more~]~]"
+                to why (and (rest left) (length (rest left))))))))
 
 (defun octets-sum (octets ranges digest)
   "The sum in hex of the runs of OCTETS RANGES names, each (START . END), one

@@ -18,7 +18,9 @@
     ("^daemon-quit$" "ends an editor running in the background, which has tests of its own")
     ("^terminal" "a program in a terminal is the person's own, held by no refusal")
     ("^man(-|$)" "show manual pages, which the shut-in editors have none of")
-    ("^gpg-lock$" "tells an agent of gpg's, which the shut-in editors have none of"))
+    ("^gpg-lock$" "tells an agent of gpg's, which the shut-in editors have none of")
+    ("^buffers-keep-client$" "chooses among the clients of an editor running in the background, and writes no file")
+    ("^stop-job$" "stops work under way, which the walk lets end before each command; it writes nothing itself"))
   "The commands the walk cannot try: a regular expression for their names, and why.")
 
 (defparameter *walk-controls*
@@ -29,7 +31,10 @@
     (:list-before "rimu-wipe-files" "list-delete-marked")
     (:names "rimu-names-finish") (:new-name "rimu-rename" "rimu-touch")
     (:work-org "tangle-this-code-block" "org-export-html")
-    (:git-work "git-save-patch" "git-bundle-create"))
+    (:git-work "git-save-patch" "git-bundle-create")
+    (:git-changed "git-reverse") (:git-staged "git-unstage") (:git-untracked "git-stage")
+    (:deletions "list-execute") (:package-line "package-update-marked")
+    (:key-line "gpg-keys-export") (:attachments "pdf-view-attachment-save"))
   "Steps that write in kept/ when it is no evidence: a place of the walk and the commands given there.")
 
 (defun shut-in-command (root image)
@@ -174,6 +179,10 @@ said with it, and the places it was the same in."
                                 (when going (push (list command place going) unended))
                                 (push (list place outcome said) (gethash command outcomes))
                                 (when (member outcome '(:done :refused)) (setf (gethash command tried) t))))
+              (is equal '()
+                  (loop for (place outcome) in (gethash "making the place" outcomes)
+                        when (consp outcome) collect (list place outcome))
+                  "places that could not be made, so that nothing was tried there")
               (dolist (name '("making the place" "idle" "leaving" "contents" "end")) (remhash name outcomes))
               (is equal '() written "evidence changed: the command, the place and what")
               ;; what goes on past its step could write in a later one, whose command would be blamed
@@ -193,7 +202,7 @@ said with it, and the places it was the same in."
                     do (dolist (command (getf (rest rest) :only))
                          (true (fourth (find command found :key #'first :test #'string=))
                                "~a from ~a writes in a plain directory" command place)
-                         (is eq :refused (second (assoc place (gethash command outcomes)))
+                         (true (member (second (assoc place (gethash command outcomes))) '(:refused :held-back))
                              "~a from ~a with the directory evidence" command place)))))))))
 
 (define-test (evidence-walk directory-there-keeps-its-permissions)

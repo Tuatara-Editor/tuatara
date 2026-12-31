@@ -533,11 +533,13 @@ was typed and leaves that question to you. While you record, the mode line shows
 
 While you record, as while keys play, Tuatara waits a little for quick work a
 command started, a save or a count, before it takes your next key, so that a
-question about the work comes at the same place in both. Work that takes longer
-goes on in the background. A question it asks later is not part of the
-recording, and is left to you each time. If the work was that slow as you
-recorded and is quick as the keys play, its question comes at once and takes the
-next recorded keys as its answer. Record again when that happens.
+question about the work comes at the same place in both. In a list of files and
+in the status of git, a play waits until the work is done, however long it takes
+(chapters 11 and 16). Elsewhere, work that takes longer goes on in the
+background. A question it asks later is not part of the recording, and is left
+to you each time. If the work was that slow as you recorded and is quick as the
+keys play, its question comes at once and takes the next recorded keys as its
+answer. Record again when that happens.
 
 A number before ~C-x e~ plays that many times, and 0 plays until a play fails. A
 play fails when a command in it fails, a search finds nothing or a move cannot

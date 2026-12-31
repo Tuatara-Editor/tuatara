@@ -641,14 +641,15 @@ terminal shows it (LOG-STDERR-UNLESS-TERMINAL)."
     (let* ((figures (begin-measuring-copy))
            (f (open-first-window))
            (ended nil))
-      (let ((editor (sb-thread:make-thread
-                     (lambda ()
-                       (unwind-protect (tuatara.command:run-editor f :files files :setup setup :start start)
-                         (setf ended t)
-                         (dolist (window (open-windows))
-                           (unless (gtk-done window) (tuatara.frontend:frontend-stop window)))
-                         (wake-gtk-loop)))
-                     :name "editor")))
+      (let ((editor (tuatara.runtime:starting-alone
+                      (sb-thread:make-thread
+                       (lambda ()
+                         (unwind-protect (tuatara.command:run-editor f :files files :setup setup :start start)
+                           (setf ended t)
+                           (dolist (window (open-windows))
+                             (unless (gtk-done window) (tuatara.frontend:frontend-stop window)))
+                           (wake-gtk-loop)))
+                       :name "editor"))))
         (when figures (measure-drawing f figures))
         (run-gtk-loop (lambda () (and ended (null (open-windows)))))
         (sb-thread:join-thread editor :default nil)

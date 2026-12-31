@@ -272,6 +272,19 @@ in the init file starts with the marks off.
 
 #+table: faces :vc-added :vc-changed :vc-deleted
 
+Recorded keys (chapter 4) wait in the status until git is done and the status is
+read again, so that =x yes RET= played twice reverses the two files you see there.
+The play stops when git fails or a command has nothing to do, and when the status
+has changed otherwise than by the keys played, as when another program ran git
+meanwhile. It stops too when git finds that something would be lost and Tuatara
+asks again: when you delete a branch with commits no other has, or a worktree with
+changes, or skip a commit with changes in the files. No recorded key answers that
+question. It is put to you once the play has stopped.
+
+After work that takes the line under the cursor away, such as a commit while the
+cursor is on a staged file, a play stops too: move to a line that stays before you
+commit.
+
 ** Committing
 
 When what is staged is one finished piece of work, commit it. ~c c~ opens a

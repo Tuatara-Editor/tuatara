@@ -63,7 +63,13 @@
             (write-agenda-files dir 1 (format nil "* Minutes~%:LOGBOOK:~%CLOCK: [2026-10-26 Mon 14:40]~%:END:~%")))
           (tuatara.defaults::*org-agenda-at-once* 0)
           (tuatara.defaults::*org-clocks-none-open* nil)
-          (tuatara.defaults::*org-now* (encode-universal-time 0 55 14 26 10 2026)))
+          (tuatara.defaults::*org-now* (encode-universal-time 0 55 14 26 10 2026))
+          (looked-at nil))
+      ;; the look is held until what is said meanwhile was looked at: it could end first on a busy machine
+      (sb-int:encapsulate 'tuatara.defaults::org-clocks-left-open 'held
+                          (lambda (function &rest arguments)
+                            (tuatara.runtime:wait-until (lambda () looked-at) 10)
+                            (apply function arguments)))
       (unwind-protect
            (progn
              (setf tuatara.defaults::*org-clock* nil)
@@ -71,10 +77,13 @@
                              (lambda ()
                                (true (search "Looking for a clock left running" (messages-text)))
                                (false tuatara.defaults::*org-clock*)
+                               (setf looked-at t)
                                (wait-for-thread-named "tuatara clocks left open"))
                              :tick)
                        :width 80 :height 12)
              (true tuatara.defaults::*org-clock*))
+        (setf looked-at t)
+        (sb-int:unencapsulate 'tuatara.defaults::org-clocks-left-open 'held)
         (setf tuatara.defaults::*org-clock* nil)))))
 
 (define-test (org clock-look-ended-with-its-session-looked-for-again)

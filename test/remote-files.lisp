@@ -6492,3 +6492,102 @@ another machine; one opened safely before one that is not. NIL when there is non
                  (true (given))
                  (true (tuatara.defaults::rimu-found-p (given))))
             (forget-files-and-lists))))))
+
+;; Regression: visited a second time while it was still to come, the file was taken as open, and the keys played after it
+;; acted on the buffer that says so.
+(define-test (remote-files recorded-keys-stop-at-a-file-read-late)
+  ;; RET on a file there that is still being read when a play has waited as long as it does: the keys after it are for
+  ;; that file, and are not played; so when it could not be read, and when it opens only once all of it has come; and
+  ;; AGAIN, its buffer there from a visit before. A text file open with the rest of it still to come stops none
+  (with-lists-there (there top)
+    (loop for (kind name words again)
+            in (loop for again in '(nil t)
+                     append (loop for case in '((:late "plain.txt" "still being read")
+                                                (:fails "plain.txt" "could not be read")
+                                                (:arriving "big~:[~;-again~].bin" "still arriving")
+                                                (:open "big~:[~;-again~].txt" nil))
+                                  ;; a large file of its own each time: a copy that has all come is kept
+                                  collect (list (first case) (format nil (second case) again) (third case) again)))
+          do (let* ((free nil) (said nil) (point nil) (limit tuatara.io:*memory-read-limit*)
+                    (large (member kind '(:arriving :open))) (case (list kind :again again))
+                    ;; the first part of a large file is always read in the time waited for
+                    (tuatara.defaults::*save-wait* (if large 10 tuatara.defaults::*save-wait*))
+                    (to-the-file (list (list-there-keys top) (list :until (remote-list-on top nil))
+                                       (goto-path-keys name) (list :until (remote-list-on top name)))))
+               (when large
+                 ;; more than the first read takes in before it looks whether it has enough
+                 (put-file (concatenate 'string there name)
+                           (if (eq kind :open) (arrival-numbered-text 90000) (make-string 4000000 :initial-element #\Nul))))
+               (kill-remote-lists)
+               (sb-int:encapsulate 'tuatara.defaults::read-remote-copy 'held
+                                   (lambda (inner &rest arguments)
+                                     (when (eq kind :fails) (error "the line is down"))
+                                     (loop until (or free large)
+                                           do (tuatara.runtime:job-check-stop) (sleep 0.01))
+                                     (apply inner arguments)))
+               (when large
+                 (setf tuatara.io:*memory-read-limit* 1000
+                       tuatara.defaults::*arrival-hook*
+                       (lambda ()
+                         (loop until (or free (car (tuatara.runtime:job-cancel tuatara.runtime:*job*)))
+                               do (sleep 0.01)))))
+               (unwind-protect
+                    (apply #'remote-session
+                           (append (when again (append to-the-file (list "RET")))
+                                   to-the-file
+                                   (play-steps (if words (list "RET C-f C-f" 9) "RET C-f C-f"))
+                                   (list (lambda ()
+                                           (setf said (said-now)
+                                                 point (tuatara.buffer:buffer-point (tuatara.command:current-buffer))
+                                                 free t))
+                                         (list :until (lambda () (null tuatara.runtime:*jobs*)) 10))))
+                 (setf free t
+                       tuatara.defaults::*arrival-hook* nil
+                       tuatara.io:*memory-read-limit* limit)
+                 (sb-int:unencapsulate 'tuatara.defaults::read-remote-copy 'held)
+                 (kill-remote-buffers))
+               (cond (words
+                      ;; not one key played past RET
+                      (true (search "Stopped after 0 of 9 plays" said) "~(~a~): ~a" case said)
+                      (true (search words said) "~(~a~): ~a" case said))
+                     (t (false (search "topped" said) "~(~a~): ~a" case said)
+                        (is eql 2 point "~(~a~): ~a" case said)))))))
+
+(define-test (remote-files given-file-renamed-there)
+  ;; R on a file there in a list of given files: it stays where it stood under its new name, by hand and in a play
+  (dolist (played '(nil t))
+    (with-lists-there (there top)
+      (dolist (name '("a" "b" "c")) (put-file (ensure-directories-exist (concatenate 'string there "aside/" name)) "x"))
+      (let ((aside (concatenate 'string top "aside/")) (names nil) (point nil) (said nil)
+            (tuatara.defaults::*save-wait* 10))
+        (apply #'remote-session
+               (append (list (lambda ()
+                               (tuatara.defaults::rimu-show-paths
+                                (list (loop for name in '("b" "c" "a") collect (concatenate 'string aside name)))
+                                :name "*given*"))
+                             (given-list-read "*given*"))
+                       (if played (play-steps "R C-e x C-j R C-e y C-j") (list "R C-e x C-j"))
+                       (list (list :until (lambda ()
+                                            (null (find-if #'tuatara.defaults::rimu-operation-p
+                                                           tuatara.runtime:*jobs*))))
+                             (given-list-read "*given*")
+                             (lambda ()
+                               (setf said (said-now)
+                                     names (given-names "*given*")
+                                     point (let ((entry (tuatara.defaults::list-entry-at
+                                                         (tuatara.buffer:find-buffer "*given*"))))
+                                             (and entry (tuatara.io:listed-name entry))))))))
+        (is equal (if played '("bxy" "c" "a") '("bx" "c" "a")) names "~a: ~a" played said)
+        (is equal (if played "bxy" "bx") point "~a: ~a" played said)))))
+
+(define-test (remote-files recorded-keys-wait-for-renaming-there)
+  ;; R on a file there is done in the background: a play waits for it, point on the new name
+  (with-lists-there (there top)
+    (dolist (name '("a" "b" "c")) (put-file (ensure-directories-exist (concatenate 'string there "aside/" name)) "x"))
+    (let ((aside (concatenate 'string top "aside/")) (said nil) (tuatara.defaults::*save-wait* 10))
+      (apply #'remote-session
+             (append (list (list-there-keys aside) (list :until (remote-list-on aside nil))
+                           (goto-path-keys "a") (list :until (remote-list-on aside "a")))
+                     (play-steps "R C-e x C-j R C-e y C-j C-n R C-e z C-j")
+                     (list (lambda () (setf said (said-now))))))
+      (is equal '("axy" "bz" "c") (rimu-names-in (concatenate 'string there "aside/")) "~a" said))))

@@ -439,3 +439,46 @@ it lists, each (NAME MASTER), and the line under the list."
                                                                     "/ssh:host:/x/"))
   (unwind-protect (fail (tuatara.defaults::rimu-search-directory "Find in: "))
     (sb-int:unencapsulate 'tuatara.defaults::read-native-path 'typed)))
+
+(define-test (rimu-found given-file-renamed)
+  ;; a file given twice has both its lines follow it under its new name; files renamed by hand while the list is still
+  ;; being read again after the one before all stay in it
+  (with-found-tree (dir)
+    (let ((box (namestring (merge-pathnames "box/" dir))) (free nil) (began nil))
+      (flet ((in-box (name) (concatenate 'string box name))
+             (shown () (rimu-lines tuatara.command:*editor*))
+             (times (text lines) (count-if (lambda (line) (search text line)) lines)))
+        (let ((lines nil))
+          (run-keys (list (lambda ()
+                            (tuatara.defaults::rimu-show-paths
+                             (list (list (in-box "notes.txt") (in-box "other.txt")) (list (in-box "notes.txt")))
+                             :name "*given*"))
+                          (work-taken-in) "g f n o t e s RET R C-a C-k p e a r . t x t C-j" (work-taken-in)
+                          (lambda () (setf lines (shown))))
+                    :width 120 :height 30)
+          (is = 2 (times "pear.txt" lines) "~{~a~%~}" lines)
+          (is = 0 (times "notes.txt" lines) "~{~a~%~}" lines))
+        (rimu-forget)
+        (sb-int:encapsulate 'tuatara.defaults::rimu-found-again 'held
+                            (lambda (inner &rest arguments)
+                              (when began (loop until free do (sleep 0.01)))
+                              (apply inner arguments)))
+        (unwind-protect
+             (let ((lines nil))
+               (run-keys (list (lambda ()
+                                 (tuatara.defaults::rimu-show-paths
+                                  (list (list (in-box "pear.txt") (in-box "other.txt") (in-box "copy.txt")))
+                                  :name "*given*"))
+                               (work-taken-in)
+                               (lambda () (setf began t))
+                               "g f p e a r RET R C-a C-k f i r s t . t x t C-j"
+                               "g f o t h e r RET R C-a C-k s e c o n d . t x t C-j"
+                               "g f c o p y RET R C-a C-k t h i r d . t x t C-j"
+                               (lambda () (setf free t))
+                               (work-taken-in)
+                               (lambda () (setf lines (shown))))
+                         :width 120 :height 30)
+               (is equal '(1 1 1) (mapcar (lambda (name) (times name lines)) '("first.txt" "second.txt" "third.txt"))
+                   "~{~a~%~}" lines))
+          (setf free t)
+          (sb-int:unencapsulate 'tuatara.defaults::rimu-found-again 'held))))))

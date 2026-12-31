@@ -32,7 +32,7 @@ asked for, -s signed (with a message too), -f moves a tag of that name."
                             (let ((message (and (intersection switches '("--annotate" "--sign") :test #'string=)
                                                 (read-string (format nil "Message of ~a: " name)))))
                               (if (and message (zerop (length message)))
-                                  (message "An annotated tag needs a message: not tagged")
+                                  (refuse "An annotated tag needs a message: not tagged")
                                   ;; a tag the settings sign asks for a message no editor is opened for
                                   (git-run "Tagging" top (append (list "tag") switches (and message (list "-m" message))
                                                                  (list name revision))
@@ -84,7 +84,7 @@ from ~/ made whole; NIL, said so, when it could not be given to git
                       address)))
     (if (git-address-p address)
         address
-        (progn (message "Not an address git is given: ~a" address) nil))))
+        (progn (message "Not an address git is given: ~a" address) (note-command-failed) nil))))
 
 (define-command git-remote-add (:cursors :once)
   "Add a remote: a name asked for (origin when nothing is typed and there is
@@ -229,7 +229,7 @@ section."
                                (list (format nil "--max-count=~d" *git-log-length*) "--end-of-options" name "--")
                                :other other)))
           ((section-entry-p entry) (list-toggle-section list (second entry)))
-          (t (message "No branch or tag on this line")))))
+          (t (refuse "No branch or tag on this line")))))
 
 (commands-for-mode 'git-refs-mode "a repository's references (\\[git-show-refs])"
                    'list-toggle-fold 'list-toggle-all-folds)

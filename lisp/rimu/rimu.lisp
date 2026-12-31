@@ -213,7 +213,7 @@ RIMU-LISTING was read.")
   (multiple-value-bind (entries reason stamp) (tuatara.io:list-directory directory :labels t)
     (make-rimu-listing directory (coerce entries 'simple-vector)
                        (and (null reason) (ignoring-errors-reported ("finding the free space of ~a" directory)
-                                             (tuatara.io:free-octets directory)))
+                                            (tuatara.io:free-octets directory)))
                        reason nil nil nil stamp)))
 
 (defun rimu-kind (entry)
@@ -678,6 +678,23 @@ operation taking it says so when it has gone."
                     (and out (plusp (hash-table-count out)) (alexandria:copy-hash-table out)))
                   buffer))
 
+(defun rimu-sort-predicate (sort)
+  "The function of two entries true when the first comes before the second in a list
+sorted by SORT, :TIME, the latest first, or by name. Directories are not told apart."
+  (flet ((name< (a b) (rimu-octets< (tuatara.io:listed-octets a) (tuatara.io:listed-octets b))))
+    (if (eq sort :time)
+        (lambda (a b)
+          (let ((ta (rimu-mtime a)) (tb (rimu-mtime b)))
+            (if (= ta tb) (name< a b) (> ta tb))))
+        #'name<)))
+
+(defun rimu-rank (entry directories-first)
+  "Where ENTRY stands in a list before its sort is looked at, a lower rank first:
+0 for ., 1 for .., 2 for a directory with DIRECTORIES-FIRST, else 3."
+  (cond ((rimu-dots-p entry) (1- (length (tuatara.io:listed-octets entry))))
+        ((and directories-first (rimu-directory-p entry)) 2)
+        (t 3)))
+
 (defun rimu-shown (listing view)
   "The positions among LISTING's entries of those VIEW shows, in the order it
 shows them: . and .. first, when names starting with a dot are shown; then by
@@ -687,31 +704,18 @@ are left out."
   (let* ((entries (rimu-listing-entries listing))
          (dotfiles (rimu-view-dotfiles view))
          (out (rimu-view-taken-out view))
-         (all (loop for i below (length entries) collect i))
-         (dots (and dotfiles
-                    (sort (remove-if-not (lambda (i) (rimu-dots-p (aref entries i))) all) #'<
-                          :key (lambda (i) (length (tuatara.io:listed-octets (aref entries i)))))))
-         (rest (remove-if (lambda (i)
-                            (let ((entry (aref entries i)))
-                              (or (rimu-dots-p entry) (and (not dotfiles) (rimu-dotfile-p entry))
-                                  (and out (gethash (tuatara.io:listed-octets entry) out)))))
-                          all))
-         (sorted (cond ((rimu-listing-groups listing) rest)
-                       ((eq (rimu-view-sort view) :time)
-                        (sort rest (lambda (a b)
-                                     (let ((ta (rimu-mtime (aref entries a))) (tb (rimu-mtime (aref entries b))))
-                                       (if (= ta tb)
-                                           (rimu-octets< (tuatara.io:listed-octets (aref entries a))
-                                                         (tuatara.io:listed-octets (aref entries b)))
-                                           (> ta tb))))))
-                       (t (sort rest (lambda (a b)
-                                       (rimu-octets< (tuatara.io:listed-octets (aref entries a))
-                                                     (tuatara.io:listed-octets (aref entries b)))))))))
-    (append dots
-            (if (and (rimu-view-directories-first view) (not (rimu-listing-groups listing)))
-                (append (remove-if-not (lambda (i) (rimu-directory-p (aref entries i))) sorted)
-                        (remove-if (lambda (i) (rimu-directory-p (aref entries i))) sorted))
-                sorted))))
+         (kept (loop for i below (length entries)
+                     for entry = (aref entries i)
+                     unless (or (and (not dotfiles) (rimu-dotfile-p entry))
+                                (and out (not (rimu-dots-p entry)) (gethash (tuatara.io:listed-octets entry) out)))
+                       collect i))
+         (grouped (rimu-listing-groups listing))
+         (sorted (if grouped
+                     kept
+                     (sort kept (rimu-sort-predicate (rimu-view-sort view)) :key (lambda (i) (aref entries i)))))
+         (directories-first (and (rimu-view-directories-first view) (not grouped))))
+    (loop for rank from 0 to 3
+          nconc (remove-if-not (lambda (i) (= (rimu-rank (aref entries i) directories-first) rank)) sorted))))
 
 (defun rimu-name-face (entry ignored)
   "The face of ENTRY's name: that of a directory, a symbolic link (one leading
@@ -1150,16 +1154,82 @@ name, else the line's start."
          (start (tuatara.buffer:buffer-goto-line buffer line)))
     (+ start (or (and entry layout (gethash entry (rimu-layout-names layout))) 0))))
 
+(defun rimu-name-lines (buffer)
+  "A table of the names the rimu list BUFFER shows, as octets, each with the first
+line showing it, for looking up many of them (RIMU-NAME-LINE). Complexity:
+O(entries)."
+  (let ((lines (make-hash-table :test 'equalp))
+        (first (tuatara.buffer:buffer-local buffer 'list-first-line 0)))
+    (loop for entry across (tuatara.buffer:buffer-local buffer 'list-entries #())
+          for line from first
+          when entry
+            do (let ((octets (tuatara.io:listed-octets entry)))
+                 (unless (gethash octets lines)
+                   (setf (gethash octets lines) line))))
+    lines))
+
+(defun rimu-name-line (buffer octets &optional near lines)
+  "The line of the rimu list BUFFER showing the entry whose name is the octets
+OCTETS, or NIL when none does; of several, as a list of files given may show one
+twice, the line NEAR when it is one of them, else the first. With LINES, the
+table of the list's names (RIMU-NAME-LINES), the name is looked up there."
+  (let ((entries (tuatara.buffer:buffer-local buffer 'list-entries #()))
+        (first (tuatara.buffer:buffer-local buffer 'list-first-line 0)))
+    (flet ((named-p (entry)
+             (and entry (equalp (tuatara.io:listed-octets entry) octets))))
+      (cond ((and near (named-p (list-line-entry buffer near))) near)
+            (lines (values (gethash octets lines)))
+            (t (let ((at (position-if #'named-p entries)))
+                 (and at (+ first at))))))))
+
 (defun rimu-entry-line (buffer octets)
   "The line of the rimu list BUFFER showing the entry whose name is the octets
 OCTETS, else the line of its first entry shown, else 0."
-  (let ((entries (tuatara.buffer:buffer-local buffer 'list-entries #()))
-        (first (tuatara.buffer:buffer-local buffer 'list-first-line 0)))
-    (+ first
-       (or (and octets
-                (position-if (lambda (entry) (and entry (equalp (tuatara.io:listed-octets entry) octets))) entries))
-           (position-if #'identity entries)
-           (- first)))))
+  (or (and octets (rimu-name-line buffer octets))
+      (let ((at (position-if #'identity (tuatara.buffer:buffer-local buffer 'list-entries #()))))
+        (and at (+ at (tuatara.buffer:buffer-local buffer 'list-first-line 0))))
+      0))
+
+(defun rimu-line-come-between (buffer entry above below)
+  "The first line of the rimu list BUFFER between the lines ABOVE and BELOW, or its ends
+for NIL, whose entry would come after ENTRY, which the list no longer has: one new
+there. NIL when there is none, or the list, of files found, is not sorted.
+Complexity: O(lines between)."
+  (unless (rimu-found-p buffer)
+    (let* ((before-p (rimu-sort-predicate (tuatara.buffer:buffer-local buffer 'rimu-sort)))
+           (first (tuatara.buffer:buffer-local buffer 'list-first-line 0))
+           (end (+ first (length (tuatara.buffer:buffer-local buffer 'list-entries #())))))
+      (flet ((after-p (other)
+               (let ((rank (rimu-rank entry *rimu-directories-first*))
+                     (other-rank (rimu-rank other *rimu-directories-first*)))
+                 (or (< rank other-rank)
+                     (and (= rank other-rank) (funcall before-p entry other))))))
+        (loop for line from (if above (1+ above) first) below (or below end)
+              for other = (list-line-entry buffer line)
+              when (and other (after-p other)) return line)))))
+
+(defun rimu-line-after (buffer line before first gone)
+  "The line of the rimu list BUFFER, just laid out again, for a cursor that was
+on LINE, when the entries its lines showed were the vector BEFORE, from the line
+FIRST on: that of the same entry, or when it is shown no more that of the entry
+that took its place: a new one where it would stand (RIMU-LINE-COME-BETWEEN), as
+report.pdf.gpg for report.pdf encrypted and wiped, the next one below still shown,
+else the nearest above. The first entry's for a LINE that showed none. The entries in
+the table GONE (or NIL) are known to be shown no more. Complexity: O(entries)."
+  (let ((index (- line first)))
+    (flet ((line-now (index &optional lines)
+             (let ((entry (svref before index)))
+               (and entry
+                    (not (and gone (gethash entry gone)))
+                    (rimu-name-line buffer (tuatara.io:listed-octets entry) (+ first index) lines)))))
+      (or (and (< -1 index (length before)) (svref before index)
+               (or (line-now index)
+                   ;; many may be hidden, each looked for: the names shown are gone through once
+                   (let* ((lines (rimu-name-lines buffer))
+                          (below (loop for i from (1+ index) below (length before) thereis (line-now i lines)))
+                          (above (loop for i from (1- index) downto 0 thereis (line-now i lines))))
+                     (or (rimu-line-come-between buffer (svref before index) above below) below above))))
+          (rimu-entry-line buffer nil)))))
 
 (defun rimu-entry-mark-key (buffer)
   "A function giving what the mark of an entry of the rimu list BUFFER is kept
@@ -1168,59 +1238,64 @@ take none."
   (lambda (entry)
     (and (rimu-markable-p entry) (rimu-mark-key (rimu-list-directory buffer) entry))))
 
-(defun rimu-show-layout (buffer layout point-on &key fresh)
+(defun rimu-show-layout (buffer layout point-on &key fresh gone)
   "Make the rimu list BUFFER show LAYOUT, point on the name of the entry whose
-name is the octets POINT-ON when it is shown, else on the first entry. Each
-other window showing the list keeps to the entry it was on, and so does each
-window that showed it before and shows it again when it comes back to it
-\(TUATARA.DISPLAY:WINDOW-HISTORY). FRESH is true when the list shows another
-directory than before. Its windows then show it from its start, on the entry
-point goes to. A preview beside it follows the entry now at point, which may
+name is the octets POINT-ON when it is shown. Else point, as in each other window
+showing the list, and each that showed it before and shows it again when it comes
+back to it (TUATARA.DISPLAY:WINDOW-HISTORY), keeps to the entry it was on, or goes
+to the one that took its place (RIMU-LINE-AFTER, GONE as it takes it). FRESH is
+true when the list shows another directory than before: point is then on the first
+entry when POINT-ON is not shown, and its windows show it from its start, on the
+entry point goes to. A preview beside it follows the entry now at point, which may
 be another after the entries changed. The list keeps its entries as every list
 does (SHOW-LIST-TEXT), so that search filters (\\[search-filter-regex]) narrow
 it to the entries whose lines match. LAYOUT is kept whole and narrowed again
 each time it is laid out."
   (let* ((selected (and *editor* (editor-window *editor*)))
+         (before (tuatara.buffer:buffer-local buffer 'list-entries #()))
+         (first (tuatara.buffer:buffer-local buffer 'list-first-line 0))
+         (version (tuatara.buffer:buffer-version buffer))
+         (here (tuatara.buffer:buffer-line-number buffer (tuatara.buffer:buffer-point buffer)))
          (others (and *editor*
                       (loop for window in (buffer-windows buffer)
                             unless (eq window selected)
-                              collect (cons window
-                                            (and (not fresh)
-                                                 (let ((entry (list-entry-at buffer
-                                                                             (tuatara.display:window-point window))))
-                                                   (and entry (tuatara.io:listed-octets entry))))))))
-         (version (tuatara.buffer:buffer-version buffer))
+                              collect (cons window (tuatara.buffer:buffer-line-number
+                                                    buffer (tuatara.display:window-point window))))))
          (remembered (and *editor* (not fresh)
                           (loop for window in (frames-windows)
                                 nconc (loop for (owner nil point) in (tuatara.display:window-history window)
                                             when (eq owner buffer)
-                                              collect (let ((was (list-entry-at
-                                                                  buffer (tuatara.text:anchor-position point version))))
-                                                        (list window (and was (tuatara.io:listed-octets was)))))))))
+                                              collect (cons window
+                                                            (tuatara.buffer:buffer-line-number
+                                                             buffer (tuatara.text:anchor-position point version))))))))
     ;; the columns first: a filter on one judges the entries by them as they are shown
     (apply #'keep-list-table buffer (or (rimu-layout-table layout) (list nil nil nil)))
     (show-list-text buffer (rimu-layout-text layout) (rimu-layout-spans layout) '()
                     :entries (rimu-layout-lines layout) :point :start :refill 'rimu-refill
                     :mark-key (rimu-entry-mark-key buffer))
     (setf (tuatara.buffer:buffer-local buffer 'rimu-layout) layout)
-    (setf (tuatara.buffer:buffer-point buffer) (rimu-line-position buffer (rimu-entry-line buffer point-on)))
-    (loop for (window . octets) in others
-          do (setf (tuatara.display:window-point-anchor window)
-                   (tuatara.text:make-anchor (tuatara.buffer:buffer-version buffer)
-                                             (if (or fresh (null octets))
-                                                 (tuatara.buffer:buffer-point buffer)
-                                                 (rimu-line-position buffer (rimu-entry-line buffer octets)))
-                                             :bias :after)))
-    (loop with version = (tuatara.buffer:buffer-version buffer)
-          for (window octets) in remembered
-          for at = (rimu-line-position buffer (rimu-entry-line buffer octets))
-          do (setf (tuatara.display:window-history window)
-                   (substitute (list buffer
-                                     (tuatara.text:make-anchor version
-                                                               (tuatara.buffer:buffer-line-start buffer at)
-                                                               :bias :before)
-                                     (tuatara.text:make-anchor version at :bias :after))
-                               buffer (tuatara.display:window-history window) :key #'first :count 1)))
+    (flet ((place-after (line)
+             (rimu-line-position buffer (rimu-line-after buffer line before first gone))))
+      (let ((named (and point-on (rimu-name-line buffer point-on here))))
+        (setf (tuatara.buffer:buffer-point buffer)
+              (cond (named (rimu-line-position buffer named))
+                    (fresh (rimu-line-position buffer (rimu-entry-line buffer nil)))
+                    (t (place-after here)))))
+      (loop for (window . line) in others
+            do (setf (tuatara.display:window-point-anchor window)
+                     (tuatara.text:make-anchor (tuatara.buffer:buffer-version buffer)
+                                               (if fresh (tuatara.buffer:buffer-point buffer) (place-after line))
+                                               :bias :after)))
+      (loop with version = (tuatara.buffer:buffer-version buffer)
+            for (window . line) in remembered
+            for at = (place-after line)
+            do (setf (tuatara.display:window-history window)
+                     (substitute (list buffer
+                                       (tuatara.text:make-anchor version
+                                                                 (tuatara.buffer:buffer-line-start buffer at)
+                                                                 :bias :before)
+                                       (tuatara.text:make-anchor version at :bias :after))
+                                 buffer (tuatara.display:window-history window) :key #'first :count 1))))
     (when (and fresh *editor*)
       (dolist (window (buffer-windows buffer))
         (setf (tuatara.display:window-start window) 0)))
@@ -1233,11 +1308,11 @@ each time it is laid out."
   "The reading and laying out of a rimu list's DIRECTORY on THREAD. GENERATION
 is which of the list's jobs it is, only its last being shown. POINT-ON is the
 octets of the name point goes to, or NIL for the entry point is on when it is
-shown. FRESH is true when the list shows another directory than before.
-LISTING is what it lays out: the list's own from the start when that is only
-laid out again, else what it read, once it has. LAYOUT holds the result once
-done, SECONDS how long laying it out took, or REASON holds why it failed. DONE
-is true then."
+shown, else the one that took its place. FRESH is true when the list shows
+another directory than before. LISTING is what it lays out: the list's own from
+the start when that is only laid out again, else what it read, once it has.
+LAYOUT holds the result once done, SECONDS how long laying it out took, GONE the
+entries shown no more, or REASON holds why it failed. DONE is true then."
   (generation nil :documentation "Which of the jobs of the list RIMU-JOB is, only the last being shown.")
   (directory nil :documentation "The directory the list of RIMU-JOB showed as it began, a native name ending in /.")
   (point-on nil
@@ -1248,6 +1323,7 @@ on.")
   (listing nil :documentation "The RIMU-LISTING that RIMU-JOB lays out; NIL while it reads the directory.")
   (layout nil :documentation "The RIMU-LAYOUT that RIMU-JOB made, once it is done.")
   (seconds 0 :documentation "How many seconds RIMU-JOB took to lay its listing out.")
+  (gone nil :documentation "The entries the layout of RIMU-JOB shows no more, as RIMU-ENTRIES-GONE gives them.")
   (reason nil :documentation "Why RIMU-JOB failed, or NIL.")
   (done nil :documentation "True once RIMU-JOB is over."))
 
@@ -1275,17 +1351,21 @@ that failed is kept so that why is said before the list is laid out again."
       (rimu-flag-list buffer (if reread 'rimu-read-again 'rimu-lay-out-again))
       t)))
 
+(defun rimu-fail-late (late)
+  "While recorded keys play, fail the play (NOTE-COMMAND-FAILED), saying LATE,
+words, telling what the keys after it are for and has not come: they would act on
+something else. While keys are recorded, say that those typed now act on what is
+shown (RIMU-SAY-RECORDED-EARLY). Otherwise nothing is said."
+  (cond ((keys-playing-p)
+         (message "~a" late)
+         (note-command-failed))
+        ((keys-recording-p) (rimu-say-recorded-early late))))
+
 (defun rimu-fail-late-read (buffer)
-  "While recorded keys play, fail the play (NOTE-COMMAND-FAILED): the directory
-of the rimu list BUFFER is still being read, so that the next keys would find no
-entries, or point on another one than it is to go to. While keys are recorded,
-say that those typed now act on the list as it is (RIMU-SAY-RECORDED-EARLY).
-Otherwise nothing is said."
-  (let ((late (format nil "~a is still being read" (rimu-place-told (rimu-list-directory buffer)))))
-    (cond ((keys-playing-p)
-           (message "~a" late)
-           (note-command-failed))
-          ((keys-recording-p) (rimu-say-recorded-early late)))))
+  "Fail a play of recorded keys as RIMU-FAIL-LATE does, as the directory of the
+rimu list BUFFER is still being read: the next keys would find no entries, or
+point on another one than it is to go to."
+  (rimu-fail-late (format nil "~a is still being read" (rimu-place-told (rimu-list-directory buffer)))))
 
 (defun rimu-say-recorded-early (late)
   "Say that the keys recorded now act on the list as it is, LATE, words, telling
@@ -1336,7 +1416,8 @@ has a listing already, and lay it out on a thread of its own."
                               (publish (rimu-job-listing job) listing)
                               (let ((start (get-internal-real-time)))
                                 (setf (rimu-job-layout job) (rimu-lay-out listing view)
-                                      (rimu-job-seconds job) (tuatara.runtime:seconds-since start))))
+                                      (rimu-job-seconds job) (tuatara.runtime:seconds-since start)
+                                      (rimu-job-gone job) (rimu-entries-gone old listing (rimu-job-layout job)))))
                           (serious-condition (e)
                             (setf (rimu-job-reason job) (tuatara.runtime:failure-words e :said t))))
                      (publish (rimu-job-done job) t)
@@ -1388,14 +1469,36 @@ a list of files found, reading again looks at those files again
                (job (make-rimu-job (setf (tuatara.buffer:buffer-local buffer 'rimu-generation)
                                          (1+ (tuatara.buffer:buffer-local buffer 'rimu-generation 0)))
                                    (rimu-list-directory buffer) point-on fresh)))
-          (unless reread
-            (setf (rimu-job-listing job) (or (and before (published (rimu-job-listing before)))
-                                             (rimu-list-listing buffer))))
+          (if reread
+              (setf (tuatara.buffer:buffer-local buffer 'rimu-read-again) nil)
+              (setf (rimu-job-listing job) (or (and before (published (rimu-job-listing before)))
+                                               (rimu-list-listing buffer))))
           (rimu-start-job buffer job)
           (when (and wait (or fresh patient (null (tuatara.buffer:buffer-local buffer 'rimu-layout))))
             (rimu-await-job job deadline))
           (rimu-show-or-await buffer job fresh awaited)))
+    ;; laid out another way, a list has other entries beside point: the next key played acts on it so
+    (when (and wait (not awaited) (keys-playing-p)) (rimu-await-lists))
     buffer))
+
+(defun rimu-point-on-read (buffer octets &key (wait t))
+  "Have point of the rimu list BUFFER go to the entry whose name is the octets
+OCTETS as its directory, just changed, is shown: by the read under way, begun
+since (RIMU-REFRESH-LISTS), so that a long directory is read once, or by one begun
+now when there is none. While keys play or are recorded, and with WAIT, that is
+waited for as RIMU-UPDATE does, a play stopping when it takes longer."
+  (let ((job (rimu-list-job-here buffer)))
+    (cond ((null job)
+           (rimu-update buffer :reread t :point-on octets :wait wait))
+          (t
+           (setf (rimu-job-point-on job) octets)
+           (when wait
+             (when (or (keys-playing-p) (keys-recording-p))
+               (rimu-await-job job (tuatara.runtime:deadline-in (rimu-wait-seconds))))
+             (rimu-show-or-await buffer job nil t)
+             ;; a read begun before the change is not shown: another has taken its place
+             (unless (member (rimu-list-job-here buffer) (list nil job))
+               (rimu-point-on-read buffer octets)))))))
 
 (defun rimu-name-here (buffer path)
   "The octets of the name the rimu list BUFFER has for the file at PATH, a
@@ -1415,6 +1518,26 @@ could not show."
     (and (= (length old-entries) (length new-entries))
          (every (lambda (a b) (equalp (tuatara.io:listed-octets a) (tuatara.io:listed-octets b)))
                 old-entries new-entries))))
+
+(defun rimu-entries-gone (old new layout)
+  "The entries of the listing OLD, or NIL, that LAYOUT, of the listing NEW, shows
+none of the name of, a table for RIMU-LINE-AFTER; NIL when there are none. Made on
+the thread that lays the list out, as it may be long. Complexity: O(entries)."
+  (let ((shown (rimu-layout-names layout)) (gone nil))
+    (when old
+      (let* ((entries (rimu-listing-entries new))
+             (names (unless (or (eq old new) (rimu-same-names-p old new))
+                      (let ((table (make-hash-table :test 'equal :size (max 16 (hash-table-count shown)))))
+                        (loop for entry being the hash-keys of shown
+                              do (setf (gethash (tuatara.io:listed-name entry) table) t))
+                        table))))
+        (loop for entry across (rimu-listing-entries old)
+              for i from 0
+              unless (if names
+                         (gethash (tuatara.io:listed-name entry) names)
+                         (gethash (aref entries i) shown))
+                do (setf (gethash entry (or gone (setf gone (make-hash-table :test 'eq)))) t))))
+    gone))
 
 (defun rimu-carry-cells (old new view)
   "NEW, a listing of the directory OLD listed read again, with what of OLD's
@@ -1499,13 +1622,44 @@ O(entries)."
                         name (filter-left (list-filtering buffer) 0))))
         (note-command-failed)))))
 
+(defvar *rimu-working-on* '()
+  "While a play of recorded keys waits for work on files, their paths: that point of a
+list was on one of them that is gone does not stop the play (RIMU-CHECK-POINT-IN-PLAY).")
+
+(defun rimu-check-point-in-play (buffer file)
+  "While recorded keys play, stop the play, saying why, when FILE, which point of the
+rimu list BUFFER was on, or NIL, is no longer in what was just read, and no work waited
+for took it away (*RIMU-WORKING-ON*): the next key would act on another. A file there
+still but not shown, as after \\<rimu-mode>\\[rimu-take-out-lines], stops nothing.
+Complexity: O(entries) once point's file is not shown."
+  (when (and file
+             (not (tuatara.buffer:buffer-local buffer 'rimu-preview-buffer))
+             (not (equal file (rimu-file-at-point buffer)))
+             (not (find (rimu-name-here buffer file) (rimu-listing-entries (rimu-list-listing buffer))
+                        :key #'tuatara.io:listed-octets :test #'equalp))
+             (notany (lambda (path)
+                       (let ((path (string-right-trim "/" path)))
+                         (or (string= path file) (uiop:string-prefix-p (concatenate 'string path "/") file))))
+                     *rimu-working-on*))
+    (message "~a is no longer in the list" (rimu-place-told (tuatara.io:native-file-name file)))
+    (note-command-failed)))
+
 (defun rimu-take-in (buffer job)
   "Show in the rimu list BUFFER what JOB read and laid out, unless a later job
 took its place or the buffer was killed meanwhile; how long laying it out and
 showing it took is noted for the list (RIMU-LAY-OUT-REST). When JOB was to put
-point on an entry and no line shows it, RIMU-SAY-NOT-SHOWN tells."
+point on an entry and no line shows it, RIMU-SAY-NOT-SHOWN tells. What JOB read
+before files were changed from here (RIMU-KEEP-READING) is not shown: it holds
+their old names, and the directory is read again in its place. The first read of a
+list is shown all the same, so that asking again never keeps a long directory from
+being seen."
   (when (and (live-buffer-p buffer)
              (eql (rimu-job-generation job) (tuatara.buffer:buffer-local buffer 'rimu-generation)))
+    (when (and (tuatara.buffer:buffer-local buffer 'rimu-read-again)
+               (tuatara.buffer:buffer-local buffer 'rimu-listing)
+               (null (rimu-job-reason job)))
+      (rimu-update buffer :reread t :wait nil)
+      (return-from rimu-take-in))
     ;; watched from now on, when it is another directory than before
     (directories-followed-changed)
     (if (rimu-job-reason job)
@@ -1518,7 +1672,8 @@ point on an entry and no line shows it, RIMU-SAY-NOT-SHOWN tells."
                                                                   (escape-controls (rimu-job-reason job))))
                               nil :fresh t))
           (message "Could not list ~a: ~a~:[~;; the list shows it as last read~]" (rimu-list-directory buffer)
-                   (rimu-job-reason job) (tuatara.buffer:buffer-local buffer 'rimu-listing)))
+                   (rimu-job-reason job) (tuatara.buffer:buffer-local buffer 'rimu-listing))
+          (when (eq buffer (current-buffer)) (note-command-failed)))
         (let ((read (rimu-listing-directory (rimu-job-listing job))))
           ;; a source may find where the directory is, from the root, only as it reads it
           (when (and (rimu-source buffer) (string/= read (rimu-list-directory buffer)))
@@ -1528,13 +1683,13 @@ point on an entry and no line shows it, RIMU-SAY-NOT-SHOWN tells."
           ;; the listing the list's before the job is no longer, as a column's walk asks for either
           (setf (tuatara.buffer:buffer-local buffer 'rimu-listing) (rimu-job-listing job)
                 (tuatara.buffer:buffer-local buffer 'rimu-job) nil)
-          (let ((start (get-internal-real-time)))
-            (rimu-show-layout buffer (rimu-job-layout job)
-                              (or (rimu-job-point-on job)
-                                  (and (not (rimu-job-fresh job))
-                                       (let ((entry (list-entry-at buffer (tuatara.buffer:buffer-point buffer))))
-                                         (and entry (tuatara.io:listed-octets entry)))))
-                              :fresh (rimu-job-fresh job))
+          (let ((start (get-internal-real-time))
+                ;; where point is told to go, that is looked at (RIMU-SAY-NOT-SHOWN)
+                (file (and (keys-playing-p) (not (rimu-job-fresh job)) (not (rimu-job-point-on job))
+                           (rimu-file-at-point buffer))))
+            (rimu-show-layout buffer (rimu-job-layout job) (rimu-job-point-on job)
+                              :fresh (rimu-job-fresh job) :gone (rimu-job-gone job))
+            (rimu-check-point-in-play buffer file)
             (setf (tuatara.buffer:buffer-local buffer 'rimu-lay-out-seconds)
                   (+ (rimu-job-seconds job) (tuatara.runtime:seconds-since start))))
           (when (rimu-source buffer)
@@ -1689,6 +1844,69 @@ over. Only the lists flagged are looked at (*RIMU-FLAGGED*)."
   (when *rimu-follow-changes*
     (rimu-update-flagged 'rimu-disk-changed :reread t)))
 
+(defun rimu-take-in-read ()
+  "Show the rimu lists whose directories were read or laid out in the background
+\(RIMU-TAKE-IN), but for those a waiting question is about."
+  (dolist (buffer (copy-list *rimu-waiting*))
+    (let ((job (and (live-buffer-p buffer) (rimu-list-job buffer))))
+      (when (or (null job) (and (published (rimu-job-done job)) (not (buffer-held-by-question-p buffer))))
+        (setf *rimu-waiting* (remove buffer *rimu-waiting*))
+        (when job (rimu-take-in buffer job))))))
+
+(defun rimu-list-reading (&optional (lists *rimu-waiting*))
+  "The job of one of LISTS, rimu lists, being read or laid out in the background, or NIL
+when there is none, but for those done for a list a waiting question is about."
+  (loop for buffer in lists
+        for job = (and (live-buffer-p buffer) (rimu-list-job buffer))
+        when (and job (not (and (rimu-job-done job) (buffer-held-by-question-p buffer))))
+          return job))
+
+(defun rimu-update-asked ()
+  "Read again the rimu lists asked for while they were being read, and lay out
+again those marked or given the texts of a column meanwhile (RIMU-SET-MARK,
+RIMU-SHOW-READY), and the narrowed ones whose marks changed line by line, so that
+the whole list shows them too."
+  (rimu-update-flagged 'rimu-read-again :reread t)
+  (rimu-update-flagged 'rimu-lay-out-again))
+
+(defun rimu-lists-touched (paths)
+  "The rimu lists work on PATHS may change: the current buffer, those of files found, and
+those of a directory any of PATHS is in, is, or holds. Complexity: O(PATHS and buffers)."
+  (let ((directories (make-hash-table :test 'equal)))
+    ;; T for one whose lists below are touched too
+    (dolist (path paths)
+      (setf (gethash (string-right-trim "/" (tuatara.io:parent-path path)) directories) :itself))
+    (dolist (path paths)
+      (setf (gethash (string-right-trim "/" path) directories) t))
+    (remove-if-not (lambda (buffer)
+                     (and (rimu-list-p buffer)
+                          (or (eq buffer (current-buffer))
+                              (rimu-found-p buffer)
+                              (let ((directory (string-right-trim "/" (rimu-list-directory buffer))))
+                                (or (gethash directory directories)
+                                    (call-with-each-above directory
+                                                          (lambda (above rest)
+                                                            (declare (ignore rest))
+                                                            (eq t (gethash above directories)))))))))
+                   tuatara.buffer:*buffers*)))
+
+(defun rimu-await-lists (&optional paths)
+  "While recorded keys play, wait until the current list, and those work on PATHS may
+have changed (RIMU-LISTS-TOUCHED), show what is being read of their directories, so that
+the next key acts on the list as it then is, \\`C-g' stopping the play (WAIT-IN-PLAY).
+Another list, of a slow machine as it may be, is not waited for."
+  (let ((lists (rimu-lists-touched paths)))
+    (wait-in-play (lambda ()
+                    (rimu-take-in-read)
+                    (rimu-update-asked)
+                    (null (rimu-list-reading lists)))
+                  "Reading the list"
+                  (lambda (seconds)
+                    ;; the job may be over since it was asked
+                    (let ((job (rimu-list-reading lists)))
+                      (when job
+                        (sb-thread:join-thread (rimu-job-thread job) :timeout seconds :default nil)))))))
+
 (defvar *rimu-following* nil
   "Whether *RIMU-FOLLOW-CHANGES* had the lists' directories watched when RIMU-TICK last looked.")
 
@@ -1702,31 +1920,15 @@ found, the seconds until the preview is due, or NIL."
   (unless (eq *rimu-following* (and *rimu-follow-changes* t))
     (setf *rimu-following* (and *rimu-follow-changes* t))
     (directories-followed-changed))
-  (let ((working nil))
-    (dolist (buffer (copy-list *rimu-waiting*))
-      (let ((job (and (live-buffer-p buffer) (rimu-list-job buffer))))
-        (cond ((and job (rimu-job-done job) (buffer-held-by-question-p buffer)))
-              ((or (null job) (published (rimu-job-done job)))
-               (setf *rimu-waiting* (remove buffer *rimu-waiting*))
-               (when job (rimu-take-in buffer job)))
-              (t (setf working t)))))
-    ;; after the lists taken in, so that the texts found for what they read show at once
-    (when *rimu-ready* (rimu-show-ready))
-    (rimu-follow-disk)
-    ;; lists asked to be read again while they were being read
-    (rimu-update-flagged 'rimu-read-again :reread t)
-    ;; narrowed lists whose marks changed line by line, so that the whole list shows them too, and lists marked or
-    ;; given the texts of a column while they were read or laid out (RIMU-SET-MARK, RIMU-SHOW-READY)
-    (rimu-update-flagged 'rimu-lay-out-again)
-    (let ((preview (rimu-preview-tick editor)))
-      ;; a list laid out again just now, for texts shown or a change followed, counts too
-      (cond ((or working (eq preview t) (rimu-pending-p)
-                 (some (lambda (buffer)
-                         (let ((job (and (live-buffer-p buffer) (rimu-list-job buffer))))
-                           (and job (not (and (rimu-job-done job) (buffer-held-by-question-p buffer))))))
-                       *rimu-waiting*))
-             t)
-            (t preview)))))
+  (rimu-take-in-read)
+  ;; after the lists taken in, so that the texts found for what they read show at once
+  (when *rimu-ready* (rimu-show-ready))
+  (rimu-follow-disk)
+  (rimu-update-asked)
+  (let ((preview (rimu-preview-tick editor)))
+    ;; a list laid out again just now, for texts shown or a change followed, counts too
+    (cond ((or (eq preview t) (rimu-pending-p) (rimu-list-reading)) t)
+          (t preview))))
 
 (defun rimu-entry-mark (buffer entry marks)
   "The mark ENTRY of the rimu list BUFFER has among MARKS (RIMU-MARKS), its

@@ -721,6 +721,31 @@ said of it."
              (true (search "survey.tex is not made a template" (said)) "~a" (said)))
         (tuatara.buffer:kill-buffer buffer)))))
 
+(define-test (template-import marked-document-not-read)
+  ;; no command makes a template of a document marked as come from outside, wherever it is
+  (with-test-directory (dir)
+    (let ((buffer (tuatara.buffer:make-buffer "template import of a test")) (asked 0))
+      (unwind-protect
+           (tuatara.command:with-buffer-current (buffer)
+             (loop for (command type) in '((tuatara.export::export-template-from-docx "docx")
+                                           (tuatara.export::export-template-from-odt "odt")
+                                           (tuatara.export::export-template-from-latex "tex"))
+                   for path = (tuatara.io:native
+                               (put-file (merge-pathnames (concatenate 'string "survey." type) dir) *survey-latex*))
+                   do (tuatara.defaults::mark-from-outside path "/elsewhere/survey")
+                      (with-messages-said (said)
+                        (with-functions-replaced ((tuatara.defaults::read-native-path
+                                                   (lambda (&rest arguments) (declare (ignore arguments)) path))
+                                                  (tuatara.command:read-string
+                                                   (lambda (&rest arguments)
+                                                     (declare (ignore arguments))
+                                                     (incf asked)
+                                                     "")))
+                          (funcall command))
+                        (true (search "is not made a template" (said)) "~a" (said)))))
+        (tuatara.buffer:kill-buffer buffer))
+      (is = 0 asked))))
+
 (define-test (template-import docx-header-in-another-case-and-even-page)
   ;; a header whose relation names its part in another case is read; the one of even pages is not the default's
   (with-test-directory (dir)

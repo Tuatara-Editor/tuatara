@@ -4,7 +4,7 @@
 # The podman images tools/appimage.sh and tools/distro-packages.sh work in,
 # each pinned by its digest (tools/check-updates.sh says when a newer one is
 # out): Ubuntu 26.04 for the AppImage and the Ubuntu package, Fedora 44 and Arch
-# for theirs.
+# for theirs, and openSUSE Tumbleweed, where Fedora's package is installed too.
 #
 # pinned_container NAME IMAGE SETUP  starts the container NAME, kept from one
 # run to the next, first making it from IMAGE and running the shell command
@@ -26,9 +26,11 @@
 ubuntu_digest=sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 fedora_digest=sha256:ec3e1c1d904bd7493182ad0467cc017c1108a4c97f254c3cd8a88eeff9526057
 arch_digest=sha256:2ae190ae22928877ca9c8c3b6f4843db3462597fea2c376958402e05715f731c
+opensuse_digest=sha256:7086bb4ab6d0db09acf9daf087fad1d866d85d91cf787a92de111d7ccd4d7e23
 ubuntu_image=docker.io/library/ubuntu:26.04@$ubuntu_digest
 fedora_image=registry.fedoraproject.org/fedora:44@$fedora_digest
 arch_image=docker.io/library/archlinux:latest@$arch_digest
+opensuse_image=registry.opensuse.org/opensuse/tumbleweed:latest@$opensuse_digest
 . "$(dirname "${BASH_SOURCE[0]}")/inside.sh"
 
 pinned_container() {

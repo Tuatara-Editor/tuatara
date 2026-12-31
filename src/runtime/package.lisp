@@ -23,6 +23,7 @@ line and column numbers a person sees start, refusals and the reports of debug m
            #:define-c-function #:c-type #:null-pointer #:null-pointer-p #:with-c-string #:sap-string
            #:*task-wrappers* #:*around-long-work* #:wait-on #:wait-on-until
            #:*debug-on* #:*debug-start* #:*debug-reports* #:debug-report #:with-thread-guard #:make-guarded-thread
+           #:starting-alone #:call-later #:cancel-call
            #:with-lisp-float-traps #:publish #:published
            #:bisect #:first-index-at-or-after #:last-index-at-or-before
            #:with-depth-limit #:carry-settings #:queue-debug-report #:*stop-wait*
@@ -43,6 +44,7 @@ line and column numbers a person sees start, refusals and the reports of debug m
            #:call-hook-function #:hook-function-name
            #:host-say-problem #:host-keep-note #:*hook-failures-said*
            #:*secret-at-hand* #:safe-to-report #:write-error-log #:secret-free #:refusal #:refuse
+           #:host-write-keys
            ;; settings and the values they take
            #:define-setting #:seconds-in-words #:setting-values #:setting-values-words #:setting-value-fault
            #:setting-obsolete #:mark-secret #:variable-value-words #:secrets-hidden #:told-start

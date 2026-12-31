@@ -245,26 +245,24 @@ program the job runs is ended, and any it starts after, and PACKAGE-TOO-LARGE
 signalled, also when THUNK has ended by then."
   (let* ((job tuatara.runtime:*job*) (most *package-size-limit*)
          (too-large nil)
-         (looks 0)
-         (timer (sb-ext:make-timer (lambda ()
-                                     (when (or too-large
-                                               (> (if (zerop (mod (incf looks) 5))
-                                                      (or (tuatara.io:tree-size directory) 0)
-                                                      (fetch-packs-size directory))
-                                                  most))
-                                       (setf too-large t)
-                                       (let ((process (and job (tuatara.runtime:job-process job))))
-                                         (when (and process (sb-ext:process-alive-p process))
-                                           (ignoring-errors-reported ("ending the fetching of ~a" where)
-                                             (sb-ext:process-kill process sb-posix:sigterm))))))
-                                   :thread t)))
-    (flet ((too-large () (error 'package-too-large :where where)))
-      (sb-ext:schedule-timer timer 1 :repeat-interval 1)
-      (multiple-value-prog1
-          (unwind-protect (handler-bind ((error (lambda (e) (declare (ignore e)) (when too-large (too-large)))))
-                            (funcall thunk))
-            (sb-ext:unschedule-timer timer))
-        (when (or too-large (> (or (tuatara.io:tree-size directory) 0) most)) (too-large))))))
+         (looks 0))
+    (flet ((too-large () (error 'package-too-large :where where))
+           (look ()
+             (when (or too-large
+                       (> (if (zerop (mod (incf looks) 5))
+                              (or (tuatara.io:tree-size directory) 0)
+                              (fetch-packs-size directory))
+                          most))
+               (setf too-large t)
+               (let ((process (and job (tuatara.runtime:job-process job))))
+                 (when (and process (sb-ext:process-alive-p process))
+                   (sb-ext:process-kill process sb-posix:sigterm))))))
+      (let ((looking (tuatara.runtime:call-later 1 #'look :name "the size of a package fetched" :every 1)))
+        (multiple-value-prog1
+            (unwind-protect (handler-bind ((error (lambda (e) (declare (ignore e)) (when too-large (too-large)))))
+                              (funcall thunk))
+              (tuatara.runtime:cancel-call looking))
+          (when (or too-large (> (or (tuatara.io:tree-size directory) 0) most)) (too-large)))))))
 
 (defparameter *package-versions-tried* 10
   "How many older versions of a package are tried, the newest first, when the
@@ -322,8 +320,8 @@ none when FLOOR is not in that history."
   (remove-if-not (lambda (version)
                    (or (string= (car version) floor)
                        (ignoring-errors-reported ("asking whether ~a is built on ~a" (car version) floor)
-                                                 (package-git probe "merge-base" "--is-ancestor" floor (car version))
-                                                 t)))
+                         (package-git probe "merge-base" "--is-ancestor" floor (car version))
+                         t)))
                  versions))
 
 (define-record (package-fetching (:constructor make-package-fetching (name where scratch)) (:copier nil))
